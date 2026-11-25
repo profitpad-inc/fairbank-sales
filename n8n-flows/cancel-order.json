@@ -102,7 +102,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Invoice and Cancel are final; anything else can be cancelled.\nconst v = $('Validate').first().json;\nconst env = $input.first().json;\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\nif (env.error) return fail(502, 'Eclipse GET /SalesOrders?id=' + v.oid + ' failed: ' + env.error + ' ' + JSON.stringify(env.message || '').substring(0, 500), 'getSalesOrder');\nconst so = (Array.isArray(env.results) ? env.results[0] : env) || {};\nif (!Array.isArray(so.generations) || !so.generations.length) return fail(404, 'Eclipse order ' + v.oid + ' not found.', 'getSalesOrder');\nconst gen = so.generations.find((g) => String(g.generationId) === v.genId);\nif (!gen) return fail(404, 'Order ' + v.oid + ' has no generation ' + v.genId + '.', 'getSalesOrder');\nconst status = String(gen.status || '');\n// Lines on this generation with a quantity: { lineId, productId, qty, price, um }.\nconst genLines = [];\nfor (const line of (Array.isArray(so.lines) ? so.lines : [])) {\n  for (const lg of (Array.isArray(line.generations) ? line.generations : [])) {\n    if (String(lg.generationId) !== v.genId) continue;\n    const qty = (Number(lg.stockQty) || 0) + (Number(lg.nonstockQty) || 0);\n    if (qty <= 0) continue;\n    genLines.push({\n      lineId: line.lineId, productId: String(line.productId), qty,\n      price: lg.price && lg.price.value != null ? Number(lg.price.value) : null,\n      // Line cost and COGS as saved on the order (null when restricted / missing).\n      cost: lg.cost && lg.cost.value != null ? Number(lg.cost.value) : null,\n      cogs: lg.cogs && lg.cogs.value != null ? Number(lg.cogs.value) : null,\n      um: line.displayUom || line.smallestUom || 'ea', umQuantity: Number(line.displayUomQty) || 1,\n      description: String(line.productDescription || line.productDecription || '').replace(/\\s*\\n\\s*/g, ' ').trim(),\n      lineStatus: String(line.status || ''),\n    });\n  }\n}\nif (status === 'Invoice') return fail(409, v.eSorderId + ' is already invoiced and cannot be cancelled.', 'checkStatus');\nif (status === 'Cancel') return fail(409, v.eSorderId + ' is already cancelled.', 'checkStatus');\nreturn [{ json: { ok: true, eSorderId: v.eSorderId, previousStatus: status } }];\n"
+        "jsCode": "// Invoice and Cancel are final; anything else can be cancelled unless a\n// pick or ship ticket has printed (Check printed, next).\nconst v = $('Validate').first().json;\nconst env = $input.first().json;\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\nif (env.error) return fail(502, 'Eclipse GET /SalesOrders?id=' + v.oid + ' failed: ' + env.error + ' ' + JSON.stringify(env.message || '').substring(0, 500), 'getSalesOrder');\nconst so = (Array.isArray(env.results) ? env.results[0] : env) || {};\nif (!Array.isArray(so.generations) || !so.generations.length) return fail(404, 'Eclipse order ' + v.oid + ' not found.', 'getSalesOrder');\nconst gen = so.generations.find((g) => String(g.generationId) === v.genId);\nif (!gen) return fail(404, 'Order ' + v.oid + ' has no generation ' + v.genId + '.', 'getSalesOrder');\nconst status = String(gen.status || '');\n// Lines on this generation with a quantity: { lineId, productId, qty, price, um }.\nconst genLines = [];\nfor (const line of (Array.isArray(so.lines) ? so.lines : [])) {\n  for (const lg of (Array.isArray(line.generations) ? line.generations : [])) {\n    if (String(lg.generationId) !== v.genId) continue;\n    const qty = (Number(lg.stockQty) || 0) + (Number(lg.nonstockQty) || 0);\n    if (qty <= 0) continue;\n    genLines.push({\n      lineId: line.lineId, productId: String(line.productId), qty,\n      price: lg.price && lg.price.value != null ? Number(lg.price.value) : null,\n      // Line cost and COGS as saved on the order (null when restricted / missing).\n      cost: lg.cost && lg.cost.value != null ? Number(lg.cost.value) : null,\n      cogs: lg.cogs && lg.cogs.value != null ? Number(lg.cogs.value) : null,\n      um: line.displayUom || line.smallestUom || 'ea', umQuantity: Number(line.displayUomQty) || 1,\n      description: String(line.productDescription || line.productDecription || '').replace(/\\s*\\n\\s*/g, ' ').trim(),\n      lineStatus: String(line.status || ''),\n    });\n  }\n}\nif (status === 'Invoice') return fail(409, v.eSorderId + ' is already invoiced and cannot be cancelled.', 'checkStatus');\nif (status === 'Cancel') return fail(409, v.eSorderId + ' is already cancelled.', 'checkStatus');\nreturn [{ json: { ok: true, eSorderId: v.eSorderId, previousStatus: status } }];\n"
       },
       "id": "9467276d-23fd-582d-92c9-3789c202e76f",
       "name": "Check status",
@@ -149,6 +149,75 @@
     {
       "parameters": {
         "resource": "salesOrder",
+        "operation": "getOrderChangeLog",
+        "changeLogOrderId": "={{ $('Validate').first().json.oid }}",
+        "changeLogGenerationId": ""
+      },
+      "name": "Eclipse: change log",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "d2bb3ea8-ac73-489e-bb98-2aee0d737c0d",
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// A generation whose pick or ship ticket has printed can't be cancelled\n// (2026-11-06, on request). Same rule as the page's printed ticket tiles:\n// a change log entry on this generation (or ALL) whose comment starts with\n// \"Printed Pick Ticket\" / \"Printed Ship Ticket\". Only reached for statuses\n// other than Invoice and Cancel. If the change log can't be read, the\n// cancel is refused rather than risk cancelling a printed order.\nconst v = $('Validate').first().json;\nconst c = $('Check status').first().json;\nconst env = $input.first().json;\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\nif (env.error) return fail(502, 'Eclipse GET /SalesOrders/' + v.oid + '/OrderChangeLog failed, so ' + c.eSorderId + ' was not cancelled: ' + env.error + ' ' + JSON.stringify(env.message || '').substring(0, 500), 'getOrderChangeLog');\nconst list = Array.isArray(env.comments) ? env.comments : (Array.isArray(env.results) && env.results[0] && Array.isArray(env.results[0].comments) ? env.results[0].comments : []);\nconst onGen = (e) => (Array.isArray(e.generationIds) ? e.generationIds : [e.generationIds])\n  .filter((g) => g != null && g !== '').map(String)\n  .some((g) => g.toUpperCase() === 'ALL' || String(Number(g)) === v.genId);\nconst printed = ['Pick', 'Ship'].filter((kind) => list.some((e) => onGen(e) && new RegExp('^Printed ' + kind + ' Ticket', 'i').test(String(e.comment || '').trim())));\nif (printed.length) return fail(409, c.eSorderId + ' cannot be cancelled: its ' + printed.join(' and ').toLowerCase() + (printed.length > 1 ? ' tickets have' : ' ticket has') + ' printed.', 'checkPrinted');\nreturn [{ json: c }];\n"
+      },
+      "name": "Check printed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ],
+      "id": "d7af873b-21e4-43a7-89f0-e2e5f1fa163a"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "8968dcbb-925a-4fe4-b109-00d3b589d872",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aaf93b53-c5a7-4945-8d66-ba9f567e3034",
+      "name": "Not printed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "salesOrder",
         "operation": "updateStatus",
         "statusOrderId": "={{ $json.eSorderId }}",
         "statusOrderStatus": "Cancel"
@@ -158,7 +227,7 @@
       "type": "CUSTOM.eclipseApi",
       "typeVersion": 1,
       "position": [
-        1440,
+        2160,
         0
       ],
       "credentials": {
@@ -179,7 +248,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1680,
+        2400,
         0
       ]
     },
@@ -212,7 +281,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        1920,
+        2640,
         0
       ]
     },
@@ -230,7 +299,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2160,
+        2880,
         0
       ],
       "onError": "continueRegularOutput",
@@ -246,7 +315,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2640,
+        3360,
         0
       ]
     },
@@ -276,7 +345,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2040,
+        2760,
         224
       ]
     },
@@ -292,7 +361,7 @@
       "type": "CUSTOM.eclipseApi",
       "typeVersion": 1,
       "position": [
-        2040,
+        2760,
         432
       ],
       "onError": "continueRegularOutput",
@@ -312,7 +381,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2040,
+        2760,
         640
       ]
     },
@@ -328,7 +397,7 @@
       "typeVersion": 1,
       "id": "06f83373-c603-4fc1-b566-843c19738a9a",
       "position": [
-        2400,
+        3120,
         0
       ],
       "credentials": {
@@ -410,7 +479,7 @@
       "main": [
         [
           {
-            "node": "Eclipse: cancel",
+            "node": "Eclipse: change log",
             "type": "main",
             "index": 0
           }
@@ -524,6 +593,46 @@
         [
           {
             "node": "Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: change log": {
+      "main": [
+        [
+          {
+            "node": "Check printed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check printed": {
+      "main": [
+        [
+          {
+            "node": "Not printed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not printed?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: cancel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
             "type": "main",
             "index": 0
           }

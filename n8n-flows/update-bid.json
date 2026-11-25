@@ -855,7 +855,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const ops = $('Resolve').first().json.ops.shipVia;\nconst out = $input.all();\nfor (let i = 0; i < out.length; i++) {\n  const r = out[i].json;\n  if (r.error) {\n    const error = 'Eclipse PUT ship via failed on ' + ((ops[i] || {}).orderId || '?') + ': ' + r.error + ' ' + JSON.stringify(r.message || '').substring(0, 500);\n    return [{ json: { ok: false, statusCode: 502, error, body: { success: false, step: 'updateShipVia', changes: $('Resolve').first().json.changes,\n      error: error + ' Some changes may already be saved; reload the bid to see where it stands.' } } }];\n  }\n}\nreturn [{ json: { ok: true } }];\n"
+        "jsCode": "const ops = $('Resolve').first().json.ops.shipVia;\nconst out = $input.all();\nfor (let i = 0; i < out.length; i++) {\n  const r = out[i].json;\n  // Eclipse answers 403 \"The new Ship Via is the same that the actual Ship Via.\" when nothing needs\n  // changing (e.g. a new generation already took the ship via from the order). That is a success.\n  if (r.error && /same that the actual ship via/i.test(JSON.stringify(r.message || '') + ' ' + r.error)) continue;\n  if (r.error) {\n    const error = 'Eclipse PUT ship via failed on ' + ((ops[i] || {}).orderId || '?') + ': ' + r.error + ' ' + JSON.stringify(r.message || '').substring(0, 500);\n    return [{ json: { ok: false, statusCode: 502, error, body: { success: false, step: 'updateShipVia', changes: $('Resolve').first().json.changes,\n      error: error + ' Some changes may already be saved; reload the bid to see where it stands.' } } }];\n  }\n}\nreturn [{ json: { ok: true } }];\n"
       },
       "name": "Check ship via",
       "type": "n8n-nodes-base.code",

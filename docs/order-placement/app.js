@@ -15,7 +15,8 @@
 // ?e_sorder_id=S123.0001 opens an existing order instead. A Bid can have
 // its lines and shipping header changed (Update Bid, Alt+B) and be turned
 // into an order (Convert to Order, Alt+O); customers, PO and release stay
-// locked. Any order that is not invoiced or cancelled can be cancelled.
+// locked. Any order that is not invoiced or cancelled can be cancelled,
+// unless its pick or ship ticket has printed (change log).
 //
 // Each line ships from the branch picked on its inventory tiles (default:
 // the header's ship branch). Lines on several branches are placed as one
@@ -483,6 +484,10 @@
     // ?showAllPrinters=true: the Pick Up Now printer box also lists the ship
     // branch's "hidden" printers (show "no" in the user's table).
     var urlAllPrinters = params.get("showAllPrinters") === "true";
+    // &ship_to=<id> (Clone order, 2026-11-06): the new order goes straight
+    // to that ship-to, even when it is a bill-to that would show the picker.
+    var urlShipTo = params.get("ship_to") || "";
+    if (urlShipTo) setUrlParam("ship_to", null);
 
     var state = {
       view: "customer",          // customer | loading | orders | shipto | order | done | error
@@ -510,6 +515,8 @@
       changeLog: null,           // { orderId, loading, error, data } from order-changelog
       logNote: { text: "", busy: false, error: "" },   // change log comment box (order-changelog-comment)
       cancelAsk: false,          // "Cancel this order?" dialog open
+      cloneAsk: false,           // "Clone order" dialog open (cloneHtml)
+      cloneError: "",            // the browser blocked the clone's new tab
       cancelLost: { reason: "", details: "", tried: false },   // the Cancel dialog's lost reason and details
       sidePanel: true,           // side layout only: stock / breaks box open
       detailsModal: null,        // details layout only: { r, comment } "Line details" dialog
@@ -710,7 +717,12 @@
     // first, otherwise straight to the grid.
     function newOrderFromList() {
       var c = state.customer;
-      if (c.needs_ship_to_choice) {
+      var want = urlShipTo;
+      urlShipTo = "";
+      var wanted = want && [c.ship_to, c.customer].concat(c.ship_tos || []).filter(function (p) { return p && String(p.e_customer_id) === String(want); })[0];
+      if (wanted) {
+        startOrder(wanted);
+      } else if (c.needs_ship_to_choice) {
         state.keepOrder = false;
         state.view = "shipto";
         render();
@@ -946,6 +958,7 @@
       state.focus = saved ? saved.focus : { r: -1, c: 0 };
       state.confirm = null;
       state.cancelAsk = false;
+      state.cloneAsk = false;
       state.placeError = null;
       state.result = null;
       state.view = "order";
@@ -2223,6 +2236,9 @@
           var keep = root.querySelector("[data-action=keep-order]");
           if (cr) cr.focus();
           else if (keep && !root.querySelector(".fop-modal").contains(document.activeElement)) keep.focus();
+        } else if (state.cloneAsk) {
+          var clb = root.querySelector("[data-action=confirm-clone]");
+          if (clb && !root.querySelector(".fop-modal").contains(document.activeElement)) clb.focus();
         } else if (state.confirm) {
           // Phones and touch screens: no focus on open, since focusing the
           // order status dropdown popped its picker up straight away
@@ -3834,6 +3850,43 @@
       }).join("");
     }
 
+    // Why Cancel is blocked on a cancellable order, or "" (2026-11-06, on
+    // request): a printed pick or ship ticket (the same entries as the
+    // printed ticket tiles) means it can't be cancelled. While the change
+    // log loads, Cancel waits. If the change log failed to load, Cancel is
+    // allowed and cancel-order (which reads the change log itself and
+    // refuses a printed order) decides.
+    function cancelBlockedReason() {
+      var ex = state.existing;
+      if (!ex || !ex.cancellable) return "";
+      var cl = state.changeLog;
+      if (cl && cl.orderId === ex.order_id && cl.error) return "";
+      var entries = genLogEntries();
+      if (!entries) return "Checking whether a ticket has printed…";
+      var kinds = ["Pick", "Ship"].filter(function (kind) {
+        var re = new RegExp("^Printed " + kind + " Ticket", "i");
+        return entries.some(function (e) { return re.test(String(e.comment || "").trim()); });
+      });
+      if (!kinds.length) return "";
+      return "Can't be cancelled: its " + kinds.join(" and ").toLowerCase() + (kinds.length > 1 ? " tickets have" : " ticket has") + " printed.";
+    }
+
+    function cancelBtnHtml() {
+      var ex = state.existing;
+      var why = cancelBlockedReason();
+      return '<button class="fop-btn fop-btn--danger" data-action="ask-cancel"' + (why ? ' aria-disabled="true" title="' + esc(why) + '"' : "") +
+        ">Cancel " + (ex.editable ? "Bid" : "Order") + "</button>";
+    }
+
+    // The change log answered: refresh the Cancel button and the note under
+    // the title in place (no full render, so typing is not disturbed).
+    function refreshCancelBlock() {
+      var b = root.querySelector('[data-action="ask-cancel"]');
+      if (b) b.outerHTML = cancelBtnHtml();
+      var n = root.querySelector('[data-cell="existing-note-msg"]');
+      if (n) n.textContent = existingNoteMsg();
+    }
+
     // Payment tile after Delivered: order-lookup's payment_status (Eclipse
     // balanceDue vs salesTotal, the same rule as the HubSpot deal sync's
     // e_payment_status). "Paid" green, "Partially Paid" orange, nothing when
@@ -3875,8 +3928,7 @@
           '<button class="fop-btn" data-action="place-order"' + (orderReason ? ' aria-disabled="true" title="' + esc(orderReason) + '"' : "") +
           ">Place Order <span class=\"fop-key fop-key--dark\">" + altKey("O") + "</span></button>";
       }
-      var html = quoteBtnHtml() + (ex.cancellable
-        ? '<button class="fop-btn fop-btn--danger" data-action="ask-cancel">Cancel ' + (ex.editable ? "Bid" : "Order") + "</button>" : "");
+      var html = quoteBtnHtml() + (ex.cancellable ? cancelBtnHtml() : "");
       if (ex.editable) {
         var updReason = placeBlockedReason("update");
         var convReason = placeBlockedReason("convert");
@@ -3896,19 +3948,27 @@
     }
 
     // Under the title on an existing order: what can be changed here.
+    function existingNoteMsg() {
+      var ex = state.existing;
+      var printed = /^Can't be cancelled/.test(cancelBlockedReason());
+      return ex.editable
+        ? "On a bid the lines, PO, ship via, ship branch, dates and notes can be changed (Update Bid), and Convert to Order makes it an order." +
+          (printed ? " A ticket has printed, so it can't be cancelled." : "")
+        : ex.cancellable ? "This order is " + statusLabel(ex.status) + ", so only its PO, shipping instructions and internal notes can be changed here (Update Order). " +
+          (printed ? "A ticket has printed, so it can't be cancelled." : "It can still be cancelled.")
+        : "This order is " + statusLabel(ex.status) + ", so it can't be edited here.";
+    }
+
     function existingNoteHtml() {
       var ex = state.existing;
       if (!ex) return "";
-      var msg = ex.editable
-        ? "On a bid the lines, PO, ship via, ship branch, dates and notes can be changed (Update Bid), and Convert to Order makes it an order."
-        : ex.cancellable ? "This order is " + statusLabel(ex.status) + ", so only its PO, shipping instructions and internal notes can be changed here (Update Order). It can still be cancelled."
-        : "This order is " + statusLabel(ex.status) + ", so it can't be edited here.";
+      var msg = existingNoteMsg();
       var n = state.notice;
       return (n ? '<div class="fop-alert fop-alert--success">' + esc(n.text) + "</div>" +
           (n.warning ? '<div class="fop-alert fop-alert--warning">' + esc(n.warning) + "</div>" : "") +
           (n.hubspotError ? '<div class="fop-alert fop-alert--warning">HubSpot sync did not start: ' + esc(n.hubspotError) +
             ". The deal will appear on the next scheduled sync.</div>" : "") : "") +
-        '<div class="fop-alert fop-alert--info">' + esc(msg) + "</div>";
+        '<div class="fop-alert fop-alert--info" data-cell="existing-note-msg">' + esc(msg) + "</div>";
     }
 
     // Right side of the action bar on an existing order: Eclipse's last change
@@ -3934,10 +3994,9 @@
             '<span class="fop-tab__full">' + esc(genLabel(g)) + '</span><span class="fop-tab__short">' + esc(genLabel(g, true)) + "</span>" +
             tabStatusHtml(g) + "</button>";
         }).join("") + "</div>" : "") +
-        // Far right of the row (on request): Change log, then Exit.
+        // Far right of the row (on request): Clone order, Change log, then Exit.
         '<div class="fop-row fop-switch__end">' +
-        '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-log">Change log</button>' +
-        exitBtnHtml() + "</div>" +
+        topBtnsHtml() + "</div>" +
         "</div>";
     }
 
@@ -3951,6 +4010,14 @@
       var kind = s === "Bid" ? "bid" : s === "Invoice" ? "invoice" : s === "Cancel" ? "cancel" : "open";
       var word = { bid: "Bid", invoice: "Invoiced", cancel: "Cancelled", open: "Open" }[kind];
       return '<span class="fop-tabst fop-tabst--' + kind + '">' + word + "</span>";
+    }
+
+    // The buttons at the top of an existing order: Clone order (2026-11-06,
+    // on request), Change log, Exit.
+    function topBtnsHtml() {
+      return '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="ask-clone">Clone order</button>' +
+        '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-log">Change log</button>' +
+        exitBtnHtml();
     }
 
     function exitBtnHtml() {
@@ -4111,6 +4178,7 @@
           if (state.logModal) { render(); return; }
           var t = root.querySelector('[data-cell="order-title"]');
           if (t) t.innerHTML = orderTitleHtml();
+          refreshCancelBlock();
         });
     }
 
@@ -4605,6 +4673,88 @@
       loadExistingOrder(orderId);
     }
 
+    // ── Clone order (2026-11-06, on request) ──────────────────────────────
+    // Opens a brand new order in a new browser tab with the open
+    // generation's ship-to (and so its bill-to) and its product lines and
+    // quantities, nothing else: no header fields, prices, line comments or
+    // line branches. The old order is left as it is. It reuses the
+    // ?e_customer_id&e_product_ids&quantities link (new_order=1 when there
+    // are no product lines), plus &ship_to so a ship-to that is also a
+    // bill-to skips the ship-to picker. Custom lines (unsaved, or saved as
+    // product 15680) can't go in the link, so they are left out and the
+    // dialog says how many.
+    function cloneLines() {
+      return state.lines.filter(function (l) { return !l.custom && l.productId && !isItemLine(l) && Number(l.qty) > 0; });
+    }
+    function cloneSkipped() {
+      return state.lines.filter(function (l) { return l.custom || (isItemLine(l) && Number(l.qty) > 0); }).length;
+    }
+    function cloneUrl() {
+      var st = state.shipTo || {};
+      var lines = cloneLines();
+      var p = new URLSearchParams();
+      p.set("e_customer_id", st.e_customer_id);
+      p.set("ship_to", st.e_customer_id);
+      if (lines.length) {
+        p.set("e_product_ids", lines.map(function (l) { return l.productId; }).join(","));
+        p.set("quantities", lines.map(function (l) { return Math.max(1, Math.round(Number(l.qty))); }).join(","));
+      } else p.set("new_order", "1");
+      var actAs = readParams().get("e_user_id");
+      if (actAs) p.set("e_user_id", actAs);
+      return window.location.pathname + "?" + p.toString().replace(/%2C/gi, ",");
+    }
+    function askClone() {
+      if (!state.existing || !state.shipTo || state.placing) return;
+      state.cloneAsk = true;
+      state.cloneError = "";
+      render();
+    }
+    function closeClone() {
+      state.cloneAsk = false;
+      state.cloneError = "";
+      render();
+    }
+    function confirmClone() {
+      var w = window.open(cloneUrl(), "_blank");
+      if (!w) {
+        state.cloneError = "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
+        render();
+        return;
+      }
+      try { w.opener = null; } catch (err) { /* cross-origin: nothing to clear */ }
+      closeClone();
+    }
+    function cloneHtml() {
+      var ex = state.existing, c = state.customer || {}, st = state.shipTo || {}, bt = c.bill_to || {};
+      var n = cloneLines().length, skipped = cloneSkipped();
+      var gens = state.order ? (state.order.generations || []).length : 1;
+      return (
+        '<div class="fop-modal" role="dialog" aria-modal="true" aria-labelledby="fop-clone-title" aria-describedby="fop-clone-desc">' +
+        '<div class="fop-modal__box fop-modal__box--sm">' +
+        '<h2 class="fop-h2" id="fop-clone-title">Clone order ' + esc(ex.e_sorder_id) + "?</h2>" +
+        '<div class="fop-cancel-desc fop-clone-desc" id="fop-clone-desc">' +
+        "<p>This opens a completely new order with its own order ID. " + esc(ex.e_sorder_id) +
+        " is not cancelled and stays exactly as it is.</p>" +
+        "<p>Only these carry over to the new order:</p>" +
+        '<ul class="fop-clone-list">' +
+        "<li><b>Bill-to:</b> " + esc(bt.name || "") + (bt.e_customer_id ? " (" + esc(bt.e_customer_id) + ")" : "") + "</li>" +
+        "<li><b>Ship-to:</b> " + esc(st.name || "") + (st.e_customer_id ? " (" + esc(st.e_customer_id) + ")" : "") + "</li>" +
+        "<li><b>Products and quantities:</b> " + n + " line" + (n === 1 ? "" : "s") +
+        (gens > 1 ? " from the open generation (" + esc(genLabel(ex)) + ")" : "") + "</li>" +
+        "</ul>" +
+        "<p>Nothing else is copied: no PO, ship via, dates, shipping instructions, internal notes, prices or line comments.</p>" +
+        (skipped ? '<div class="fop-alert fop-alert--info">' + skipped + " custom line" + (skipped === 1 ? " is" : "s are") +
+          " not copied. Add " + (skipped === 1 ? "it" : "them") + " on the new order with + Custom line.</div>" : "") +
+        "<p>Clicking Clone order closes this window and opens the new order in a new browser tab.</p>" +
+        "</div>" +
+        (state.cloneError ? '<div class="fop-alert fop-alert--error">' + esc(state.cloneError) + "</div>" : "") +
+        '<div class="fop-row fop-row--end">' +
+        '<button class="fop-btn fop-btn--ghost" data-action="close-clone">Exit <span class="fop-key">Esc</span></button>' +
+        '<button class="fop-btn" data-action="confirm-clone">Clone order</button>' +
+        "</div></div></div>"
+      );
+    }
+
     // What is wrong with the Cancel dialog's lost reason and details: { reason, details }, "" when fine.
     function cancelLostErrors() {
       var c = state.cancelLost;
@@ -4668,6 +4818,10 @@
         // is the same centred width as the regular page.
         '<div class="fop-wrap fop-wrap--wide' + (sideLayout && stockShown() ? " fop-wrap--sideopen" : "") + '">' +
         '<div class="fop-top">' +
+        // Phones, existing orders: Clone order, Change log and Exit above the order number
+        // (2026-11-06, on request); the switcher row's pair is hidden there.
+        (state.existing ? '<div class="fop-row fop-top__phone">' +
+          topBtnsHtml() + "</div>" : "") +
         '<div data-cell="order-title">' + orderTitleHtml() + "</div>" +
         // Existing orders: Exit sits right of Change log in the switcher row
         // (2026-10-19, on request); new orders keep it here.
@@ -4723,6 +4877,7 @@
         (state.customModal ? customModalHtml() : "") +
         (state.detailsModal ? detailsModalHtml() : "") +
         (state.cancelAsk ? cancelHtml() : "") +
+        (state.cloneAsk ? cloneHtml() : "") +
         (state.logModal ? changeLogHtml() : "") +
         (state.quoteModal ? quoteModalHtml() : "") +
         "</div>"
@@ -5833,7 +5988,7 @@
     }
 
     function askCancel() {
-      if (state.placing || !state.existing || !state.existing.cancellable) return;
+      if (state.placing || !state.existing || !state.existing.cancellable || cancelBlockedReason()) return;
       state.cancelAsk = true;
       state.cancelLost = { reason: "", details: "", tried: false };
       state.placeError = null;
@@ -6175,6 +6330,7 @@
       var t = navParts(to);
       state.confirm = null;
       state.cancelAsk = false;
+      state.cloneAsk = false;
       state.placeError = null;
       state.logModal = false;
       state.quoteModal = null;
@@ -6282,6 +6438,7 @@
       if (state.quoteModal) closeQuote();
       else if (state.logModal) closeChangeLog();
       else if (state.cancelAsk) closeCancel();
+      else if (state.cloneAsk) closeClone();
       else if (state.customModal) closeCustomModal();
       else if (state.detailsModal) closeDetails(false);
       else if (state.confirm && !state.placing) { state.confirm = null; state.placeError = null; render(); }
@@ -6357,6 +6514,9 @@
         case "branch-menu": commitFocusedBox(); keepKeyboardDown(); state.branchMenu = state.branchMenu === r ? null : r; render(); break;
         case "new-from-list": newOrderFromList(); break;
         case "change-log": openChangeLog(); break;
+        case "ask-clone": askClone(); break;
+        case "close-clone": closeClone(); break;
+        case "confirm-clone": confirmClone(); break;
         case "close-log": closeChangeLog(); break;
         case "add-log-note": addLogNote(); break;
         case "view-quote": openQuote(); break;
@@ -6746,6 +6906,21 @@
         return;
       }
 
+      // Clone order dialog: Esc closes; Enter and Space act on the focused
+      // button (focus starts on Clone order); Tab stays in the dialog.
+      if (state.view === "order" && state.cloneAsk) {
+        if (e.key === "Escape") { e.preventDefault(); closeClone(); }
+        else if (e.key === "Tab") {
+          var kbtns = root.querySelectorAll(".fop-modal button:not([disabled])");
+          if (kbtns.length) {
+            var ki = Array.prototype.indexOf.call(kbtns, document.activeElement);
+            e.preventDefault();
+            kbtns[(ki + (e.shiftKey ? -1 : 1) + kbtns.length) % kbtns.length].focus();
+          }
+        }
+        return;
+      }
+
       // Custom line dialog: Esc closes, Enter saves (Ctrl+Enter inside the
       // customizations box, where Enter is a new line), Tab stays in the dialog.
       if (state.view === "order" && state.customModal) {
@@ -6968,7 +7143,7 @@
       if (root.contains(e.target)) return;
       if (isShortcutMod(e)) { onKey(e); return; }
       if (e.key !== "Escape" && e.key !== "Tab") return;
-      if (state.view === "order" && (state.quoteModal || state.logModal || state.cancelAsk || state.confirm || state.customModal || state.detailsModal)) onKey(e);
+      if (state.view === "order" && (state.quoteModal || state.logModal || state.cancelAsk || state.cloneAsk || state.confirm || state.customModal || state.detailsModal)) onKey(e);
     });
 
     // Close an open list when clicking elsewhere.

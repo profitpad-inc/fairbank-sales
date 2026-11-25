@@ -92,6 +92,7 @@ body {
 }
 
 .fop-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fop-top > .fop-top__phone { display: none; }
 .fop-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .fop-row--end { justify-content: flex-end; }
 .fop-muted { color: var(--muted); }
@@ -839,6 +840,12 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
 }
 .fop-modal__box--sm { max-width: 460px; }
 .fop-cancel-desc { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); }
+/* Clone order dialog (2026-11-06): paragraphs and the carried-over list. */
+.fop-clone-desc p { margin: 0 0 10px; }
+.fop-clone-desc p:last-child { margin-bottom: 0; }
+.fop-clone-desc .fop-alert { margin: 0 0 10px; }
+.fop-clone-list { margin: 0 0 10px; padding-left: 20px; }
+.fop-clone-list li { margin: 2px 0; }
 .fop-row--removed td { color: var(--muted); text-decoration: line-through; }
 .fop-row--removed td:last-child { text-decoration: none; }
 .fop-bar__actions { align-items: center; }
@@ -1127,6 +1134,22 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
   .fop-grid--nostock.fop-grid--details .fop-line { grid-template-columns: 36px 150px minmax(160px, 1fr) 120px 110px 100px 110px 64px; }
 }
 
+/* Narrow desktop / tablet, 768 to 1099px (2026-11-06): the fixed columns
+   above add up to about 990px, so at ~820px the Br, All and × columns ran
+   past the card and the page scrolled sideways (the top bar stopped short).
+   Same columns, narrower, about 700px, and a little less cell padding. */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .fop-line { grid-template-columns: 28px 100px minmax(96px, 1fr) 80px 84px 76px 96px 60px 56px 32px; }
+  .fop-grid--noall .fop-line { grid-template-columns: 28px 100px minmax(96px, 1fr) 80px 84px 76px 96px 60px 32px; }
+  .fop-grid--details .fop-line { grid-template-columns: 28px 100px minmax(96px, 1fr) 80px 84px 76px 96px 60px 64px; }
+  .fop-grid--nostock .fop-line { grid-template-columns: 28px 100px minmax(96px, 1fr) 80px 84px 76px 96px 32px; }
+  .fop-grid--nostock.fop-grid--details .fop-line { grid-template-columns: 28px 100px minmax(96px, 1fr) 80px 84px 76px 96px 64px; }
+  .fop-cell { padding-left: 6px; padding-right: 6px; }
+  .fop-line--head { letter-spacing: .04em; }
+  /* The × is 28px wide: no side padding so it fits its 32px column. */
+  .fop-line .fop-cell--del { padding-left: 0; padding-right: 0; }
+}
+
 /* ── Phone pass (2026-10-19): tighter, less chunky ──
    Less padding on the page, cards and header; the line card puts its ×
    (and the Details button) beside the product box instead of on a row of
@@ -1140,13 +1163,22 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
   /* Bottom padding matches the fixed action bar's own height (app.js
      syncBarSpace, --fop-bar-h), which grows with Last modified / wrapped
      buttons; 96px covers the common case before that runs. */
-  .fop-app { padding: 50px 12px var(--fop-bar-h, 96px); }
+  /* Top: 12px (2026-11-06, on request). The 50px was room for the old
+     floating sign-in chip; the chip now lives in the sticky top bar, which
+     sits above #app in the flow, so it only left an empty gap. */
+  .fop-app { padding: 12px 12px var(--fop-bar-h, 96px); }
   .fop-wrap { gap: 12px; }
   .fop-h1 { font-size: 26px; }
   /* Title, then its buttons on their own row (the sign-in chip sits top right). */
   .fop-top { flex-direction: column; align-items: flex-start; gap: 8px; }
   .fop-top > .fop-row { gap: 8px; align-self: flex-end; justify-content: flex-end; }
   .fop-top .fop-key { display: none; }
+  /* Existing orders: Change log and Exit move above the order number
+     (2026-11-06, on request), out of the generation tabs row. */
+  .fop-top > .fop-top__phone { display: flex; flex-wrap: wrap; }
+  /* New orders: their Exit row goes above "New order" too, to match. */
+  .fop-top > .fop-row { order: -1; }
+  .fop-switch > .fop-switch__end { display: none; }
   .fop-card { padding: 14px 12px; }
   .fop-btn { padding: 9px 14px; font-size: 16px; }
   .fop-btn--sm { padding: 6px 10px; font-size: 14px; }
@@ -1299,8 +1331,11 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
 
   /* Action bar: one row, total left and buttons right. On an existing order
      "Last modified" takes its own line above the buttons. */
+  /* Narrow phones (2026-11-06): the bar wraps, so when the total (plus the
+     "Over available credit" tag) leaves too little room, the buttons drop
+     to their own full-width row under it instead of overlapping. */
   .fop-bar {
-    flex-wrap: nowrap; align-items: flex-end; gap: 10px;
+    flex-wrap: wrap; align-items: flex-end; gap: 8px 10px;
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   }
   .fop-bar__totals { width: auto; flex: none; align-self: center; }
@@ -1308,7 +1343,14 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
   /* Over credit limit tag: back next to the Total here (no room below the
      subtotal box on a phone), its own line like the "prices pending" note
      so it never crowds the buttons. */
-  .fop-credit-tag--bar { display: block; margin: 2px 0 0; }
+  /* 2026-11-06, on request: beside the total on the same line, not under it
+     (the buttons take their own row whenever the tag shows). */
+  .fop-credit-tag--bar { display: inline-block; margin: 0 0 0 10px; vertical-align: middle; }
+  /* ...right-aligned: with the tag, the totals take the full row. */
+  .fop-bar__totals:has(.fop-credit-tag--bar .fop-status) {
+    flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px;
+  }
+  .fop-bar__totals:has(.fop-credit-tag--bar .fop-status) .fop-credit-tag--bar { margin-left: auto; }
   .fop-credit-tag--sum { display: none; }
   .fop-bar__actions { width: auto; flex: 1; min-width: 0; gap: 8px; justify-content: flex-end; }
   .fop-bar__actions .fop-btn { padding: 7px 8px; font-size: 15px; letter-spacing: .03em; white-space: nowrap; min-width: 0; }
@@ -1317,7 +1359,17 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
      under them (labels wrapped onto two lines and Cancel looked primary). */
   .fop-bar__actions .fop-btn { flex: 1 1 0; }
   .fop-bar__actions [data-action="convert-bid"] { flex-basis: 100%; }
-  .fop-lastmod { font-size: 12px; text-align: right; white-space: normal; }
+  /* Never narrower than the label (min-width: 0 let them shrink under it
+     and overlap); if a row still can't hold them they wrap. Three or more
+     buttons (on request, 2026-11-06) take their own row under the total, two
+     per row: four make a 2x2, three make two on top and one full width. */
+  .fop-bar__actions .fop-btn { min-width: max-content; }
+  .fop-bar__actions:has(> .fop-btn:nth-of-type(3)) { flex-basis: 100%; }
+  .fop-bar__actions:has(> .fop-btn:nth-of-type(3)) .fop-btn { flex: 1 1 calc(50% - 4px); }
+  .fop-bar__totals:has(.fop-credit-tag--bar .fop-status) + .fop-bar__actions { flex-basis: 100%; }
+  /* Last modified at the bottom of the bar, under the buttons (2026-11-06,
+     on request; it was above them). */
+  .fop-lastmod { font-size: 12px; text-align: right; white-space: normal; order: 99; }
 
   /* Dialogs: a little more room for content. */
   .fop-modal { padding: 10px; }
