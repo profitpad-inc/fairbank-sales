@@ -5585,7 +5585,7 @@
       } else {
         list.innerHTML = ac.items.map(function (it, i) {
           if (kind === "order") return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-ac="' + i + '" role="option">' +
-            '<span class="fop-badge">' + esc(it.e_sorder_id) + "</span> " + esc(orderHitLabel(it)) + "</div>";
+            '<span class="fop-badge">' + esc(it.badge || it.e_sorder_id) + "</span> " + esc(orderHitLabel(it)) + "</div>";
           var badge = kind === "customer" ? it.e_customer_id : it.e_product_id;
           var label = kind === "customer" ? it.name : it.description;
           return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-ac="' + i + '" role="option">' +
@@ -5659,15 +5659,34 @@
         .filter(Boolean).join(" · ");
     }
 
-    // Every generation of the order (e-order-placement/order), the typed
-    // generation first. Each item carries the whole order, so a pick opens
-    // it without reading it again.
+    // An invoice id is the order number and a 3-digit invoice number
+    // (S2745318.001); a generation id has 4 digits (S2745318.0003). Invoice
+    // numbers do not follow generation numbers (2026-11-25, on request).
+    function isInvoiceSearch(id) { return /\.\d{1,3}$/.test(id); }
+    function invoiceId(g) {
+      return g.invoice_number == null ? "" :
+        String(g.e_sorder_id).split(".")[0] + "." + ("00" + g.invoice_number).slice(-3);
+    }
+
+    // The order's generations (e-order-placement/order). An invoice id
+    // (S2745318.001) lists only the generation with that invoice number,
+    // badged with the invoice id; a generation id (S2745318.0003) lists only
+    // that generation; a bare order number lists every generation
+    // (2026-11-25, on request). The order is read by its bare number, since
+    // an invoice number is not a generation. Each item carries the whole
+    // order, so a pick opens it without reading it again.
     function searchOrder(id) {
-      return getJson(API.order, { e_sorder_id: id }, LOAD_TIMEOUT_MS).then(function (o) {
+      var base = id.split(".")[0];
+      return getJson(API.order, { e_sorder_id: base }, LOAD_TIMEOUT_MS).then(function (o) {
         var gens = (o.generations || []).map(function (g) { return Object.assign({ order: o }, g); });
-        var want = /\.\d+$/.test(id) ? Number(id.split(".")[1]) : null;
-        return gens.filter(function (g) { return g.generation_id === want; })
-          .concat(gens.filter(function (g) { return g.generation_id !== want; }));
+        var want = /\.\d+$/.test(id) ? Number(id.split(".")[1]) : 0;
+        // No suffix, or only zeros so far (".0", ".00" while typing .0003).
+        if (!want) return gens;
+        if (isInvoiceSearch(id)) {
+          return gens.filter(function (g) { return g.invoice_number != null && Number(g.invoice_number) === want; })
+            .map(function (g) { return Object.assign({ badge: invoiceId(g) }, g); });
+        }
+        return gens.filter(function (g) { return Number(g.generation_id) === want; });
       }).catch(function (err) {
         // The flow answers 404 for an order or generation Eclipse does not have.
         if (err && err.status === 404) return [];
@@ -5685,7 +5704,7 @@
         acRender(input, "order", null, [], "Looking up order " + oid + "…");
         searchOrder(oid).then(function (items) {
           if (document.activeElement !== input || input.value.trim() !== q) return;
-          acRender(input, "order", null, items, items.length ? null : "No order " + oid + " found");
+          acRender(input, "order", null, items, items.length ? null : "No " + (isInvoiceSearch(oid) ? "invoice " : "order ") + oid + " found");
         }).catch(function (err) {
           if (document.activeElement === input && input.value.trim() === q) acRender(input, "order", null, [], "Order lookup failed: " + err.message);
         });
@@ -7020,7 +7039,18 @@
           e.preventDefault();
           if (ac && ac.items.length) acPick(ac.active);
           else if (/^\.?\d+$/.test(t.value.trim())) loadCustomer(t.value.trim().replace(/^\./, ""));
-          else if (orderSearchId(t.value.trim())) { acClose(); loadExistingOrder(orderSearchId(t.value.trim())); }
+          else if (orderSearchId(t.value.trim())) {
+            var oid = orderSearchId(t.value.trim());
+            acClose();
+            // An invoice id is not a generation: find its generation first.
+            if (!isInvoiceSearch(oid)) loadExistingOrder(oid);
+            else searchOrder(oid).then(function (items) {
+              if (items.length) loadExistingOrder(items[0].e_sorder_id, items[0].order);
+              else if (document.activeElement === t) acRender(t, "order", null, [], "No invoice " + oid + " found");
+            }).catch(function (err) {
+              if (document.activeElement === t) acRender(t, "order", null, [], "Order lookup failed: " + err.message);
+            });
+          }
         } else if (e.key === "Escape") acClose();
         return;
       }
