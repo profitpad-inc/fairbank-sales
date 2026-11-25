@@ -840,7 +840,12 @@
       (pre ? Promise.resolve(pre) : getJson(API.order, { e_sorder_id: state.orderId }, LOAD_TIMEOUT_MS))
         .then(function (o) {
           state.order = o;
-          return openGen(o.generation_id);
+          // The id's own generation: a pre-read order's top level is
+          // whichever generation it was read on, not the one picked
+          // (2026-11-25 fix: picking S2745318.001 opened .0001, not .0003).
+          var m = state.orderId.match(/\.(\d{4})$/);
+          var want = m && (o.generations || []).filter(function (g) { return Number(g.generation_id) === Number(m[1]); })[0];
+          return openGen(want ? want.generation_id : o.generation_id);
         })
         .catch(function (err) {
           state.view = "error";
