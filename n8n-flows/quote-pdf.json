@@ -1,0 +1,894 @@
+{
+  "name": "e-order-placement: quote pdf",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "e-order-placement/quote-pdf",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "authentication": "jwtAuth"
+      },
+      "id": "5bdd3f38-a325-5253-86c9-88299387ffe8",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "7f27cb16-e9b9-513f-81ae-d964dab04ae1",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// POST { e_sorder_id: \"S2735070.0001\" }. The signed-in rep (session JWT)\n// is the \"Printed By\" on a new PDF.\nconst item = $input.first().json;\nconst b = item.body || {};\nconst jwt = item.jwtPayload || {};\nconst m = String(b.e_sorder_id || '').trim().toUpperCase().match(/^S?(\\d+)\\.(\\d{1,4})$/);\nif (!m) return [{ json: { ok: false, statusCode: 400, body: { success: false, error: 'Missing or invalid e_sorder_id (expected S1234567.0001).', step: 'validate' } } }];\nreturn [{ json: {\n  ok: true,\n  oid: 'S' + m[1],\n  genId: String(Number(m[2])),\n  e_sorder_id: 'S' + m[1] + '.' + m[2].padStart(4, '0'),\n  user_id: String(jwt.e_user_id || '').trim().toUpperCase(),\n  user_email: String(jwt.email || '').trim().toLowerCase(),\n} }];"
+      },
+      "id": "8ae9d2e0-fef4-572a-8cb0-d0641775061c",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "97f05521-c657-5a9c-86a0-06637d7f5579",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "salesOrder",
+        "operation": "get",
+        "salesOrderId": "={{ $json.oid }}"
+      },
+      "id": "ca343df2-6d08-50be-8b2c-73f94b182051",
+      "name": "Eclipse: get order",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The generation's header and lines (lines with a quantity, as\n// order-lookup counts them), plus the ids the next lookups need.\nconst v = $('Validate').first().json;\nconst env = $input.first().json || {};\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\n// n8n's continue-on-fail error is an object: HubSpot's message is in\n// description, its missing scopes in the cause text.\nconst errText = (e) => {\n  if (!e) return '';\n  if (typeof e !== 'object') return String(e);\n  const scopes = String((e.cause && e.cause.message) || '').match(/requiredGranularScopes[^\\[]*\\[([^\\]]*)\\]/);\n  return String(e.description || e.message || JSON.stringify(e)) + (scopes ? ' Missing HubSpot scopes: ' + scopes[1].replace(/[\\\\\\\\\"]/g, '') + '.' : '');\n};\nif (env.error) return fail(502, 'Eclipse order lookup failed: ' + errText(env.error).substring(0, 400), 'getSalesOrder');\nconst so = (Array.isArray(env.results) ? env.results[0] : env) || {};\nconst gen = (Array.isArray(so.generations) ? so.generations : []).find((g) => String(g.generationId) === v.genId);\nif (!gen) return fail(404, 'Eclipse has no order ' + v.e_sorder_id + '.', 'getSalesOrder');\nconst s = (x) => (x == null ? '' : String(x)).trim();\nconst money = (x) => (x && x.value != null && isFinite(Number(x.value)) ? Number(x.value) : null);\n\nconst lines = [];\nfor (const line of (Array.isArray(so.lines) ? so.lines : [])) {\n  const lg = (Array.isArray(line.generations) ? line.generations : []).find((g) => String(g.generationId) === v.genId);\n  if (!lg) continue;\n  const qty = (Number(lg.stockQty) || 0) + (Number(lg.nonstockQty) || 0);\n  if (qty <= 0) continue;\n  // productDescription is the catalog number and the description on their\n  // own lines; the Eclipse form prints them joined on the main row and then\n  // each on its own line under it.\n  const desc = String(line.productDescription || line.productDecription || '').split(/\\r?\\n/).map((x) => x.trim()).filter(Boolean);\n  const price = money(lg.price);\n  lines.push({\n    line_id: line.lineId,\n    qty,\n    uom: s(line.displayUom || line.smallestUom || 'ea').toLowerCase().slice(0, 2) || 'ea',\n    title: desc.join(' ') || ('Product ' + s(line.productId)),\n    descLines: desc,\n    unitPrice: price,\n    ext: price == null ? null : Math.round(qty * price * 100) / 100,\n  });\n}\nlines.sort((a, b) => Number(a.line_id) - Number(b.line_id));\n\nreturn [{ json: {\n  ok: true,\n  status: s(gen.status),\n  billToId: s(gen.billToId),\n  shipToId: s(gen.shipToId),\n  shipToName: s(gen.shipToName),\n  shipAddress: [s(gen.shippingAddressLine1), s(gen.shippingAddressLine2)].filter(Boolean),\n  shipCity: s(gen.shippingCity), shipState: s(gen.shippingState), shipPostal: s(gen.postalCode),\n  branchId: s(gen.shipBranch),\n  writer: s(gen.writer).toUpperCase(),\n  salesperson: s(gen.outsideSalesperson),\n  po: s(gen.poNumber),\n  release: s(gen.releaseNumber),\n  shipVia: s(gen.shipVia),\n  terms: s(gen.overrideTerms || gen.termsCode),\n  shipDate: s(gen.shipDate),\n  expireDate: s(gen.priceExpireDate),\n  salesTotal: money(gen.salesTotal),\n  shipping: (money(gen.freightOutBillable) || 0) + (money(gen.handlingOutBillable) || 0) + (money(gen.handlingInBillable) || 0) + (money(gen.freightInBillable) || 0),\n  lines,\n  customerIds: [...new Set([s(gen.billToId), s(gen.shipToId)].filter(Boolean))].join(','),\n} }];"
+      },
+      "id": "0a73ea49-18b0-5837-8439-ee4ea3ece065",
+      "name": "Pick generation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c4fc9258-f75e-5f7a-89a5-6494e928b6d1",
+      "name": "Order ok?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "customer",
+        "operation": "getMany",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "pageSize": 10,
+        "fieldsFilterMode": "selected",
+        "fieldsToInclude": "name,addressLine1,addressLine2,city,state,postalCode",
+        "additionalOptions": {
+          "id": "={{ $json.customerIds }}"
+        }
+      },
+      "id": "86f6fb4c-18e3-5244-8396-856a7d517769",
+      "name": "Eclipse: get customers",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        0
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resource": "branch",
+        "operation": "getMany",
+        "returnAll": false,
+        "pageSize": 1,
+        "additionalOptions": {
+          "id": "={{ $('Pick generation').first().json.branchId }}"
+        }
+      },
+      "id": "f177e67c-3173-5cd1-8d3b-cddfb608cfc1",
+      "name": "Eclipse: get branch",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "customer",
+        "operation": "getMany",
+        "returnAll": false,
+        "pageSize": 1,
+        "fieldsFilterMode": "selected",
+        "fieldsToInclude": "name,addressLine1,addressLine2,city,state,postalCode,phones",
+        "additionalOptions": {
+          "id": "={{ String((($json.results || [])[0] || {}).branchEntityId || '0') }}"
+        }
+      },
+      "id": "40c973b2-a070-5f24-8fe9-aeedd5ce04e5",
+      "name": "Eclipse: branch entity",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        0
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "users",
+        "operation": "search",
+        "searchInputMode": "json",
+        "filterJson": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'e_user_id', operator: 'EQ', value: $('Pick generation').first().json.writer || '-' }] }] }) }}",
+        "returnAll": false,
+        "limit": 1,
+        "searchOptions": {
+          "errorWhenNotFound": false,
+          "properties": [
+            "e_user_id",
+            "hs_given_name",
+            "hs_family_name"
+          ]
+        }
+      },
+      "id": "a2364592-de56-5aab-8d00-b8cf5f8af031",
+      "name": "HubSpot: writer",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "objects",
+        "objectType": "0-3",
+        "operation": "get",
+        "objectId": "={{ $('Validate').first().json.e_sorder_id }}",
+        "properties": [
+          "e_sorder_id",
+          "dealname",
+          "quote_sent_log",
+          "quote_attachment"
+        ],
+        "additionalOptions": {
+          "idProperty": "e_sorder_id",
+          "errorWhenNotFound": false
+        }
+      },
+      "id": "045887d9-e7e8-5b23-8feb-eb7c96312c11",
+      "name": "HubSpot: get deal",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ---- template.js (pasted by n8n-flows/quote-pdf/build-flow.js) ----\n// Fairbank quotation, the Eclipse printout layout, as an HTML page for the\n// quote renderer (Chromium prints it to PDF). Source of truth for the\n// `Build HTML` Code node in n8n-flows/quote-pdf.json: build-flow.js pastes\n// this file into that node, so edit here and rebuild.\n//\n// Mirrors the Eclipse quote PDF (e.g. \"Quote 65717814453.pdf\", S2735070.0001)\n// and reuses the CSS of Fairbank's HubSpot quote template (copied into the\n// ProfitPad CRM as scripts/document-templates/fairbank-quotation.liquid).\n//\n// buildQuoteHtml(q) takes:\n//   quoteNumber        'S2735070.0001'\n//   expirationDate     'YYYY-MM-DD' or ''\n//   branch             { name, lines: ['989 W Steeple Bay Pkwy', 'WICHITA, KS 67217', 'Phone …', 'Fax …'] }\n//   quoteTo, shipTo    { name, lines: [street…, 'City, ST 12345'] }\n//   customerNumber, customerPo, jobName, salesperson, writer, shipVia,\n//   terms, shipDate ('YYYY-MM-DD' or ''), freightAllowed ('Yes' / 'No')\n//   lines              [{ qty, uom, title, descLines: [], unitPrice, ext }]\n//   subtotal, shipping, amountDue   numbers\n//   notes              optional text (replaces the standard notes)\n//   printedBy, printedAt (ISO; shown in America/Chicago, as Eclipse does)\n//   logoDataUrl, barcodeDataUrl     data: URLs (the renderer has no network)\n// The page count box reads \"1 of __PAGE_COUNT__\"; the renderer fills it in.\n\nconst QUOTE_CSS = `\n  @page { size: Letter; margin: 0.3in 0.5in 0.35in; }\n  :root {\n    --font-base: 9.5pt; --font-quotation-title: 20pt; --font-branch-info: 9pt;\n    --font-meta: 8.5pt; --font-meta-header: 8pt; --font-addr: 9pt; --font-addr-label: 8pt;\n    --font-info-header: 7.5pt; --font-info-cell: 9pt; --font-lines-header: 8.5pt;\n    --font-lines-cell: 9pt; --font-lines-sub: 8pt; --font-notes: 9pt; --font-totals: 9pt; --font-footer: 7.5pt;\n    --color-text: #000; --color-text-footer: #444; --color-border: #000; --color-header-bg: #ebebeb;\n  }\n  *, *::before, *::after { box-sizing: border-box; }\n  html, body { margin: 0; padding: 0; }\n  body { font-family: Arial, Helvetica, sans-serif; font-size: var(--font-base); color: var(--color-text);\n    -webkit-print-color-adjust: exact; print-color-adjust: exact; }\n\n  .fq-header { display: table; width: 100%; padding-bottom: 4px; }\n  .fq-header-left { display: table-cell; width: 65%; vertical-align: top; padding: 4px 10px 4px 0; }\n  .fq-header-right { display: table-cell; width: 35%; vertical-align: top; }\n  .fq-logo img { max-height: 100px; max-width: 420px; display: block; margin: 12px 0 6px; }\n  .fq-branch-info { font-size: var(--font-branch-info); line-height: 1; margin-top: 36px; }\n\n  .fq-barcode { display: block; width: 100%; height: 26px; margin: 0 auto 4px; }\n  .fq-quotation-title { text-align: center; font-size: var(--font-quotation-title); font-weight: bold;\n    letter-spacing: 1px; margin-bottom: 6px; line-height: 1; }\n\n  .fq-right-meta { width: 100%; border-collapse: collapse; border: 1px solid var(--color-border); font-size: var(--font-meta); }\n  .fq-right-meta th { font-weight: bold; font-size: var(--font-meta-header); text-align: center; padding: 2px 4px;\n    border-bottom: 1px solid var(--color-border); background: var(--color-header-bg); line-height: 1; }\n  .fq-right-meta td { padding: 2px 4px; vertical-align: top; line-height: 1; }\n  .fq-right-meta .sep-right { border-right: 1px solid var(--color-border); }\n  .fq-right-meta .sep-bottom { border-bottom: 1px solid var(--color-border); }\n  .fq-right-meta .branch-cell { padding: 4px 6px; }\n  .fq-right-meta .page-cell { text-align: right; vertical-align: middle; }\n\n  .fq-addresses { display: table; width: 100%; border-bottom: 1px solid var(--color-border); }\n  .fq-addr-cell { display: table-cell; width: 50%; padding: 10px 12px 16px; vertical-align: top;\n    font-size: var(--font-addr); line-height: 1; }\n  .fq-addr-label { font-size: var(--font-addr-label); margin-bottom: 30px; letter-spacing: 0.3px; }\n  .fq-addr-line { padding-left: 30px; }\n\n  .fq-info { width: 100%; border-collapse: collapse; }\n  .fq-info + .fq-info { margin-top: -1px; }\n  .fq-info th { font-weight: normal; font-size: var(--font-info-header); text-align: center; padding: 6px 4px;\n    border: 1px solid var(--color-border); letter-spacing: 0.2px; white-space: nowrap; background: var(--color-header-bg); }\n  .fq-info td { font-size: var(--font-info-cell); text-align: center; padding: 6px 5px; height: 26px;\n    border: 1px solid var(--color-border); vertical-align: middle; }\n\n  .fq-lines { width: 100%; border-collapse: collapse; margin-top: -1px; }\n  .fq-lines thead th { font-weight: normal; font-size: var(--font-lines-header); text-align: center; padding: 3px 5px;\n    border: 1px solid var(--color-border); background: var(--color-header-bg); white-space: nowrap; line-height: 1; }\n  .fq-lines tbody td { font-size: var(--font-lines-cell); padding: 2px 5px; vertical-align: top;\n    border-right: 1px solid var(--color-border); line-height: 1; }\n  .fq-lines tbody td:first-child { border-left: 1px solid var(--color-border); text-align: right; }\n  .fq-lines tbody td.num { text-align: right; white-space: nowrap; }\n  .fq-lines tbody tr.li-main td { padding-top: 6px; }\n  .fq-lines tbody tr.li-desc td { padding-top: 1px; padding-bottom: 1px; font-size: var(--font-lines-sub); }\n  .fq-lines tbody.li-group { break-inside: avoid; page-break-inside: avoid; }\n  .fq-lines tfoot tr.li-close td { height: 0; padding: 0; font-size: 0; line-height: 0;\n    border-top: 1px solid var(--color-border); border-right: 1px solid var(--color-border); }\n  .fq-lines tfoot tr.li-close td:first-child { border-left: 1px solid var(--color-border); }\n  .fq-lines tbody tr.li-spacer td { padding: 0; border-bottom: 1px solid var(--color-border); }\n  .fq-lines tbody tr.li-spacer td:first-child { border-left: 1px solid var(--color-border); }\n\n  .fq-bottom { display: table; width: 100%; break-inside: avoid; }\n  .fq-notes { display: table-cell; width: 66%; padding: 6px 10px 6px 0; vertical-align: top;\n    font-size: var(--font-notes); line-height: 1.05; }\n  .fq-notes p { margin: 0 0 10px; }\n  .fq-totals { display: table-cell; width: 34%; padding: 0 0 6px; vertical-align: top; }\n  .fq-totals table { width: 100%; border-collapse: collapse; border: 1px solid var(--color-border); margin-top: -1px; }\n  .fq-totals td { font-size: var(--font-totals); padding: 6px; border: 1px solid var(--color-border); width: 50%; line-height: 1.6; }\n  .fq-totals td:last-child { text-align: right; white-space: nowrap; }\n  .fq-totals .total-final td { padding: 8px 6px; }\n\n  .fq-footer { margin-top: 36px; font-size: var(--font-footer); color: var(--color-text-footer); }\n`;\n\nfunction buildQuoteHtml(q) {\n  const esc = (v) => String(v == null ? '' : v)\n    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  const lines = (arr) => (arr || []).filter((x) => String(x || '').trim()).map(esc).join('<br>');\n  const fixed = (n, d) => (n == null || !isFinite(Number(n)) ? '' : Number(n).toFixed(d));\n  const mdy = (iso) => {\n    const m = String(iso || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})/);\n    return m ? m[2] + '/' + m[3] + '/' + m[1] : '';\n  };\n  const printed = (() => {\n    const d = q.printedAt ? new Date(q.printedAt) : new Date();\n    const parts = {};\n    for (const p of new Intl.DateTimeFormat('en-US', {\n      timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',\n      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZoneName: 'short',\n    }).formatToParts(d)) parts[p.type] = p.value;\n    return parts.month + '/' + parts.day + '/' + parts.year + ' ' + parts.hour + ':' + parts.minute + ':' + parts.second +\n      ' ' + String(parts.dayPeriod || '').toUpperCase() + ' ' + (parts.timeZoneName || '');\n  })();\n\n  const branch = q.branch || {};\n  const branchBlock = esc(branch.name) + (branch.lines && branch.lines.length ? '<br>' + lines(branch.lines) : '');\n\n  // The column dividers run down to the totals, as on the Eclipse form: a\n  // spacer row fills what the lines leave of one page (about 400px of line\n  // area; each line is about 14px for its main row and 11px per sub-line).\n  const used = (q.lines || []).reduce((h, l) => h + 16 + 11 * ((l.descLines || []).length), 0);\n  const spacer = Math.max(24, 400 - used);\n\n  const lineRows = (q.lines || []).map((l) => {\n    const uom = esc(l.uom || 'ea');\n    return '<tbody class=\"li-group\"><tr class=\"li-main\">' +\n      '<td>' + esc(l.qty) + uom + '</td>' +\n      '<td>' + esc(l.title) + '</td>' +\n      '<td class=\"num\">' + (l.unitPrice == null ? '' : fixed(l.unitPrice, 3) + '/' + uom) + '</td>' +\n      '<td class=\"num\">' + fixed(l.ext, 2) + '</td></tr>' +\n      ((l.descLines || []).length\n        ? '<tr class=\"li-desc\"><td></td><td>' + lines(l.descLines) + '</td><td></td><td></td></tr>'\n        : '') +\n      '</tbody>';\n  }).join('');\n\n  const notes = q.notes\n    ? '<p>' + esc(q.notes).replace(/\\r?\\n/g, '<br>') + '</p>'\n    : '<p>This is a Quotation.<br>Price is firm for 10 days, subject to change without notice after 10 days.<br>Applicable taxes extra.</p>' +\n      '<p>WARNING: Products may Contain Phthalates or Nickel -<br>www.P65Warnings.ca.gov</p>';\n\n  const addr = (label, a) => '<div class=\"fq-addr-cell\"><div class=\"fq-addr-label\">' + label + '</div>' +\n    '<div class=\"fq-addr-line\">' + lines([a && a.name].concat((a && a.lines) || [])) + '</div></div>';\n\n  return '<!doctype html><html><head><meta charset=\"utf-8\"><title>Quote ' + esc(q.quoteNumber) + '</title>' +\n    '<style>' + QUOTE_CSS + '</style></head><body>' +\n    '<div class=\"fq-header\"><div class=\"fq-header-left\">' +\n      (q.logoDataUrl ? '<div class=\"fq-logo\"><img src=\"' + esc(q.logoDataUrl) + '\" alt=\"Fairbank\"></div>' : '') +\n      '<div class=\"fq-branch-info\">' + branchBlock + '</div></div>' +\n    '<div class=\"fq-header-right\">' +\n      (q.barcodeDataUrl ? '<img class=\"fq-barcode\" src=\"' + esc(q.barcodeDataUrl) + '\" alt=\"\">' : '') +\n      '<div class=\"fq-quotation-title\">Quotation</div>' +\n      '<table class=\"fq-right-meta\" cellpadding=\"0\" cellspacing=\"0\">' +\n        '<colgroup><col style=\"width:45%\"><col style=\"width:23%\"><col style=\"width:32%\"></colgroup>' +\n        '<tr><th class=\"sep-right\">EXPIRATION DATE</th><th colspan=\"2\">QUOTE NUMBER</th></tr>' +\n        '<tr><td class=\"sep-right sep-bottom\">' + esc(mdy(q.expirationDate)) + '</td><td colspan=\"2\" class=\"sep-bottom\">' + esc(q.quoteNumber) + '</td></tr>' +\n        '<tr><td colspan=\"2\" rowspan=\"2\" class=\"sep-right branch-cell\">' + branchBlock + '</td><th>PAGE NO.</th></tr>' +\n        '<tr><td class=\"page-cell\">1 of __PAGE_COUNT__</td></tr>' +\n      '</table></div></div>' +\n    '<div class=\"fq-addresses\">' + addr('QUOTE TO:', q.quoteTo) + addr('SHIP TO:', q.shipTo) + '</div>' +\n    '<table class=\"fq-info\"><tr><th style=\"width:18%\">CUSTOMER NUMBER</th><th style=\"width:27%\">CUSTOMER PO NUMBER</th>' +\n      '<th style=\"width:28%\">JOB NAME / RELEASE NUMBER</th><th style=\"width:27%\">SALESPERSON</th></tr>' +\n      '<tr><td>' + esc(q.customerNumber) + '</td><td>' + esc(q.customerPo) + '</td><td>' + esc(q.jobName) + '</td><td>' + esc(q.salesperson) + '</td></tr></table>' +\n    '<table class=\"fq-info\"><tr><th style=\"width:28%\">WRITER</th><th style=\"width:20%\">SHIP VIA</th><th style=\"width:22%\">TERMS</th>' +\n      '<th style=\"width:15%\">SHIP DATE</th><th style=\"width:15%\">FREIGHT ALLOWED</th></tr>' +\n      '<tr><td>' + esc(q.writer) + '</td><td>' + esc(q.shipVia) + '</td><td>' + esc(q.terms) + '</td><td>' + esc(mdy(q.shipDate)) + '</td><td>' + esc(q.freightAllowed || 'No') + '</td></tr></table>' +\n    '<table class=\"fq-lines\" cellpadding=\"0\" cellspacing=\"0\">' +\n      '<thead><tr><th style=\"width:18%\">ORDER QTY</th><th style=\"width:48%\">DESCRIPTION</th>' +\n      '<th style=\"width:17%\">UNIT PRICE</th><th style=\"width:17%\">EXT PRICE</th></tr></thead>' +\n      lineRows +\n      '<tbody><tr class=\"li-spacer\"><td style=\"height:' + spacer + 'px\"></td><td></td><td></td><td></td></tr></tbody>' +\n      '<tfoot><tr class=\"li-close\"><td></td><td></td><td></td><td></td></tr></tfoot></table>' +\n    '<div class=\"fq-bottom\"><div class=\"fq-notes\">' + notes + '</div>' +\n      '<div class=\"fq-totals\"><table cellpadding=\"0\" cellspacing=\"0\">' +\n        '<tr><td>Subtotal<br>S&amp;H Charges</td><td>' + fixed(q.subtotal, 2) + '<br>' + fixed(q.shipping || 0, 2) + '</td></tr>' +\n        '<tr class=\"total-final\"><td>Amount Due</td><td>' + fixed(q.amountDue, 2) + '</td></tr>' +\n      '</table></div></div>' +\n    '<div class=\"fq-footer\">Printed By: ' + esc(q.printedBy) + ' on ' + esc(printed) + '</div>' +\n    '</body></html>';\n}\n\n// Code 128 (set B, with set C for runs of digits) as an SVG data URL, so the\n// barcode needs no outside service. Bars only, no text.\nfunction code128DataUrl(text) {\n  const P = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];\n  const s = String(text || '');\n  const codes = [];\n  let set = null, i = 0;\n  const digitRun = (k) => { let n = 0; while (k + n < s.length && /\\d/.test(s[k + n])) n++; return n; };\n  while (i < s.length) {\n    const run = digitRun(i);\n    if (run >= 4 || (set === 'C' && run >= 2)) {\n      const even = run - (run % 2);\n      if (set !== 'C') { codes.push(set === null ? 105 : 99); set = 'C'; }\n      for (let k = 0; k < even; k += 2) codes.push(Number(s.substr(i + k, 2)));\n      i += even;\n    } else {\n      if (set !== 'B') { codes.push(set === null ? 104 : 100); set = 'B'; }\n      const c = s.charCodeAt(i);\n      codes.push(c >= 32 && c <= 127 ? c - 32 : 0);\n      i++;\n    }\n  }\n  let sum = codes[0];\n  for (let k = 1; k < codes.length; k++) sum += codes[k] * k;\n  codes.push(sum % 103, 106);\n  const quiet = 10;\n  let x = quiet, rects = '';\n  for (const c of codes) {\n    const w = P[c];\n    for (let k = 0; k < w.length; k++) {\n      const n = Number(w[k]);\n      if (k % 2 === 0) rects += '<rect x=\"' + x + '\" y=\"0\" width=\"' + n + '\" height=\"40\"/>';\n      x += n;\n    }\n  }\n  const svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ' + (x + quiet) + ' 40\" preserveAspectRatio=\"none\" shape-rendering=\"crispEdges\">' + rects + '</svg>';\n  return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');\n}\n\n\n// ---- end of template.js ----\n\n// The quote page (template above, from n8n-flows/quote-pdf/template.js),\n// its content hash and the HubSpot file name. The same order data always\n// gives the same file name, so an unchanged order reuses its PDF and a\n// changed one gets a new file.\nconst crypto = require('crypto');\n// n8n's continue-on-fail error is an object: HubSpot's message is in\n// description, its missing scopes in the cause text.\nconst errText = (e) => {\n  if (!e) return '';\n  if (typeof e !== 'object') return String(e);\n  const scopes = String((e.cause && e.cause.message) || '').match(/requiredGranularScopes[^\\[]*\\[([^\\]]*)\\]/);\n  return String(e.description || e.message || JSON.stringify(e)) + (scopes ? ' Missing HubSpot scopes: ' + scopes[1].replace(/[\\\\\\\\\"]/g, '') + '.' : '');\n};\nconst v = $('Validate').first().json;\nconst g = $('Pick generation').first().json;\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\nconst s = (x) => (x == null ? '' : String(x)).trim();\n\nconst deal = $('HubSpot: get deal').first().json || {};\nif (deal.error) return fail(502, 'HubSpot deal lookup failed: ' + errText(deal.error).substring(0, 400), 'getDeal');\nif (deal.objectFound === false || !deal.id) return fail(404, 'No HubSpot deal for ' + v.e_sorder_id + ' yet, so there is nothing to attach the quote to.', 'getDeal');\nif (!g.lines.length) return fail(409, 'Order ' + v.e_sorder_id + ' has no lines with a quantity.', 'lines');\n\n// Customers (bill-to = QUOTE TO; ship-to = SHIP TO, unless the order has\n// its own shipping address).\nconst custs = {};\nfor (const it of $('Eclipse: get customers').all()) {\n  for (const c of (Array.isArray(it.json.results) ? it.json.results : [])) custs[s(c.id)] = c;\n}\nconst cityLine = (city, state, zip) => [s(city), [s(state), s(zip)].filter(Boolean).join(' ')].filter(Boolean).join(', ');\nconst party = (id) => {\n  const c = custs[id] || {};\n  return { name: s(c.name) || ('Customer ' + id), lines: [s(c.addressLine1), s(c.addressLine2), cityLine(c.city, c.state, c.postalCode)].filter(Boolean) };\n};\nconst quoteTo = party(g.billToId);\nconst shipCust = party(g.shipToId);\nconst shipTo = g.shipAddress.length\n  ? { name: g.shipToName || shipCust.name, lines: g.shipAddress.concat([cityLine(g.shipCity, g.shipState, g.shipPostal)]).filter(Boolean) }\n  : { name: g.shipToName || shipCust.name, lines: shipCust.lines };\n\n// Branch header (checked live 2026-11-27): the branch record (Branch Get\n// Many) has only shortDescription / longDescription and branchEntityId; the\n// name, address and phones live on that entity (a customer record, e.g.\n// 33052 \"FAIRBANK EQUIPMENT - WICHITA BRANCH\", phones [{number, description:\n// PHONE|FAX}]). Printed as \"FAIRBANK - WICHITA BRANCH\", as on the Eclipse form.\nconst brRec = ((($('Eclipse: get branch').first().json || {}).results) || [])[0] || {};\nconst ent = ((($('Eclipse: branch entity').first().json || {}).results) || [])[0] || {};\nconst phoneOf = (kind) => ((Array.isArray(ent.phones) ? ent.phones : []).find((p) => s(p.description).toUpperCase() === kind) || {}).number;\nconst branchName = s(ent.name).replace(/^FAIRBANK EQUIPMENT\\s*-\\s*/i, 'FAIRBANK - ') ||\n  (s(brRec.shortDescription) ? 'FAIRBANK - ' + s(brRec.shortDescription).toUpperCase() + ' BRANCH' : 'FAIRBANK - BRANCH ' + g.branchId);\nconst branch = {\n  name: branchName,\n  lines: [s(ent.addressLine1), s(ent.addressLine2), cityLine(ent.city, ent.state, ent.postalCode),\n    phoneOf('PHONE') ? 'Phone ' + s(phoneOf('PHONE')) : '', phoneOf('FAX') ? 'Fax ' + s(phoneOf('FAX')) : ''].filter(Boolean),\n};\n\n// Writer's name from HubSpot users (e_user_id), else the Eclipse login.\nconst wu = $('HubSpot: writer').first().json || {};\nconst wrow = (Array.isArray(wu.results) ? wu.results[0] : wu) || {};\nconst wp = wrow.properties || wrow;\nconst writerName = [s(wp.hs_given_name), s(wp.hs_family_name)].filter(Boolean).join(' ') || g.writer;\n\n// Logo: Fairbank's HubSpot-hosted image, inlined (the renderer has no network).\nlet logoDataUrl = '';\ntry {\n  const buf = await this.helpers.httpRequest({ url: 'https://43793456.fs1.hubspotusercontent-na1.net/hubfs/43793456/fairbank_group_logo.png', encoding: 'arraybuffer', timeout: 10000 });\n  logoDataUrl = 'data:image/png;base64,' + Buffer.from(buf).toString('base64');\n} catch (e) { /* drawn without the logo; the hash records that */ }\n\nconst subtotal = g.salesTotal != null ? g.salesTotal : Math.round(g.lines.reduce((t, l) => t + (l.ext || 0), 0) * 100) / 100;\nconst shipping = Math.round((g.shipping || 0) * 100) / 100;\nconst quote = {\n  quoteNumber: v.e_sorder_id,\n  expirationDate: g.expireDate,\n  branch, quoteTo, shipTo,\n  customerNumber: g.shipToId,\n  customerPo: g.po,\n  jobName: g.release,\n  salesperson: g.salesperson,\n  writer: writerName,\n  shipVia: g.shipVia,\n  terms: g.terms,\n  // The Eclipse quote form leaves Ship Date blank on bids.\n  shipDate: g.status === 'Bid' ? '' : g.shipDate,\n  freightAllowed: 'No',\n  lines: g.lines.map((l) => ({ qty: l.qty, uom: l.uom, title: l.title, descLines: l.descLines, unitPrice: l.unitPrice, ext: l.ext })),\n  subtotal, shipping, amountDue: Math.round((subtotal + shipping) * 100) / 100,\n};\n// Everything printed except who printed it and when.\nconst hash = crypto.createHash('sha256').update(JSON.stringify(quote) + '|logo:' + !!logoDataUrl).digest('hex').slice(0, 10);\nquote.printedBy = v.user_id || g.writer;\nquote.printedAt = new Date().toISOString();\nquote.logoDataUrl = logoDataUrl;\nquote.barcodeDataUrl = code128DataUrl(v.e_sorder_id);\n\nconst baseName = 'Quote ' + v.e_sorder_id + ' ' + hash;\nreturn [{ json: {\n  ok: true,\n  dealId: String(deal.id),\n  sentLog: s((deal.properties || {}).quote_sent_log),\n  // The deal's quote_attachment (a HubSpot file property: file ids, ';'\n  // between several); the first id is the current quote PDF.\n  currentFileId: s((deal.properties || {}).quote_attachment).split(/[;,\\s]+/).filter((x) => /^\\d+$/.test(x))[0] || '',\n  html: buildQuoteHtml(quote),\n  hash,\n  baseName,\n  fileName: baseName + '.pdf',\n  folderPath: '/Quotes/' + v.oid,\n  amount: quote.amountDue,\n  expires: g.expireDate,\n} }];"
+      },
+      "id": "97b69e14-f0da-5cbc-87b4-7dcd543b3dde",
+      "name": "Build HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5dfa9097-5c53-5f43-851e-21a37a08b5d7",
+      "name": "Built?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/files/v3/files/{{ $json.currentFileId || '0' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "options": {}
+      },
+      "id": "be423438-9bb3-5855-877b-223ba1ea7f0a",
+      "name": "HubSpot: current file",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The deal's quote_attachment already holds this exact PDF (same order\n// data, so the same name): reuse it. Anything else (no file, a file for\n// older order data, an archived or unreadable one) makes a new PDF.\nconst b = $('Build HTML').first().json;\nconst f = $input.first().json || {};\nconst hit = !!b.currentFileId && !f.error && !f.archived && f.name === b.baseName && f.url ? f : null;\nreturn [{ json: { ok: !hit, existing: hit } }];"
+      },
+      "id": "7899d0d7-8016-550d-8e60-6ab3b4e55e0a",
+      "name": "Existing file?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b0d2de1f-3a8e-5261-8063-f17776bec93d",
+      "name": "New file?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://quote-renderer:3000/pdf",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/html; charset=utf-8",
+        "body": "={{ $('Build HTML').first().json.html }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "8c6339b9-95b1-5138-8ea4-820526ed86f4",
+      "name": "Render PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/files/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "fileName",
+              "value": "={{ $('Build HTML').first().json.fileName }}"
+            },
+            {
+              "name": "folderPath",
+              "value": "={{ $('Build HTML').first().json.folderPath }}"
+            },
+            {
+              "name": "options",
+              "value": "={{ JSON.stringify({ access: \"PUBLIC_NOT_INDEXABLE\", overwrite: false, duplicateValidationStrategy: \"NONE\", duplicateValidationScope: \"EXACT_FOLDER\" }) }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "af9e5072-5281-5f8f-8890-d3c2c6395186",
+      "name": "HubSpot: upload file",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3740,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Stop with the renderer's or HubSpot's error; otherwise the deal update.\nconst b = $('Build HTML').first().json;\nconst v = $('Validate').first().json;\nconst render = $('Render PDF').first();\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\n// n8n's continue-on-fail error is an object: HubSpot's message is in\n// description, its missing scopes in the cause text.\nconst errText = (e) => {\n  if (!e) return '';\n  if (typeof e !== 'object') return String(e);\n  const scopes = String((e.cause && e.cause.message) || '').match(/requiredGranularScopes[^\\[]*\\[([^\\]]*)\\]/);\n  return String(e.description || e.message || JSON.stringify(e)) + (scopes ? ' Missing HubSpot scopes: ' + scopes[1].replace(/[\\\\\\\\\"]/g, '') + '.' : '');\n};\nif (render.json && render.json.error) return fail(502, 'The quote PDF could not be drawn: ' + errText(render.json.error).substring(0, 400), 'render');\nconst up = $input.first().json || {};\nif (up.error || !up.id || !up.url) return fail(502, 'HubSpot did not take the quote PDF: ' + (up.error ? errText(up.error) : 'no file id in the answer').substring(0, 400), 'upload');\n// The new PDF replaces whatever quote_attachment held (older PDFs stay in\n// HubSpot Files under /Quotes/<order>).\nreturn [{ json: {\n  ok: true,\n  file: up,\n  update: { inputs: [{ id: b.dealId, properties: { quote_attachment: String(up.id) } }] },\n} }];"
+      },
+      "id": "8c72fcc3-b933-5f9a-8a23-3f9710f566f1",
+      "name": "Uploaded?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "493dbee3-6329-543d-80e7-973457a005b0",
+      "name": "Upload ok?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "objects",
+        "objectType": "0-3",
+        "operation": "batchUpdate",
+        "batchUpdateBody": "={{ $json.update }}"
+      },
+      "id": "485a6f60-6a11-51a7-80ee-213db17dafd3",
+      "name": "HubSpot: set quote_attachment",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        4400,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, created, e_sorder_id, hs_deal_id, quote: { file_id, name, link,\n// amount, expires, created }, attached, attach_error, sent_log }\nconst parseLog = (s) => String(s || '').split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean).map((l) => {\n  const f = l.split('|');\n  if (f.length < 5 || !f[0]) return null;\n  const sub = f.length > 5 && f[5] !== '' && isFinite(Number(f[5])) ? Number(f[5]) : null;\n  return { at: f[0], from: f[1] || '', requested_by: f[2] || '', link: f[3] || null, to: String(f[4] || '').split(',').filter(Boolean), subtotal: sub };\n}).filter(Boolean).reverse();\n// n8n's continue-on-fail error is an object: HubSpot's message is in\n// description, its missing scopes in the cause text.\nconst errText = (e) => {\n  if (!e) return '';\n  if (typeof e !== 'object') return String(e);\n  const scopes = String((e.cause && e.cause.message) || '').match(/requiredGranularScopes[^\\[]*\\[([^\\]]*)\\]/);\n  return String(e.description || e.message || JSON.stringify(e)) + (scopes ? ' Missing HubSpot scopes: ' + scopes[1].replace(/[\\\\\\\\\"]/g, '') + '.' : '');\n};\nconst v = $('Validate').first().json;\nconst b = $('Build HTML').first().json;\nconst ex = $('Existing file?').first().json;\nconst created = !ex.existing;\nconst f = created ? $('Uploaded?').first().json.file : ex.existing;\nlet attached = !created, attachError = '';\nif (created) {\n  const n = $input.first().json || {};\n  attached = !n.error;\n  if (!attached) attachError = errText(n.error).substring(0, 400);\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  created,\n  e_sorder_id: v.e_sorder_id,\n  hs_deal_id: b.dealId,\n  quote: {\n    file_id: String(f.id),\n    name: (f.name || b.baseName) + '.pdf',\n    number: v.e_sorder_id,\n    link: f.url,\n    amount: b.amount,\n    expires: b.expires || null,\n    created: f.createdAt || null,\n  },\n  attached,\n  attach_error: attachError || undefined,\n  sent_log: parseLog(b.sentLog),\n} } }];"
+      },
+      "id": "ace5ee93-99cc-59c9-83d0-7d55a3a765bd",
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4620,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "694e3896-b0c8-5ee2-8849-de95dfb8f90d",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4840,
+        240
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get order": {
+      "main": [
+        [
+          {
+            "node": "Pick generation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick generation": {
+      "main": [
+        [
+          {
+            "node": "Order ok?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order ok?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get customers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get customers": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get branch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get branch": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: branch entity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: branch entity": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: writer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: writer": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: get deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: get deal": {
+      "main": [
+        [
+          {
+            "node": "Build HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build HTML": {
+      "main": [
+        [
+          {
+            "node": "Built?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Built?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: current file",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: current file": {
+      "main": [
+        [
+          {
+            "node": "Existing file?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Existing file?": {
+      "main": [
+        [
+          {
+            "node": "New file?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New file?": {
+      "main": [
+        [
+          {
+            "node": "Render PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render PDF": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: upload file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: upload file": {
+      "main": [
+        [
+          {
+            "node": "Uploaded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Uploaded?": {
+      "main": [
+        [
+          {
+            "node": "Upload ok?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload ok?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: set quote_attachment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: set quote_attachment": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 120
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": false
+}

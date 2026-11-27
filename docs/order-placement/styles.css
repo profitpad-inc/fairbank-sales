@@ -1487,7 +1487,8 @@ html .fop-tabbar *,
 html .fop-feedback,
 html .fop-feedback *,
 html .fdd-pop,
-html .fdd-pop *:not(svg):not(path) {
+html .fdd-pop *:not(svg):not(path),
+html .frp-tip {
   font-family: 'Lexend Deca', 'Barlow', sans-serif !important;
   letter-spacing: normal !important;
   text-transform: none !important;
@@ -1922,6 +1923,9 @@ body.fop-has-rail { padding-left: var(--fop-rail-w); transition: padding-left .1
   padding: 8px 12px; border: 0; border-radius: 4px; background: none;
   font: inherit; color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; cursor: pointer;
 }
+/* display: flex above beats the hidden attribute; the Executive item is
+   hidden for non-execs (rail.js isExec), so restore it. */
+.fop-rail__item[hidden] { display: none; }
 html:not(.fop-rail-x) .fop-rail__item { justify-content: center; padding: 10px 0; }
 html:not(.fop-rail-x) .fop-rail__label { display: none; }
 .fop-rail__item:hover { background: rgba(255, 255, 255, .08); }
@@ -2009,8 +2013,8 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
 }
 
 /* ── View Quote dialog (2026-10-19) ──
-   Header (title, Open in new tab, ×), the HubSpot quote page in an iframe
-   taking all the height left, then the "Send to" email box with Send Quote
+   Header (title, Open in new tab, ×), the quote PDF (pdf.js pages; was the
+   HubSpot quote page in an iframe until 2026-11-27) taking all the height left, then the "Send to" email box with Send Quote
    beside it. The email box is a .fop-input wrapper holding the address
    chips and a borderless input, so it outlines (and flashes, .fop-flash)
    as one box. Esc, × or a backdrop click closes (no Close button). */
@@ -2029,7 +2033,18 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
   position: relative; overflow: hidden; flex: 1 1 auto; min-height: 0;
   background: #ffffff; border: 1px solid var(--line); border-radius: 8px;
 }
-.fop-quote__frame { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; }
+/* Quote PDF pages (2026-11-27, replaced the HubSpot quote iframe): canvases
+   drawn by pdf.js (app.js drawQuotePdf) on a grey backdrop. Desktop: the
+   box scrolls and the pages fill its width up to 816px. Touch screens
+   (--touch): the sheet is 816px wide and moved by a transform. */
+.fop-quote__viewport { overflow: auto; background: #d9dde3; }
+.fop-quote__viewport--touch { overflow: hidden; }
+.fop-quote__sheet { margin: 12px auto; transform-origin: 0 0; }
+.fop-quote__viewport--touch .fop-quote__sheet { position: absolute; top: 0; left: 0; margin: 0; }
+.fop-quote__page { display: block; width: 100%; height: auto; background: #ffffff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+.fop-quote__page + .fop-quote__page { margin-top: 12px; }
+.fop-quote__loading { padding: 48px 16px; text-align: center; }
+.fop-quote__sheet > .fop-alert { margin: 16px; }
 /* Touch screens: catches pinch / pan / double tap for the quote under it
    (app.js, quoteTouchStart). touch-action none: the browser leaves the
    gestures to the page. */
@@ -2051,6 +2066,12 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
 .fop-sentlog__list { margin: 4px 0 0; padding: 0 0 0 16px; max-height: 120px; overflow-y: auto; }
 .fop-sentlog__row { padding: 2px 0; overflow-wrap: anywhere; }
 .fop-sentlog__at { font-weight: 600; }
+/* Send Confirmation dialog (2026-11-27): the order's totals, the freight
+   note, then the quote dialog's email row and sent history. */
+.fop-conf { max-width: 620px; }
+.fop-conf__desc { margin: 0; }
+.fop-conf .fop-conf__sum { width: 100%; }
+.fop-quote__foot [data-action="send-quote"].fop-btn { white-space: nowrap; }
 /* Quote sent log card under the order Header (desktop only). */
 .fop-sentpage { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; }
 .fop-sentpage .fop-h2 { margin: 0; }
@@ -2439,12 +2460,12 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 /* Right panel: the clicked customer. Over the page; on wide screens the
    page moves over so the table stays readable. */
 .fcu-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; width: 400px; max-width: 100vw;
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; width: var(--fcu-panel-w); max-width: 100vw;
   display: flex; flex-direction: column; overflow-y: auto;
   background: var(--panel); border-left: 1px solid var(--border); box-shadow: -8px 0 24px var(--shadow);
 }
 .fcu-panel[hidden] { display: none; }
-@media (min-width: 1280px) { body.fcu-panel-open { padding-right: 400px; } }
+@media (min-width: 1280px) { body.fcu-panel-open { padding-right: var(--fcu-panel-w); } }
 .fcu-panel__head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 12px; }
 .fcu-panel__title { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; color: var(--white); overflow-wrap: anywhere; }
 .fcu-panel__x { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
@@ -2472,6 +2493,126 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-pc:hover .fcu-pc__pop, .fcu-pc:focus-within .fcu-pc__pop { display: block; }
 .fcu-pc__pop .fcu-link { font-size: inherit; }
 .fcu-panel__links { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px 24px; border-top: 1px solid var(--line); }
+
+/* ── Editable properties (2026-11-27): Phones, Industry, Description,
+   Project Harvest customer type. A pencil shows on hover / focus; the row
+   is clickable. ── */
+.fcu-prop--edit { cursor: pointer; }
+.fcu-prop--edit:has(.fcu-ed) { cursor: auto; }
+.fcu-prop--edit .fcu-prop__lbl { display: flex; align-items: center; gap: 6px; }
+.fcu-prop__pen {
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 0; margin: -4px 0;
+  border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; opacity: 0;
+}
+.fcu-prop__pen svg { width: 14px; height: 14px; }
+.fcu-prop--edit:hover .fcu-prop__pen, .fcu-prop__pen:focus-visible { opacity: 1; }
+.fcu-prop__pen:hover { color: var(--text); background: var(--row-hover); }
+@media (hover: none) { .fcu-prop__pen { opacity: 1; } }
+.fcu-ed { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.fcu-ed .fop-input { width: 100%; box-sizing: border-box; font-size: 14px; }
+.fcu-ed__text { resize: vertical; min-height: 84px; font-family: inherit; line-height: 1.45; }
+/* Cancel (text) and Save (small button) at the right of the label line
+   while editing, as in the CRM (2026-11-27, on request). The html prefix
+   outranks the light theme's pill padding. */
+.fcu-ed__head { justify-content: space-between; min-height: 28px; margin-bottom: 0; }
+.fcu-ed__btns { display: flex; align-items: center; gap: 4px; }
+.fcu-ed__cancel {
+  padding: 4px 10px; border: 0; border-radius: 6px; background: none;
+  font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
+}
+.fcu-ed__cancel:hover:not([disabled]) { background: var(--row-hover); }
+html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px; line-height: 1.3; }
+.fcu-ed__err { margin-top: -4px; font-size: 12px; color: var(--err-text); }
+.fcu-ed__wait { font-size: 13px; color: var(--muted); }
+.fcu-ed__alert { margin: 0; font-size: 13px; }
+/* One phone per row: number, label (picker or custom text), make primary
+   (star, filled on the first), remove. */
+.fcu-ph { display: flex; align-items: center; gap: 6px; }
+/* Country picker (flag only when closed) + number, one group: leaving
+   both is the blur that parses the number. */
+.fcu-ph__group { display: flex; flex: 1 1 auto; min-width: 0; gap: 4px; }
+.fcu-ed .fcu-ph__country { flex: 0 0 58px; width: 58px; padding-left: 8px; padding-right: 20px; font-size: 16px; }
+.fcu-ed .fcu-ph__num { flex: 1 1 auto; min-width: 0; }
+/* Label picker: wide enough for "No label" / "Landline" with its chevron
+   (the shared select padding leaves 38px for it). */
+/* Label: the CRM's compact picker, "No label ⌄" as plain muted text with a
+   chevron, no box (2026-11-27, on request). The custom-label text box stays
+   a small input. */
+.fcu-ed select.fcu-ph__label {
+  flex: 0 0 auto; width: auto; max-width: 140px; min-height: 0; height: auto;
+  padding: 4px 22px 4px 2px; border: 0; background-color: transparent; box-shadow: none;
+  background-position: right 2px center; background-size: 12px 12px;
+  font-size: 13px; color: var(--muted); cursor: pointer;
+}
+.fcu-ed select.fcu-ph__label:focus { box-shadow: none; color: var(--text); text-decoration: underline; }
+.fcu-ed input.fcu-ph__label { flex: 0 0 120px; width: 120px; padding: 4px 8px; font-size: 13px; }
+/* Star sits right next to the trash (2026-11-27, on request). */
+.fcu-ph__btn + .fcu-ph__btn { margin-left: -6px; }
+/* Phones (2026-11-27, on request, as in the CRM): country, number, star
+   and trash on the first line, only the label under them. */
+@media (max-width: 767px) {
+  .fcu-ph { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px; row-gap: 6px; }
+  .fcu-ed .fcu-ph__label { grid-row: 2; grid-column: 1 / -1; justify-self: start; margin-top: -2px; }
+  .fcu-ph + .fcu-ed__err + .fcu-ph { margin-top: 6px; }
+}
+/* Editing on phones: the property is pinned to the top of the screen as a
+   card, the rest dimmed behind it, until Save or Cancel (2026-11-27, on
+   request). */
+/* The backdrop is a real element (.fcu-ed-scrim, inside the panel so it
+   stacks under the card): a tap on it closes an unchanged edit; it and
+   body.fcu-editing stop the panel behind from scrolling. */
+.fcu-ed-scrim { display: none; }
+/* The property as it was stays in the list behind the pinned card on
+   phones; wider screens edit in place, so it is hidden there. */
+.fcu-ed__ghost { display: none; }
+@media (max-width: 767px) {
+  .fcu-prop--editing .fcu-ed__ghost { display: block; }
+  .fcu-prop--editing .fcu-ed__card {
+    position: fixed; top: 8px; left: 8px; right: 8px; z-index: 90;
+    max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain;
+    padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel); box-shadow: 0 8px 24px var(--shadow);
+  }
+  body.fcu-editing .fcu-ed-scrim {
+    display: block; position: fixed; inset: 0; z-index: 89;
+    background: rgba(9, 21, 41, .35); touch-action: none;
+  }
+  body.fcu-editing, body.fcu-editing .fcu-panel { overflow: hidden; }
+}
+.fcu-ph__btn {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer;
+}
+.fcu-ph__btn svg { width: 14px; height: 14px; }
+.fcu-ph__btn:hover:not([disabled]) { color: var(--text); background: var(--row-hover); }
+.fcu-ph__btn[disabled] { cursor: default; opacity: .45; }
+.fcu-ph__btn--on, .fcu-ph__btn--on[disabled] { color: var(--gold); opacity: 1; }
+.fcu-ph__btn--on svg { fill: currentColor; }
+/* + Add phone: under the phone rows, at the left. */
+.fcu-ph__add { align-self: flex-start; font-size: 13px; }
+/* Phones as ProfitPad CRM's multi-value table: number left, label right
+   (small, muted), a Primary pill on the first when there are several. */
+.fcu-mv { width: 100%; border-collapse: collapse; }
+.fcu-mv td { padding: 2px 0; vertical-align: baseline; }
+.fcu-mv tr + tr td { border-top: 1px solid var(--line); }
+.fcu-mv__value { font-variant-numeric: tabular-nums; }
+.fcu-mv__label { padding-left: 12px !important; font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+.fcu-mv__primary {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+  font-size: 11px; line-height: 18px; vertical-align: 1px;
+  color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent);
+}
+/* Created / Modified: a footer bar at the bottom of the panel, Created left,
+   Modified right (2026-11-27, like ProfitPad CRM's record card). Same
+   background as the panel (white in light), body text colour (dark gray in
+   light), on request. margin-top: auto keeps it at the bottom on short
+   panels. */
+.fcu-panel__meta {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
+  margin-top: auto; padding: 12px 20px;
+  border-top: 1px solid var(--border); background: var(--panel);
+  font-size: 12px; color: var(--text);
+}
 .fcu-link { color: var(--gold-lt); font-size: 14px; text-decoration: none; }
 .fcu-link:hover { text-decoration: underline; }
 .fcu-link .fop-ext { margin-left: .35em; }
@@ -2712,7 +2853,13 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
    page as another sidebar to its right"). .fcu-orders holds order
    placement in a frame; while it is open the customer panel moves left by
    its width. Phones: the orders panel covers the whole screen. */
-:root { --fcu-orders-w: min(960px, calc(100vw - 440px)); }
+/* --fcu-panel-w: the customer (and user) panel's width, 480px since
+   2026-11-27 (was 400px; on request, "make this panel a bit wider" for the
+   phone editor). The orders panel leaves it that much room plus 40px. */
+:root {
+  --fcu-panel-w: 480px;
+  --fcu-orders-w: min(960px, calc(100vw - var(--fcu-panel-w) - 40px));
+}
 .fcu-panel { transition: right .25s ease; }
 body.fcu-orders-open .fcu-panel { right: var(--fcu-orders-w); box-shadow: none; }
 .fcu-orders {
@@ -2744,6 +2891,12 @@ html.fop-embed { --fop-rail-w: 0px; --fop-tabbar-h: 0px; }
 html.fop-embed .fop-rail, html.fop-embed .fop-tabbar, html.fop-embed .fop-rail__panel,
 html.fop-embed .fop-sheet-backdrop, html.fop-embed .fop-feedback { display: none !important; }
 html.fop-embed body.fop-has-rail { padding-left: 0; padding-bottom: 0; }
+/* Narrow frames: the feedback note that normally holds the room for the
+   fixed action bar is hidden here, so #app keeps it itself, or the last
+   field (Internal notes) sits under the bar (2026-11-27, on request). */
+@media (max-width: 767px) {
+  html.fop-embed .fop-app, html.fop-embed .fop-app:has(+ .fop-feedback) { padding-bottom: calc(var(--fop-bar-h, 96px) + 8px); }
+}
 
 /* Back link (2026-11-26, on request: navigation Customers → Orders → Order
    "should feel more intuitive", and no dead ends on phones). One "← <where
@@ -2811,6 +2964,15 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
 /* ── Reports: Project Harvest (reports/, initReports() in app.js, 2026-11-26) ── */
 .frp-reports { flex-wrap: wrap; }
 .frp-desc { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+/* Column header tooltip (app.js, initReports): fixed on <body> so the
+   scrolling table frame does not clip it; sits just above the header. */
+.frp-tip {
+  position: fixed; z-index: 1000; max-width: 280px; padding: 7px 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel-hi);
+  color: var(--text); font-size: 12.5px; line-height: 1.4; white-space: normal;
+  box-shadow: 0 6px 18px var(--shadow); pointer-events: none;
+}
+.frp-tip[hidden] { display: none; }
 .frp-totals { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .frp-totals:empty { display: none; }
 .frp-tile { display: flex; flex-direction: column; gap: 2px; min-width: 130px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); }
@@ -2831,11 +2993,14 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
    never taller than the rest (flex: 0 1 auto), so only the table scrolls
    and a short list is not a tall empty box. Phones keep the page scroll
    (frame max-height: none). */
+/* Customers, Orders and Users too (2026-11-27, on request: "there's a gap
+   at the bottom here"): the fixed 100vh - 190px left an empty strip under
+   the table on tall windows; now the table reaches the window's bottom. */
 @media (min-width: 768px) {
-  body:has(> .fop-app[data-page="reports"]) { height: 100vh; display: flex; flex-direction: column; }
-  .fop-app[data-page="reports"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  .fop-app[data-page="reports"] > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
-  .fop-app[data-page="reports"] .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
+  body:has(> .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"])) { height: 100vh; display: flex; flex-direction: column; }
+  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
+  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
 }
 /* Phones: the five report buttons and the five total tiles each in one row
    that scrolls sideways (like the Deals stage switch), instead of wrapping
@@ -2864,7 +3029,9 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
   font: inherit; color: var(--text); background: var(--input-bg);
   border: 1px solid var(--line); border-radius: 5px; box-shadow: none;
 }
-.fdd-pop .fdd-search:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px rgba(200, 150, 42, .25); }
+/* Focus: border colour only. The outer glow ran into the list's 4px
+   padding and threw the spacing off (2026-11-27, on request). */
+.fdd-pop .fdd-search:focus { outline: none; border-color: var(--gold); box-shadow: none; }
 /* up and down only: long labels end in "…" (.fdd-opt > span) */
 .fdd-options { overflow-y: auto; overflow-x: hidden; min-height: 0; }
 .fdd-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
@@ -2885,9 +3052,12 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
 html[data-theme="light"] .fdd-opt--active { background: var(--row-hover); }
 /* the select whose list is open keeps its focused look while the search box has focus */
 select.fop-input.fdd-open { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(200, 150, 42, .25); }
+/* Phones: the options stay at the desktop 14px (2026-11-27, on request:
+   16px is only needed where iOS would zoom, i.e. text boxes), with taller
+   rows for tapping; the search box keeps 16px so focusing it does not zoom. */
 @media (max-width: 767px) {
-  .fdd-pop { font-size: 16px; }
-  .fdd-opt { padding: 11px 12px; white-space: normal; }
+  .fdd-opt { padding: 10px 12px; white-space: normal; }
+  .fdd-pop .fdd-search { font-size: 16px; }
 }
 
 /* ── Executive Dash (executive/, initExecutive() in app.js, 2026-11-26) ──

@@ -63,10 +63,15 @@
     customerOrders: N8N + "e-order-placement/customer-orders",
     orderChangelog: N8N + "e-order-placement/order-changelog",
     orderChangelogComment: N8N + "e-order-placement/order-changelog-comment",
-    quote: N8N + "e-order-placement/quote",
-    createQuote: N8N + "e-order-placement/create-quote",
+    // Quote PDF made on the n8n server and kept in HubSpot Files (2026-11-27;
+    // replaced the HubSpot quote object flows quote / create-quote).
+    quotePdf: N8N + "e-order-placement/quote-pdf",
     sendQuote: N8N + "e-order-placement/send-quote",
+    // Order confirmation email, once a ticket has printed (2026-11-27).
+    sendOrderConfirmation: N8N + "e-order-placement/send-order-confirmation",
     newCustomer: N8N + "e-order-placement/new-customer",
+    // HubSpot company only, never Eclipse (2026-11-27).
+    newProspect: N8N + "e-order-placement/new-prospect",
     newCustomerCheck: N8N + "e-order-placement/new-customer/check",
     newCustomerOptions: N8N + "e-order-placement/new-customer/options",
     newCustomerAddress: N8N + "e-order-placement/new-customer/address",
@@ -591,7 +596,8 @@
     var lineSeq = 0;
     var quoteCache = {};         // productId → { loading, error, data }
     var sentLogs = {};           // e_sorder_id → the deal's quote sent log (quote lookup sent_log)
-    var hsQuotes = {};           // e_sorder_id → "checking" | "creating": View Quote in flight (nothing cached)
+    var confLogs = {};           // e_sorder_id → the deal's order confirmation sent log (order-lookup confirmation_sent_log)
+    var hsQuotes = {};           // e_sorder_id → "making": View Quote's quote-pdf call in flight (nothing cached)
     var newDraft = null;         // { customerId, shipTo }: the new order on the grid, kept for Back / Forward
 
     function newLine() {
@@ -1019,6 +1025,7 @@
       state.lines.forEach(function (l) { if (l.productId) fetchQuote(l.productId); });
       // The deal's quote sent log comes with the order (order-lookup sent_log).
       if (Array.isArray(order.sent_log)) sentLogs[order.e_sorder_id] = order.sent_log;
+      if (Array.isArray(order.confirmation_sent_log)) confLogs[order.e_sorder_id] = order.confirmation_sent_log;
       // Nothing is focused or highlighted on load (r -1), so the page opens at
       // its top; only a brand new order jumps to its new line. Alt+L or a
       // click still moves into the lines.
@@ -3953,6 +3960,8 @@
     function refreshCancelBlock() {
       var b = root.querySelector('[data-action="ask-cancel"]');
       if (b) b.outerHTML = cancelBtnHtml();
+      // A printed ticket turns View Quote into Send Confirmation.
+      refreshQuoteBtn();
       var n = root.querySelector('[data-cell="existing-note-msg"]');
       if (n) n.textContent = existingNoteMsg();
     }
@@ -3998,7 +4007,7 @@
           '<button class="fop-btn" data-action="place-order"' + (orderReason ? ' aria-disabled="true" title="' + esc(orderReason) + '"' : "") +
           ">Place Order <span class=\"fop-key fop-key--dark\">" + altKey("O") + "</span></button>";
       }
-      var html = quoteBtnHtml() + (ex.cancellable ? cancelBtnHtml() : "");
+      var html = docBtnHtml() + (ex.cancellable ? cancelBtnHtml() : "");
       if (ex.editable) {
         var updReason = placeBlockedReason("update");
         var convReason = placeBlockedReason("convert");
@@ -4317,12 +4326,13 @@
         });
     }
 
-    // ── View Quote (2026-10-19; live check 2026-10-21) ──────────────────
-    // An existing order's HubSpot quote (the generation's deal's newest quote
-    // with a public link). Nothing is remembered: every click asks the quote
-    // lookup flow in the moment, opens the quote it finds, and with none yet
-    // makes one (create-quote flow) and opens that. Grayed out (disabled)
-    // while checking or making one. On a bid with unsaved changes a click
+    // ── View Quote (2026-10-19; PDF in HubSpot Files since 2026-11-27) ───
+    // An existing order's quote PDF. Every click POSTs quote-pdf, which draws
+    // the Eclipse quotation form from the order as Eclipse has it now (on the
+    // n8n server), uploads it to HubSpot Files and attaches it to the
+    // generation's deal; an order that has not changed gets its existing PDF
+    // back. The dialog draws the PDF's public link with pdf.js. Grayed out
+    // (disabled) while the PDF is being made. On a bid with unsaved changes a click
     // opens the Update Bid confirm dialog instead (2026-10-22, was grayed out
     // and flashed Update Bid): the quote shows what is saved, so save first;
     // once the bid saves, the quote opens on its own.
@@ -4331,8 +4341,7 @@
     // Why View Quote can't open now, or null when it can.
     function quoteBlockedReason() {
       var ex = state.existing, busy = ex && hsQuotes[ex.e_sorder_id];
-      if (busy === "checking") return "Checking HubSpot for a quote…";
-      if (busy === "creating") return "Creating the quote in HubSpot…";
+      if (busy) return "Making the quote PDF…";
       return null;
     }
 
@@ -4349,14 +4358,127 @@
       var why = quoteBlockedReason() || (quoteNeedsUpdate() ? "Your changes are saved with Update Bid first, then the quote opens." : null);
       return '<button class="fop-btn fop-btn--ghost" data-action="view-quote"' +
         (busy ? " disabled" : "") +
-        (why ? ' title="' + esc(why) + '"' : "") + ">" + (busy === "creating" ? "Creating quote…" : "View Quote") + "</button>";
+        (why ? ' title="' + esc(why) + '"' : "") + ">" + (busy ? "Making quote…" : "View Quote") + "</button>";
     }
 
     // Only the button: a full render would reload an open quote's iframe.
+    // View Quote and Send Confirmation share the spot (docBtnHtml).
     function refreshQuoteBtn() {
-      var btn = root.querySelector("[data-action=view-quote]");
+      var btn = root.querySelector("[data-action=view-quote], [data-action=open-confirmation]");
       if (!btn || !state.existing) return;
-      btn.outerHTML = quoteBtnHtml();
+      btn.outerHTML = docBtnHtml();
+    }
+
+    // ── Send Confirmation (2026-11-27, on request) ───────────────────────
+    // Once a pick or ship ticket has printed on the open generation (the
+    // same change log entries as the printed ticket tiles), or the order is
+    // invoiced, Send Confirmation takes View Quote's place in the action bar.
+    // It opens a dialog with the order's totals and the same "Send to" email
+    // box as the quote dialog (pre-filled with the order's email); the
+    // send-order-confirmation flow emails an HTML summary of the order (lines
+    // with prices, tax and total, "freight has not yet been calculated")
+    // from the rep's Outlook mailbox. The dialog lives on state.quoteModal
+    // with kind "confirmation", so it shares the quote dialog's email box,
+    // keys (Esc, Ctrl+Enter, Tab), backdrop close and sent history.
+
+    // True once a ticket has printed on this generation (or it is invoiced).
+    // False while the change log is loading or if it failed to load.
+    function orderPrinted() {
+      var ex = state.existing;
+      if (!ex) return false;
+      if (ex.status === "Invoice") return true;
+      var entries = genLogEntries();
+      return !!entries && entries.some(function (e) { return PRINTED_RE.test(String(e.comment || "").trim()); });
+    }
+
+    // The action bar's document button: Send Confirmation once printed,
+    // View Quote before that, nothing on a cancelled order.
+    function docBtnHtml() {
+      var ex = state.existing;
+      if (!ex || ex.status === "Cancel") return "";
+      if (orderPrinted()) return '<button class="fop-btn fop-btn--ghost" data-action="open-confirmation">Send Confirmation</button>';
+      return quoteBtnHtml();
+    }
+
+    // The order's email (order-lookup email) as chips, when it is a valid address.
+    function orderEmails() {
+      var ex = state.existing;
+      return String((ex && ex.email) || "").toLowerCase().split(/[,;\s]+/).filter(function (em, i, a) {
+        return EMAIL_RE.test(em) && a.indexOf(em) === i;
+      });
+    }
+
+    function openConfirmation() {
+      var ex = state.existing;
+      if (!ex || state.quoteModal || !orderPrinted()) return;
+      state.quoteModal = { kind: "confirmation", id: ex.e_sorder_id, emails: orderEmails(), sending: false, note: null,
+        sentLog: confLogs[ex.e_sorder_id] || [] };
+      render();
+    }
+
+    function confirmationModalHtml() {
+      var m = state.quoteModal, ex = state.existing, s = summary();
+      var lines = (ex && ex.lines) || [];
+      var freight = (s.freightIn || 0) + (s.freightOut || 0) + (s.handling || 0);
+      var hasFreight = Math.abs(freight) > 0.004;
+      var row = function (label, v, total) {
+        return '<div class="fop-sum__row' + (total ? " fop-sum__row--total" : "") + '"><span class="fop-sum__lbl">' + esc(label) +
+          '</span><span class="fop-sum__val">' + (v == null ? "-" : esc(money(v))) + "</span></div>";
+      };
+      return (
+        '<div class="fop-modal" role="dialog" aria-modal="true" aria-labelledby="fop-conf-title">' +
+        '<div class="fop-modal__box fop-conf">' +
+        '<div class="fop-log__head"><div class="fop-log__title"><h2 class="fop-h2" id="fop-conf-title">Send confirmation · ' + esc(m.id) + "</h2>" +
+        '<button type="button" class="fop-icon-btn fop-quote__x fop-log__x" data-action="close-quote" aria-label="Close">×</button></div></div>' +
+        '<p class="fop-muted fop-conf__desc">Emails the customer a summary of this order: ' + lines.length + " line" + (lines.length === 1 ? "" : "s") +
+        " with prices, tax and the total, from your Outlook mailbox. Sent as Eclipse has the order now.</p>" +
+        '<div class="fop-sum fop-conf__sum">' + row("Subtotal", s.subtotal) + row("Tax", s.tax) +
+        (hasFreight ? row("Freight", freight) : "") + row(hasFreight ? "Total" : "Total (before freight)", s.total, true) + "</div>" +
+        (hasFreight ? "" : '<div class="fop-alert fop-alert--warning">The email says freight has not yet been calculated and is not included in the total.</div>') +
+        '<div class="fop-quote__foot">' +
+        '<div class="fop-field"><label class="fop-label" for="fop-quote-email">Send to <span class="fop-muted fop-quote__hint">(comma or Enter after each address)</span></label>' +
+        '<div class="fop-input fop-emails" data-cell="emails">' + emailChipsHtml() +
+        '<input class="fop-emails__in" id="fop-quote-email" type="text" autocomplete="off" autocapitalize="off" inputmode="email"' +
+        (m.emails.length ? "" : ' placeholder="name@example.com"') + "></div>" +
+        '<span class="fop-warn-text fop-block" data-cell="email-msg"></span></div>' +
+        '<div class="fop-quote__note" data-cell="send-note">' + sendNoteHtml() + "</div>" +
+        '<div class="fop-quote__sent" data-cell="sent-log">' + sentLogHtml() + "</div>" +
+        '<div class="fop-row fop-row--end">' + sendBtnHtml() + "</div></div></div></div>"
+      );
+    }
+
+    function sendConfirmation() {
+      var m = state.quoteModal;
+      if (!m || m.kind !== "confirmation" || m.sending) return;
+      var input = root.querySelector("#fop-quote-email");
+      if (input && input.value.trim() && !addEmail(input.value)) { input.focus(); return; }
+      if (input) input.value = "";
+      if (!m.emails.length) {
+        flashField(root.querySelector('[data-cell="emails"]'));
+        if (input) input.focus();
+        return;
+      }
+      if (!user.email) { setSendNote("error", "Sign in again: no email address on this session, so there is no mailbox to send from."); return; }
+      var to = m.emails.slice();
+      m.sending = true;
+      setSendNote(null, null);
+      refreshEmails(null);
+      postJson(API.sendOrderConfirmation, { e_sorder_id: m.id, to_emails: to, from_email: user.email })
+        .then(function (d) {
+          if (state.quoteModal !== m) return;
+          m.sending = false;
+          m.emails = [];
+          refreshEmails(null);
+          if (Array.isArray(d.sent_log)) { m.sentLog = confLogs[m.id] = d.sent_log; refreshSentLog(); }
+          setSendNote(d.sent_log_saved === false ? "warning" : "success", "Confirmation sent from " + (d.from || user.email) + " to " + (d.sent_to || to).join(", ") + "." +
+            (d.sent_log_saved === false ? " HubSpot did not save this send to the deal's confirmation sent log." : ""));
+        })
+        .catch(function (err) {
+          if (state.quoteModal !== m) return;
+          m.sending = false;
+          refreshEmails(null);
+          setSendNote("error", "Not sent: " + err.message);
+        });
     }
 
     // Show the quote above the action bar's error, never inside the dialog.
@@ -4376,44 +4498,87 @@
         if (state.confirm) state.confirm.thenQuote = true;
         return;
       }
-      var id = ex.e_sorder_id, fail = "Could not check HubSpot for a quote: ";
+      var id = ex.e_sorder_id;
       var here = function () { return state.existing && state.existing.e_sorder_id === id; };
-      // sentLog: the deal's quote_sent_log as the lookup parsed it.
-      var sentLog = [];
-      var show = function (q) {
-        delete hsQuotes[id];
-        if (here() && !state.quoteModal) {
-          state.quoteModal = { id: id, quote: q, emails: [], sending: false, note: null, sentLog: sentLog };
-          render();
-        } else refreshQuoteBtn();
-      };
-      hsQuotes[id] = "checking";
+      hsQuotes[id] = "making";
       showQuoteError(null);
       refreshQuoteBtn();
-      getJson(API.quote, { e_sorder_id: id })
+      postJson(API.quotePdf, { e_sorder_id: id })
         .then(function (d) {
-          sentLog = Array.isArray(d.sent_log) ? d.sent_log : [];
+          delete hsQuotes[id];
+          if (!(d.quote && d.quote.link && d.quote.file_id)) throw new Error("HubSpot did not return a link for the PDF.");
+          // sent_log: the deal's quote_sent_log, as quote-pdf parsed it.
+          var sentLog = Array.isArray(d.sent_log) ? d.sent_log : [];
           sentLogs[id] = sentLog;
-          if (d.quote && d.quote.link) return show(d.quote);
-          if (!d.hs_deal_id) { fail = ""; throw new Error("No HubSpot deal for this order yet, so there is nothing to quote."); }
-          // No quote yet: make one (create-quote returns an existing one
-          // instead if another rep got there first), then open it.
-          hsQuotes[id] = "creating";
-          fail = "Could not create the quote: ";
-          refreshQuoteBtn();
-          return postJson(API.createQuote, { e_sorder_id: id }).then(function (c) {
-            fail = "";
-            if (!(c.quote && c.quote.link)) throw new Error("HubSpot made the quote but has not published its link yet. Try View Quote again in a minute.");
-            // create-quote waits (up to 20 s) for the new quote's page to stop
-            // answering 404; page_ready false means it was still not up.
-            if (c.page_ready === false) throw new Error("HubSpot is still preparing the quote. Try View Quote again in a moment.");
-            show(c.quote);
-          });
+          if (here() && !state.quoteModal) {
+            state.quoteModal = { id: id, quote: d.quote, emails: [], sending: false, note: null, sentLog: sentLog,
+              // The PDF went to HubSpot but writing the deal's quote_attachment failed.
+              attachWarn: d.attached === false };
+            if (state.quoteModal.attachWarn) state.quoteModal.note = { kind: "warning", text: "The PDF is in HubSpot but could not be saved on the deal (Quote attachment)." };
+            render();
+            drawQuotePdf(state.quoteModal);
+          } else refreshQuoteBtn();
         })
         .catch(function (err) {
           delete hsQuotes[id];
-          if (here()) showQuoteError(fail + err.message);
+          if (here()) showQuoteError("Could not make the quote: " + err.message);
           refreshQuoteBtn();
+        });
+    }
+
+    // ── Quote PDF pages (pdf.js, 2026-11-27) ──
+    // Drawn onto canvases from the PDF's public HubSpot link (HubSpot's file
+    // CDN answers CORS for any origin), as the ProfitPad CRM's file viewer
+    // does: the browser's own PDF viewer can't be relied on in an iframe on
+    // phones. pdf.js is loaded the first time a quote opens. The canvases
+    // live on the dialog's state (m.pages) and are put back into the sheet
+    // after every render (fitQuoteFrame), so a render never redraws them.
+    var PDFJS_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs";
+    var pdfjsLoading = null;
+    function loadPdfJs() {
+      if (!pdfjsLoading) {
+        pdfjsLoading = import(PDFJS_URL).then(function (lib) {
+          lib.GlobalWorkerOptions.workerSrc = PDFJS_URL.replace("pdf.min.mjs", "pdf.worker.min.mjs");
+          return lib;
+        });
+        pdfjsLoading.catch(function () { pdfjsLoading = null; });
+      }
+      return pdfjsLoading;
+    }
+
+    function drawQuotePdf(m) {
+      m.pages = null;
+      m.pdfError = null;
+      loadPdfJs()
+        .then(function (lib) { return lib.getDocument({ url: m.quote.link, useWasm: false }).promise; })
+        .then(function (doc) {
+          // Sharp at the sheet's width, and at 2x zoom on touch screens.
+          var dpr = window.devicePixelRatio || 1;
+          var px = QUOTE_PAGE_W * Math.min(4, dpr * (quoteTouch() ? 2 : 1.25));
+          var draws = [];
+          for (var i = 1; i <= doc.numPages; i++) {
+            draws.push(doc.getPage(i).then(function (page) {
+              var vp1 = page.getViewport({ scale: 1 });
+              var vp = page.getViewport({ scale: px / vp1.width });
+              var c = document.createElement("canvas");
+              c.className = "fop-quote__page";
+              c.width = Math.round(vp.width);
+              c.height = Math.round(vp.height);
+              c.style.aspectRatio = vp1.width + " / " + vp1.height;
+              return page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise.then(function () { return c; });
+            }));
+          }
+          return Promise.all(draws);
+        })
+        .then(function (pages) {
+          if (state.quoteModal !== m) return;
+          m.pages = pages;
+          fitQuoteFrame();
+        })
+        .catch(function (err) {
+          if (state.quoteModal !== m) return;
+          m.pdfError = (err && err.message) || "unknown error";
+          fitQuoteFrame();
         });
     }
 
@@ -4428,6 +4593,7 @@
     var EMAIL_CHARS = /[^a-z0-9._+@-]/g;
 
     function quoteModalHtml() {
+      if (state.quoteModal.kind === "confirmation") return confirmationModalHtml();
       var m = state.quoteModal, q = m.quote;
       return (
         // Closed by the × (top right), Esc or a backdrop click. Phones
@@ -4439,7 +4605,8 @@
         '<a class="fop-btn fop-btn--ghost fop-btn--sm fop-quote__newtab" href="' + esc(q.link) + '" target="_blank" rel="noopener" aria-label="Open the quote in a new tab">' +
         '<span class="fop-quote__newtab-txt">Open in new tab </span>' + EXT_ICON + "</a>" +
         '<button type="button" class="fop-icon-btn fop-quote__x" data-action="close-quote" aria-label="Close">×</button></div>' +
-        '<div class="fop-quote__viewport"><iframe class="fop-quote__frame" src="' + esc(q.link) + '" title="Quote ' + esc(q.number || m.id) + '"></iframe>' +
+        '<div class="fop-quote__viewport' + (quoteTouch() ? " fop-quote__viewport--touch" : "") + '">' +
+        '<div class="fop-quote__sheet" role="img" aria-label="Quote ' + esc(q.number || m.id) + '"></div>' +
         (quoteTouch() ? '<div class="fop-quote__touch" aria-hidden="true"></div>' : "") + "</div>" +
         '<div class="fop-quote__foot">' +
         '<div class="fop-field"><label class="fop-label" for="fop-quote-email">Send to <span class="fop-muted fop-quote__hint">(comma or Enter after each address)</span></label>' +
@@ -4459,21 +4626,17 @@
     function sendBtnHtml() {
       var m = state.quoteModal;
       return '<button class="fop-btn" data-action="send-quote"' + (m.sending ? " disabled" : m.emails.length ? "" : ' aria-disabled="true" title="Add an email address."') + ">" +
-        (m.sending ? "Sending…" : 'Send<span class="fop-quote__q"> Quote</span> <span class="fop-key fop-key--dark">Ctrl+Enter</span>') + "</button>";
+        (m.sending ? "Sending…" : 'Send<span class="fop-quote__q">' + (m.kind === "confirmation" ? " Confirmation" : " Quote") +
+          '</span> <span class="fop-key fop-key--dark">Ctrl+Enter</span>') + "</button>";
     }
 
-    // The quote template is a fixed 8.5in (816px) sheet. Where the dialog is
-    // narrower (phones), the iframe is laid out at that width and scaled down
-    // to fit, so the whole page width shows.
+    // The quote is an 8.5in (816px) sheet of PDF pages drawn on canvases.
     //
-    // Touch screens get pinch-to-zoom (2026-10-19, on request): the browser
-    // gives a cross-origin iframe's gestures to the iframe, so a transparent
-    // layer (.fop-quote__touch) sits over it and handles them here: two
+    // Touch screens get pinch-to-zoom (2026-10-19, on request): a transparent
+    // layer (.fop-quote__touch) over the sheet handles the gestures here: two
     // fingers zoom (fit width up to 4x), one finger pans, a double tap zooms
-    // in at that spot or back out to fit. The iframe is laid out tall enough
-    // for the whole quote (quoteSheetHeight) and moved with a transform, so
-    // panning replaces its own scrolling. Trade-off: links and buttons inside
-    // the quote can't be tapped there (Open in new tab has them).
+    // in at that spot or back out to fit. The sheet is laid out at 816px, as
+    // tall as its pages (quoteSheetHeight), and moved with a transform.
     var QUOTE_PAGE_W = 816;
     var QUOTE_MAX_ZOOM = 4;
 
@@ -4481,35 +4644,44 @@
       return !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
     }
 
-    // The quote's height can't be read (another site), so allow for it: an
-    // 11in sheet, or more for long orders (about 90px a line, generous, so a
-    // long quote is never cut off; the cost is blank space below a short one).
-    function quoteSheetHeight() {
-      var n = state.existing && state.existing.lines ? state.existing.lines.length : filledLines().length;
-      return Math.max(1100, 700 + n * 90);
+    // The drawn sheet's height at 816px wide (all pages), or an 11in page
+    // while it is still loading.
+    function quoteSheetHeight(sheet) {
+      return (sheet && sheet.offsetHeight) || 1056;
     }
 
+    // Puts the drawn pages (or the loading / error text) into the sheet and
+    // sizes it. Desktop: the pages fill the box's width up to 816px and the
+    // box scrolls. Touch screens: the sheet is laid out 816px wide and moved
+    // with a transform (pinch, pan, double tap).
     function fitQuoteFrame() {
       var m = state.quoteModal;
       var vp = root.querySelector(".fop-quote__viewport");
-      var fr = vp && vp.querySelector("iframe");
-      if (!m || !fr) return;
+      var sheet = vp && vp.querySelector(".fop-quote__sheet");
+      if (!m || !sheet) return;
+      if (m.pages) {
+        if (sheet.firstChild !== m.pages[0]) {
+          sheet.textContent = "";
+          m.pages.forEach(function (c) { sheet.appendChild(c); });
+        }
+      } else {
+        var msg = m.pdfError
+          ? '<div class="fop-alert fop-alert--error">Could not show the PDF here (' + esc(m.pdfError) + '). Use Open in new tab.</div>'
+          : '<div class="fop-quote__loading fop-muted">Loading the quote PDF…</div>';
+        if (sheet.innerHTML !== msg) sheet.innerHTML = msg;
+      }
       var w = vp.clientWidth, h = vp.clientHeight;
       var k = w && w < QUOTE_PAGE_W ? w / QUOTE_PAGE_W : 1;
       if (quoteTouch()) {
-        var H = quoteSheetHeight();
+        sheet.style.width = QUOTE_PAGE_W + "px";
+        var H = quoteSheetHeight(sheet);
         var v = m.view;
         if (!v || v.fit !== k) v = m.view = { fit: k, s: k, x: 0, y: 0 };
-        fr.style.width = QUOTE_PAGE_W + "px";
-        fr.style.height = H + "px";
         clampQuoteView(v, w, h, H);
-        fr.style.transform = "translate(" + v.x + "px," + v.y + "px) scale(" + v.s + ")";
-      } else if (k < 1) {
-        fr.style.width = QUOTE_PAGE_W + "px";
-        fr.style.height = Math.ceil(h / k) + "px";
-        fr.style.transform = "scale(" + k + ")";
+        sheet.style.transform = "translate(" + v.x + "px," + v.y + "px) scale(" + v.s + ")";
       } else {
-        fr.style.width = fr.style.height = fr.style.transform = "";
+        sheet.style.transform = "";
+        sheet.style.width = Math.min(QUOTE_PAGE_W, Math.max(0, w - 24)) + "px";
       }
     }
 
@@ -4610,9 +4782,11 @@
     function sentLogRowsHtml(log) {
       return log.map(function (x) {
         var by = x.requested_by && x.requested_by !== x.from ? " (for " + esc(x.requested_by) + ")" : "";
+        // Quote sends log the subtotal, confirmation sends the order total.
+        var amt = x.subtotal != null ? x.subtotal : x.total;
         return '<li class="fop-sentlog__row"><span class="fop-sentlog__at">' + esc(dateTimeText(x.at)) + "</span> " +
           '<span class="fop-muted">from</span> ' + esc(x.from) + by + ' <span class="fop-muted">to</span> ' + esc((x.to || []).join(", ")) +
-          (x.subtotal != null ? ' <span class="fop-muted">·</span> ' + esc(money(x.subtotal)) : "") + "</li>";
+          (amt != null ? ' <span class="fop-muted">·</span> ' + esc(money(amt)) : "") + "</li>";
       }).join("");
     }
 
@@ -4743,6 +4917,7 @@
     // mailbox; the chips clear once it is sent.
     function sendQuote() {
       var m = state.quoteModal;
+      if (m && m.kind === "confirmation") { sendConfirmation(); return; }
       if (!m || m.sending) return;
       var input = root.querySelector("#fop-quote-email");
       if (input && input.value.trim() && !addEmail(input.value)) { input.focus(); return; }
@@ -4761,7 +4936,8 @@
       // (null while a price is still loading).
       var sum = summary();
       var subtotal = sum.unknown ? null : Math.round(sum.subtotal * 100) / 100;
-      postJson(API.sendQuote, { e_sorder_id: m.id, to_emails: to, from_email: user.email, subtotal: subtotal })
+      // file_id: the PDF this dialog shows, attached to the email.
+      postJson(API.sendQuote, { e_sorder_id: m.id, file_id: m.quote.file_id, to_emails: to, from_email: user.email, subtotal: subtotal })
         .then(function (d) {
           if (state.quoteModal !== m) return;
           m.sending = false;
@@ -6705,6 +6881,7 @@
         case "close-log": closeChangeLog(); break;
         case "add-log-note": addLogNote(); break;
         case "view-quote": openQuote(); break;
+        case "open-confirmation": openConfirmation(); break;
         case "close-quote": closeQuote(); break;
         case "send-quote": sendQuote(); break;
         case "remove-email": removeEmail(Number(el.getAttribute("data-i"))); break;
@@ -7391,6 +7568,11 @@
     userCog: '<path d="M10 15H6a4 4 0 0 0-4 4v2"/><path d="m14.305 16.53.923-.382"/><path d="m15.228 13.852-.923-.383"/><path d="m16.852 12.228-.383-.923"/><path d="m16.852 17.772-.383.924"/><path d="m19.148 12.228.383-.923"/><path d="m19.53 18.696-.382-.924"/><path d="m20.772 13.852.924-.383"/><path d="m20.772 16.148.924.383"/><circle cx="18" cy="15" r="3"/><circle cx="9" cy="7" r="4"/>',
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+    // Customer panel editing (2026-11-27): edit pencil, make-primary star,
+    // remove-phone trash, as in ProfitPad CRM's multi-value editor.
+    pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+    star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
+    trash2: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -7509,13 +7691,23 @@
       .filter(function (v, i, a) { return v && a.indexOf(v) === i; });
     if (!outsideOptions.length) outsideOptions = ["WIHOUSE"];
 
+    // kind (2026-11-27, on request): "prospect" is a HubSpot company only
+    // (e-order-placement/new-prospect, never Eclipse; Industry and Outside
+    // sales required, Propane / Description / Address optional, no Bill To /
+    // Ship To, Bill to or Contact); "customer" is the Eclipse create as
+    // before. Picked under Name and Domain; a new ship-to is always a customer.
     var f = {
+      kind: lockedBillTo ? "customer" : "",
       name: "", domain: "", flags: lockedBillTo ? ["ship_to"] : [],
       outsideSales: String(user.default_territory || "").trim() || outsideOptions[0],
       address: "", address2: "", city: "", state: "", zip: "",
       propane: "", industry: "", description: "",
-      emails: [""], phones: [{ number: "", description: "" }],
+      // Phones: the Customers panel's phone rows (cuPhoneRowsHtml(),
+      // 2026-11-27, on request): { number, label, custom, region }.
+      emails: [""], phones: [cuNewPhoneRow()],
     };
+    // Phone rows' messages from the check on blur (cuCheckPhoneRow()).
+    var phoneErr = {};
     var st = {
       options: null, optionsError: "",
       billTo: null,          // { loading } | { error } | { e_customer_id, name, lines }
@@ -7525,12 +7717,24 @@
     };
     var bt = { items: [], active: 0, open: false, msg: "" };   // bill-to search list
 
-    function shipOnly() { return f.flags.indexOf("ship_to") >= 0 && f.flags.indexOf("bill_to") < 0; }
+    function prospect() { return f.kind === "prospect"; }
+    function shipOnly() { return !prospect() && f.flags.indexOf("ship_to") >= 0 && f.flags.indexOf("bill_to") < 0; }
     function trim(v) { return String(v == null ? "" : v).trim(); }
+    // A prospect's address is optional; the check (Eclipse / Google and the
+    // duplicate search) runs only when all of it is there.
+    function fullAddress() { return !!(trim(f.address) && trim(f.city) && f.state && trim(f.zip)); }
 
     function errors() {
       var e = {};
       if (!trim(f.name)) e.name = "Enter a name.";
+      if (!f.kind) { e.kind = "Pick Prospect or Customer."; return e; }
+      if (prospect()) {
+        if (!f.industry) e.industry = "Pick an industry.";
+        if (!f.outsideSales) e.outsideSales = "Pick one.";
+        if (trim(f.zip) && !/^\d{5}(\d{4})?$/.test(trim(f.zip).replace(/[\s-]/g, ""))) e.zip = "5 or 9 digits.";
+        contactErrors(e);
+        return e;
+      }
       if (!f.flags.length) e.flags = "Pick Bill To, Ship To or both.";
       if (!trim(f.address)) e.address = "Enter the street address.";
       if (!trim(f.city)) e.city = "Enter the city.";
@@ -7539,19 +7743,25 @@
       if (f.propane !== "yes" && f.propane !== "no") e.propane = "Pick one.";
       if (!f.outsideSales) e.outsideSales = "Pick one.";
       if (shipOnly() && !(st.billTo && st.billTo.e_customer_id)) e.billTo = "Pick the bill-to this ship-to belongs to.";
+      contactErrors(e);
+      return e;
+    }
+    // Emails and phones are optional, but checked when typed (both kinds).
+    function contactErrors(e) {
       f.emails.forEach(function (m, i) {
         if (trim(m) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trim(m))) e["email" + i] = "Not a valid email.";
       });
-      f.phones.forEach(function (p, i) {
-        if (trim(p.number) && trim(p.number).replace(/\D/g, "").length < 7) e["phone" + i] = "Not a valid phone number.";
-      });
+      // The same check as the panel (libphonenumber once loaded).
+      var ph = cuPhonesToSave(f.phones).errs;
+      Object.keys(ph).forEach(function (i) { e["phone" + i] = ph[i]; });
       return e;
     }
 
     // Create stays greyed out until errors() is empty; the line under it
     // says what is still needed ("Name, State, Zip (5 or 9 digits)").
     var NEED_LABELS = {
-      name: "Name", flags: "Bill To / Ship To", address: "Street address", city: "City", state: "State",
+      name: "Name", kind: "Prospect or customer", industry: "Industry",
+      flags: "Bill To / Ship To", address: "Street address", city: "City", state: "State",
       zip: "Zip", propane: "Propane customer", outsideSales: "Outside sales", billTo: "Bill to",
     };
     function stillNeeded() {
@@ -7653,16 +7863,22 @@
       var sug = a.suggestion;
       var fromGoogle = sug && sug.source === "google";
       var out = "";
-      if (!a.ok && !a.unavailable) {
+      if (prospect() && a.unavailable) {
+        // A prospect is not created in Eclipse: a failed check blocks nothing.
+        out += '<div class="fop-nc__note">' + esc((a.errors || []).join(" ") || "The address check is unavailable.") + "</div>";
+      } else if (!a.ok && !a.unavailable) {
         // Eclipse's city choices for the zip; when Google confirmed the
-        // address, its full standardized address comes first.
-        out += '<div class="fop-alert fop-alert--error"><div class="fop-alert__title">Eclipse could not validate this address</div>' +
+        // address, its full standardized address comes first. A prospect
+        // can keep its address (it never reaches Eclipse).
+        out += '<div class="fop-alert fop-alert--' + (prospect() && st.keepAddress ? "info" : "error") + '"><div class="fop-alert__title">Eclipse could not validate this address</div>' +
           (a.errors || []).map(function (m) { return "<div>" + esc(m) + "</div>"; }).join("") +
           (sug ? '<div class="fop-row fop-nc__sug">' + (sug.cities && sug.cities.length ? sug.cities : [sug.city]).map(function (city, i) {
             var text = fromGoogle && i === 0 ? ncAddressLines(sug).join(", ")
               : [city, [sug.state, sug.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
             return '<button type="button" class="fop-btn fop-btn--sm" data-action="nc-use-sug" data-i="' + i + '">Use ' + esc(text) + "</button>";
-          }).join("") + "</div>" : "") + "</div>";
+          }).join("") + "</div>" : "") +
+          (prospect() && !st.keepAddress ? '<div class="fop-row fop-nc__sug"><button type="button" class="fop-btn fop-btn--sm fop-btn--ghost" data-action="nc-keep-address">Keep this address</button></div>' : "") +
+          "</div>";
       } else if (a.unavailable) {
         out += '<div class="fop-alert fop-alert--warning">' + (a.errors || []).map(function (m) { return "<div>" + esc(m) + "</div>"; }).join("") +
           '<div class="fop-row fop-nc__sug"><button type="button" class="fop-btn fop-btn--sm fop-btn--ghost" data-action="nc-retry-check">Try again</button>' +
@@ -7690,7 +7906,7 @@
       var out = c.duplicate_check_error ? '<div class="fop-alert fop-alert--info">The duplicate check failed: ' + esc(c.duplicate_check_error) + "</div>" : "";
       var d = c.duplicates || [];
       if (!d.length) return out;
-      var kind = f.flags.length === 2 ? "bill-tos or ship-tos" : f.flags[0] === "bill_to" ? "bill-tos" : "ship-tos";
+      var kind = prospect() ? "companies" : f.flags.length === 2 ? "bill-tos or ship-tos" : f.flags[0] === "bill_to" ? "bill-tos" : "ship-tos";
       return out + '<div class="fop-alert fop-alert--warning"><div class="fop-alert__title">Possible matching ' + kind + " already in HubSpot</div>" +
         '<ul class="fop-nc__dups">' + d.map(function (x) {
           var name = esc(x.name || "(no name)");
@@ -7706,6 +7922,7 @@
       var flags = f.flags.map(function (x) { return x === "bill_to" ? "Bill To" : "Ship To"; }).join(" / ");
       var stateLabel = ((st.options && st.options.states) || []).filter(function (o) { return o.value === f.state; })[0];
       var indLabel = ((st.options && st.options.industries) || []).filter(function (o) { return o.value === f.industry; })[0];
+      if (prospect()) return confirmProspectHtml(stateLabel, indLabel);
       var rows = [
         ["Name", f.name],
         ["Type", flags],
@@ -7732,8 +7949,48 @@
         "</div></div></div>";
     }
 
+    function confirmProspectHtml(stateLabel, indLabel) {
+      var addr = ncAddressLines({ address: f.address, address2: f.address2, city: f.city, state: stateLabel ? stateLabel.value : f.state, zip: f.zip.replace(/[\s-]/g, "") });
+      var rows = [
+        ["Name", f.name],
+        ["Type", "Prospect (HubSpot only)"],
+        ["Industry", indLabel ? indLabel.label : f.industry],
+        ["Outside sales", f.outsideSales],
+        f.propane ? ["Propane", f.propane === "yes" ? "Propane" : "Not Propane"] : null,
+        addr.length ? ["Address", addr.join(", ")] : null,
+        f.domain ? ["Domain", f.domain] : null,
+        cleanEmails().length ? ["Email", cleanEmails().join(", ")] : null,
+        cleanPhones().length ? ["Phone", cleanPhones().map(function (p) { return p.number + (p.description ? " (" + p.description + ")" : ""); }).join(", ")] : null,
+        f.description ? ["Description", f.description] : null,
+      ].filter(Boolean);
+      return '<div class="fop-modal" role="dialog" aria-modal="true" aria-labelledby="nc-confirm-title">' +
+        '<div class="fop-modal__box fop-modal__box--sm">' +
+        '<h2 class="fop-h2" id="nc-confirm-title">Create this prospect?</h2>' +
+        '<p class="fop-muted">It is created in HubSpot only. It does not go into Eclipse.</p>' +
+        '<dl class="fop-nc__sum">' + rows.map(function (r) { return "<dt>" + esc(r[0]) + "</dt><dd>" + esc(r[1]) + "</dd>"; }).join("") + "</dl>" +
+        (st.error ? '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" : "") +
+        '<div class="fop-row fop-row--end">' +
+        '<button type="button" class="fop-btn fop-btn--ghost" data-action="nc-confirm-no"' + (st.creating ? " disabled" : "") + '>Back <span class="fop-key">Esc</span></button>' +
+        '<button type="button" class="fop-btn" data-action="nc-confirm-yes"' + (st.creating ? " disabled" : "") + ">" + (st.creating ? "Creating…" : "Create") + "</button>" +
+        "</div></div></div>";
+    }
+
+    // A prospect has no Eclipse id: the done view links to its HubSpot record.
+    function doneProspectHtml() {
+      var d = st.done;
+      var body = '<div class="fop-alert fop-alert--success">Prospect created in HubSpot. It is not in Eclipse.</div>' +
+        (d.warnings || []).map(function (w) { return '<div class="fop-alert fop-alert--warning">' + esc(w) + "</div>"; }).join("") +
+        '<div class="fop-row fop-nc__actions">' +
+        (d.hs_id ? '<a class="fop-btn" href="' + esc(HS_COMPANY + d.hs_id) + '" target="_blank" rel="noopener">Open in HubSpot' + EXT_ICON + "</a>" : "") +
+        (embedded ? '<button type="button" class="fop-btn fop-btn--ghost" data-action="nc-close">Close</button>'
+          : '<a class="fop-btn fop-btn--ghost" href="' + esc(opUrl({})) + '">Back to search</a>') + "</div>";
+      if (embedded) return '<div class="fop-nc fop-nc--embed">' + embedHeadHtml(esc(d.name || "Prospect") + " created") + body + "</div>";
+      return '<div class="fop-wrap fop-wrap--narrow"><div class="fop-kicker">Order Placement</div><h1 class="fop-h1">' + esc(d.name || "Prospect") + " created</h1>" + body + "</div>";
+    }
+
     function doneHtml() {
       var d = st.done;
+      if (d.prospect) return doneProspectHtml();
       if (embedded) {
         return '<div class="fop-nc fop-nc--embed">' + embedHeadHtml(esc(d.name || "Customer") + " created") +
           '<div class="fop-alert fop-alert--success">Eclipse customer ' + esc(d.e_customer_id) + " is ready.</div>" +
@@ -7782,58 +8039,99 @@
         '<div class="fop-card fop-nc__card"><h2 class="fop-nc__h">Customer</h2><div class="fop-nc__grid">' +
         field("fop-nc__f4", "Name" + req(), input("name", er, ' maxlength="100"') + errHtml(er, "name")) +
         field("fop-nc__f2", "Domain", input("domain", er, ' placeholder="example.com" inputmode="url"')) +
-        field("fop-nc__f3", "Bill To / Ship To" + req(), '<div class="fop-row">' +
+        // Prospect (HubSpot only) or Customer (Eclipse, then HubSpot);
+        // a new ship-to is always a customer, so no choice there.
+        (lockedBillTo ? "" : field("fop-nc__f6", "Prospect or customer" + req(),
+          '<select class="fop-input' + bad(er, "kind") + '" id="nc-kind" data-f="kind"' + dis + ">" +
+          '<option value=""' + (f.kind ? "" : " selected") + ">Select…</option>" +
+          '<option value="prospect"' + (f.kind === "prospect" ? " selected" : "") + ">Prospect (HubSpot only, not in Eclipse)</option>" +
+          '<option value="customer"' + (f.kind === "customer" ? " selected" : "") + ">Customer (Eclipse and HubSpot)</option>" +
+          "</select>" + errHtml(er, "kind"))) +
+        (f.kind === "prospect" ? prospectFieldsHtml(er, opts, dis) : f.kind === "customer" ? customerFieldsHtml(er, opts, dis) : "") +
+        "</div></div>" +
+        (f.kind ? restHtml(er, opts, dis) : "") +
+        actionsHtml() +
+        "</div>" + (st.confirm ? confirmHtml() : "");
+    }
+
+    // Customer card, after the dropdown, for a prospect: Industry and Outside
+    // sales required, Propane optional (click the picked one again to clear).
+    function prospectFieldsHtml(er, opts, dis) {
+      return field("fop-nc__f3", "Industry" + req(), selectHtml("industry", opts.industries, er, "Select…") + errHtml(er, "industry")) +
+        outsideSalesHtml(er, dis) +
+        field("fop-nc__f6", "Propane customer", '<div class="fop-row">' +
+          toggle("propane", "yes", "Propane", f.propane === "yes") + toggle("propane", "no", "Not Propane", f.propane === "no") + "</div>") +
+        descriptionHtml(dis);
+    }
+    function outsideSalesHtml(er, dis) {
+      return field("fop-nc__f3", "Outside sales" + req(), '<select class="fop-input' + bad(er, "outsideSales") + '" id="nc-outsideSales" data-f="outsideSales"' + dis + ">" +
+        outsideOptions.map(function (v) {
+          return '<option value="' + esc(v) + '"' + (v === f.outsideSales ? " selected" : "") + ">" + esc(v) + "</option>";
+        }).join("") + "</select>" + errHtml(er, "outsideSales"));
+    }
+    function descriptionHtml(dis) {
+      return field("fop-nc__f6", "Description", '<textarea class="fop-input fop-notes" id="nc-description" data-f="description" rows="2" maxlength="2000"' + dis + ">" + esc(f.description) + "</textarea>");
+    }
+
+    function customerFieldsHtml(er, opts, dis) {
+      return field("fop-nc__f3", "Bill To / Ship To" + req(), '<div class="fop-row">' +
           toggle("flags", "bill_to", "Bill To", f.flags.indexOf("bill_to") >= 0, !!lockedBillTo) +
           toggle("flags", "ship_to", "Ship To", f.flags.indexOf("ship_to") >= 0, !!lockedBillTo) + "</div>" + errHtml(er, "flags")) +
         field("fop-nc__f3", "Propane customer" + req(), '<div class="fop-row">' +
           toggle("propane", "yes", "Propane", f.propane === "yes") + toggle("propane", "no", "Not Propane", f.propane === "no") + "</div>" + errHtml(er, "propane")) +
         field("fop-nc__f3", "Industry", selectHtml("industry", opts.industries, er, "None")) +
-        field("fop-nc__f3", "Outside sales" + req(), '<select class="fop-input' + bad(er, "outsideSales") + '" id="nc-outsideSales" data-f="outsideSales"' + dis + ">" +
-          outsideOptions.map(function (v) {
-            return '<option value="' + esc(v) + '"' + (v === f.outsideSales ? " selected" : "") + ">" + esc(v) + "</option>";
-          }).join("") + "</select>" + errHtml(er, "outsideSales")) +
-        field("fop-nc__f6", "Description", '<textarea class="fop-input fop-notes" id="nc-description" data-f="description" rows="2" maxlength="2000"' + dis + ">" + esc(f.description) + "</textarea>") +
-        "</div></div>" +
+        outsideSalesHtml(er, dis) +
+        descriptionHtml(dis);
+    }
 
-        billToHtml(er) +
+    // Bill to (customer, ship-to only), Address and Contact. A prospect's
+    // address is optional, so no asterisks there.
+    function restHtml(er, opts, dis) {
+      var star = prospect() ? "" : req();
+      return (prospect() ? "" : billToHtml(er)) +
 
         '<div class="fop-card fop-nc__card"><div class="fop-nc__hrow"><h2 class="fop-nc__h">Address</h2>' +
         '<a class="fop-xlink" id="nc-maps" target="_blank" rel="noopener" href="' + esc(mapsUrl() || "#") + '"' + (mapsUrl() ? "" : " hidden") + ">View on map" + EXT_ICON + "</a></div>" +
         '<div class="fop-nc__grid">' +
         // Google type-ahead under the street (addrSearch()); picking a
         // suggestion fills street, line 2, city, state and zip.
-        field("fop-nc__f6", "Street address" + req(), '<div class="fop-ac">' +
+        field("fop-nc__f6", "Street address" + star, '<div class="fop-ac">' +
           input("address", er, ' placeholder="Start typing an address or business name" role="combobox" aria-expanded="false" aria-controls="nc-addr-list"') +
           '<div class="fop-ac__list" id="nc-addr-list" role="listbox"></div></div>' + errHtml(er, "address")) +
         field("fop-nc__f6", "Address line 2", input("address2", er, ' placeholder="Suite, unit, building"')) +
-        field("fop-nc__f2", "City" + req(), input("city", er) + errHtml(er, "city")) +
-        field("fop-nc__f2", "State" + req(), selectHtml("state", opts.states, er, "Select…") + errHtml(er, "state")) +
-        field("fop-nc__f2", "Zip" + req(), input("zip", er, ' inputmode="numeric" maxlength="10"') + errHtml(er, "zip")) +
+        field("fop-nc__f2", "City" + star, input("city", er) + errHtml(er, "city")) +
+        field("fop-nc__f2", "State" + star, selectHtml("state", opts.states, er, "Select…") + errHtml(er, "state")) +
+        field("fop-nc__f2", "Zip" + star, input("zip", er, ' inputmode="numeric" maxlength="10"') + errHtml(er, "zip")) +
         "</div>" + addressCheckHtml() + "</div>" +
 
-        '<div class="fop-card fop-nc__card"><h2 class="fop-nc__h">Contact</h2>' +
+        // Contact: both kinds (a prospect's goes to HubSpot email / phone /
+        // all_phones through new-prospect, 2026-11-27, on request).
+        ('<div class="fop-card fop-nc__card"><h2 class="fop-nc__h">Contact</h2>' +
         '<label class="fop-label">Email</label>' +
         f.emails.map(function (m, i) {
           return '<div class="fop-nc__rowin"><input class="fop-input' + bad(er, "email" + i) + '" id="nc-email-' + i + '" data-email="' + i + '" type="text" inputmode="email" autocapitalize="off" value="' + esc(m) + '" placeholder="name@example.com"' + dis + ">" +
             (f.emails.length > 1 ? '<button type="button" class="fop-icon-btn" data-action="nc-del-email" data-i="' + i + '" aria-label="Remove email"' + dis + ">×</button>" : "") + "</div>" + errHtml(er, "email" + i);
         }).join("") +
         '<button type="button" class="fop-linkbtn fop-nc__add" data-action="nc-add-email"' + dis + ">+ Add another email</button>" +
+        // Phones: the Customers panel's editor (2026-11-27, on request):
+        // country picker, number parsed on blur, label, star (primary),
+        // trash. Blur messages show at once; Create's check after a try.
         '<label class="fop-label fop-nc__gap">Phone</label>' +
-        f.phones.map(function (p, i) {
-          return '<div class="fop-nc__rowin"><input class="fop-input' + bad(er, "phone" + i) + '" id="nc-phone-' + i + '" data-phone="' + i + '" data-pf="number" type="tel" value="' + esc(p.number) + '" placeholder="Number"' + dis + ">" +
-            '<input class="fop-input" id="nc-phonedesc-' + i + '" data-phone="' + i + '" data-pf="description" value="' + esc(p.description) + '" placeholder="Description (e.g. Main, Cell)" maxlength="40"' + dis + ">" +
-            (f.phones.length > 1 ? '<button type="button" class="fop-icon-btn" data-action="nc-del-phone" data-i="' + i + '" aria-label="Remove phone"' + dis + ">×</button>" : "") + "</div>" + errHtml(er, "phone" + i);
-        }).join("") +
-        '<button type="button" class="fop-linkbtn fop-nc__add" data-action="nc-add-phone"' + dis + ">+ Add another phone</button>" +
-        "</div>" +
+        '<div class="fcu-ed fop-nc__phones">' +
+        cuPhoneRowsHtml(f.phones, phoneRowErrs(er), dis, "nc-ph-") +
+        '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="ph-add"' + dis + ">+ Add phone</button>" +
+        "</div></div>") +
 
-        duplicatesHtml() +
-        (st.error && !st.confirm ? '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" : "") +
+        duplicatesHtml();
+    }
+
+    function actionsHtml() {
+      var what = lockedBillTo ? "ship-to" : prospect() ? "prospect" : "customer";
+      return (st.error && !st.confirm ? '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" : "") +
         '<div class="fop-row fop-row--end fop-nc__actions">' +
         '<span class="fop-nc__need" id="nc-need">' + needHtml() + "</span>" +
         '<button type="button" class="fop-btn" data-action="nc-create"' + (createBlocked() ? " disabled" : "") + ">" +
-        (st.checking ? "Checking address…" : "Create " + (lockedBillTo ? "ship-to" : "customer")) + "</button></div>" +
-        "</div>" + (st.confirm ? confirmHtml() : "");
+        (st.checking ? "Checking address…" : "Create " + what) + "</button></div>";
     }
 
     // Full re-render, keeping the focused box and its caret.
@@ -7894,9 +8192,28 @@
     }
 
     function cleanEmails() { return f.emails.map(trim).filter(Boolean); }
+    // Row messages to show: the blur check's, plus Create's once tried.
+    function phoneRowErrs(er) {
+      var out = {};
+      if (st.tried) Object.keys(er).forEach(function (k) { var m = /^phone(\d+)$/.exec(k); if (m) out[m[1]] = er[k]; });
+      Object.keys(phoneErr).forEach(function (i) { out[i] = phoneErr[i]; });
+      return out;
+    }
+    // { number, description } as both create flows take them (description =
+    // the label). A prospect's go straight to HubSpot (all_phones, phone),
+    // as formatted ("+1 316-213-1089 ext9"). An Eclipse customer's go to
+    // Eclipse, which E Customers → HS copies to HubSpot: US / Canada
+    // numbers in the form Eclipse already holds ("316-213-1089 ext9"),
+    // others with their +code.
     function cleanPhones() {
-      return f.phones.map(function (p) { return { number: trim(p.number), description: trim(p.description) }; })
-        .filter(function (p) { return p.number; });
+      return cuPhonesToSave(f.phones).list.map(function (p) {
+        var n = p.number;
+        if (!prospect()) {
+          var m = /^\+1 (\d{3}-\d{3}-\d{4})( ext\d+)?$/.exec(n);
+          if (m) n = m[1] + (m[2] || "");
+        }
+        return { number: n, description: p.label };
+      });
     }
 
     function resetCheck() {
@@ -7915,13 +8232,16 @@
         return;
       }
       if (st.check) { nextStep(); return; }
+      // A prospect with no full address skips the check (it needs one).
+      if (prospect() && !fullAddress()) { st.error = ""; st.confirm = true; render(); return; }
       st.checking = true; st.error = "";
       render();
       getJson(API.newCustomerCheck, {
         name: trim(f.name), domain: trim(f.domain), address: trim(f.address), address2: trim(f.address2),
         city: trim(f.city), state: f.state, zip: trim(f.zip).replace(/[\s-]/g, ""),
         // Duplicates are only bill-tos / ship-tos like the one being made.
-        billto_shipto_flag: f.flags.join(";"),
+        // A prospect sends none, so every kind is listed.
+        billto_shipto_flag: prospect() ? "" : f.flags.join(";"),
       }).then(function (d) {
         st.checking = false;
         st.check = d;
@@ -7936,7 +8256,11 @@
     // Opens the confirm dialog once nothing from the check is left to answer.
     function nextStep() {
       var a = (st.check && st.check.address) || {};
-      var stop = (!a.ok && !a.unavailable) || (a.unavailable && !st.skipAddress) ||
+      // A prospect never reaches Eclipse: an Eclipse refusal can be kept and
+      // an unavailable check blocks nothing.
+      var stop = prospect()
+        ? (!a.ok && !a.unavailable && !st.keepAddress) || (a.ok && (a.suggestion || a.unconfirmed) && !st.keepAddress) || ((st.check.duplicates || []).length && !st.dupOk)
+        : (!a.ok && !a.unavailable) || (a.unavailable && !st.skipAddress) ||
         (a.ok && (a.suggestion || a.unconfirmed) && !st.keepAddress) || ((st.check.duplicates || []).length && !st.dupOk);
       st.confirm = !stop;
       render();
@@ -7951,6 +8275,7 @@
       st.creating = true; st.error = "";
       render();
       var loc = st.check && st.check.address && st.check.address.location;
+      if (prospect()) { createProspect(loc); return; }
       postJson(API.newCustomer, {
         name: trim(f.name), domain: trim(f.domain), billto_shipto_flag: f.flags.slice(),
         address: trim(f.address), address2: trim(f.address2), city: trim(f.city), state: f.state, zip: trim(f.zip).replace(/[\s-]/g, ""),
@@ -7975,6 +8300,29 @@
         if (!(d.warnings || []).length) { window.location.href = nextUrl(d); return; }
         st.done = d;
         render();
+      }).catch(function (err) {
+        st.creating = false;
+        st.error = err.message;
+        render();
+      });
+    }
+
+    // Prospect: one HubSpot company (e-order-placement/new-prospect), never
+    // Eclipse. Answers { success, hs_id, name, warnings }; the done view
+    // links to the HubSpot record (no Eclipse id, so no orders page).
+    function createProspect(loc) {
+      postJson(API.newProspect, {
+        name: trim(f.name), domain: trim(f.domain), industry: f.industry, outside_salesperson: f.outsideSales,
+        e_propane_customer: f.propane, description: trim(f.description),
+        address: trim(f.address), address2: trim(f.address2), city: trim(f.city), state: f.state, zip: trim(f.zip).replace(/[\s-]/g, ""),
+        latitude: loc ? loc.lat : "", longitude: loc ? loc.lng : "",
+        emails: cleanEmails(), phones: cleanPhones(),
+        hs_owner_id: user.hs_owner_id || "", e_user_id: user.e_user_id || "",
+      }).then(function (d) {
+        st.creating = false; st.confirm = false;
+        st.done = Object.assign({ prospect: true }, d);
+        render();
+        if (embedded && opts.onCreated) opts.onCreated(st.done);
       }).catch(function (err) {
         st.creating = false;
         st.error = err.message;
@@ -8103,7 +8451,6 @@
         f[key] = t.value;
         if (key === "address") addrSearch(t);
       } else if (t.hasAttribute("data-email")) f.emails[+t.getAttribute("data-email")] = t.value;
-      else if (t.hasAttribute("data-phone")) f.phones[+t.getAttribute("data-phone")][t.getAttribute("data-pf")] = t.value;
       else return;
       // Any edit after a check means checking again on Create.
       if (st.check) resetCheck();
@@ -8111,11 +8458,34 @@
       if (redraw) render();
       else paintLive();
     });
+    // Phone rows (shared with the Customers panel): typing only stores the
+    // text, Custom… redraws with its box focused, the number is parsed when
+    // focus leaves the number and its country picker.
+    function onPhoneRowEvent(e) {
+      if (!e.target.closest || !e.target.closest(".fop-nc__phones")) return;
+      var res = cuPhoneRowInput(e, f.phones, phoneErr, root);
+      if (!res) return;
+      if (st.check) resetCheck();
+      st.error = "";
+      if (res.focus) { render(); var el = root.querySelector(".fop-nc__phones " + res.focus); if (el) el.focus(); }
+      else paintLive();
+    }
+    root.addEventListener("input", onPhoneRowEvent);
+    root.addEventListener("change", onPhoneRowEvent);
+    root.addEventListener("focusout", function (e) {
+      if (!e.target.closest || !e.target.closest(".fop-nc__phones")) return;
+      if (cuPhoneLabelBlur(e, f.phones)) return;
+      var g = e.target.closest(".fcu-ph__group");
+      if (!g || (e.relatedTarget && g.contains(e.relatedTarget))) return;
+      cuCheckPhoneRow(root, f.phones, phoneErr, +g.getAttribute("data-i"));
+      paintLive();
+    });
     root.addEventListener("change", function (e) {
       var key = e.target.getAttribute("data-f");
       if (key && e.target.tagName === "SELECT") {
         f[key] = e.target.value;
-        if (key === "state" && st.check) resetCheck();
+        if ((key === "state" || key === "kind") && st.check) resetCheck();
+        if (key === "kind") st.error = "";
         render();
       }
     });
@@ -8176,7 +8546,8 @@
           // The duplicate list depends on the kind, so check again on Create.
           if (st.check) resetCheck();
         } else {
-          f.propane = v;
+          // Optional for a prospect: clicking the picked one clears it.
+          f.propane = prospect() && f.propane === v ? "" : v;
         }
         render();
         return;
@@ -8191,8 +8562,14 @@
         case "nc-confirm-no": st.confirm = false; st.error = ""; render(); break;
         case "nc-add-email": f.emails.push(""); render(); focusId("nc-email-" + (f.emails.length - 1)); break;
         case "nc-del-email": f.emails.splice(i, 1); render(); break;
-        case "nc-add-phone": f.phones.push({ number: "", description: "" }); render(); focusId("nc-phone-" + (f.phones.length - 1)); break;
-        case "nc-del-phone": f.phones.splice(i, 1); render(); break;
+        case "ph-add": case "ph-del": case "ph-primary": {
+          var focus = cuPhoneRowAction(btn.getAttribute("data-action"), i, f.phones, phoneErr);
+          if (st.check) resetCheck();
+          render();
+          var pf = focus && root.querySelector(".fop-nc__phones " + focus);
+          if (pf) pf.focus();
+          break;
+        }
         case "nc-billto-change": st.billTo = null; resetCheck(); render(); focusId("nc-billto-search"); break;
         case "nc-reload-options": loadOptions(); break;
         case "nc-retry-check": resetCheck(); requestCreate(); break;
@@ -8223,14 +8600,22 @@
     loadOptions();
     if (lockedBillTo) loadBillTo(lockedBillTo);
     if (embedded) focusId("nc-name");
+    // The phone parser (libphonenumber) loads in the background; the
+    // country pickers show once it is in. Without it the rows still work
+    // with the plain 7-digit check.
+    cuLoadPhoneLib().then(function (lib) {
+      cuPhoneRegions(lib);
+      cuSetPhoneRegions(f.phones);
+      if (!st.done) render();
+    }).catch(function () { /* plain check */ });
     return {
       // Anything typed or picked, and not created yet (or being created).
       dirty: function () {
         if (st.done) return false;
         if (st.creating) return true;
-        return !!(trim(f.name) || trim(f.domain) || f.flags.length || trim(f.address) || trim(f.address2) || trim(f.city) ||
+        return !!(trim(f.name) || trim(f.domain) || (f.kind && !lockedBillTo) || f.flags.length || trim(f.address) || trim(f.address2) || trim(f.city) ||
           f.state || trim(f.zip) || f.propane || f.industry || trim(f.description) || st.billTo ||
-          f.emails.some(trim) || f.phones.some(function (p) { return trim(p.number) || trim(p.description); }));
+          f.emails.some(trim) || f.phones.some(function (p) { return trim(p.number) || trim(p.label); }));
       },
     };
   }
@@ -8522,6 +8907,372 @@
   //   busy()      true while Escape must not close the panel
   //   leave()     false to stay (Back asks first when a form is half filled)
   //   closed(wasOther, fromForm)  after closing; true when it set focus
+  // ── Customer panel edits (2026-11-27, on request: "couple properties that
+  // should be editable for customers") ──
+  // Description, Industry, Project Harvest customer type and Phones are
+  // edited in place in the panel and saved one at a time through
+  // e-order-placement/customer-update (n8n-flows/customer-update.json),
+  // which any signed-in rep may call.
+  var CU_UPDATE_API = N8N + "e-order-placement/customer-update";
+  // HubSpot's project_harvest___new_prospect options (read 2026-11-27).
+  var CU_PH_TYPES = [
+    { value: "Equipment Prospect", label: "Equipment Prospect" },
+    { value: "Parts Prospect", label: "Parts Prospect" },
+    { value: "Exclude from PH", label: "Exclude from PH" },
+    { value: "new_customer", label: "New Customer" },
+  ];
+  // Phones work like ProfitPad CRM's multi-value phone field: a list, the
+  // first is the primary, each with an optional label (Cell, Landline, Work
+  // or any text up to 40 characters). In HubSpot they are all_phones, one
+  // per line, "<number> (<label>)", primary first (the shape E Customers →
+  // HS writes from Eclipse), and phone, the primary as +1XXXXXXXXXX.
+  // Numbers show as the CRM shows them: "+1 316-213-1089 ext9". Keep
+  // cuPhoneDisplay() in step with phoneDisplay() in customer-update.json.
+  var CU_PHONE_LABELS = ["Cell", "Landline", "Work"];
+  function cuSplitExt(raw) {
+    var t = String(raw || "").trim().replace(/[×✕✖]/g, " x ");
+    var m = t.match(/^(.*?)\s*(?:ext\.?|extension|x|#)\s*(\d{1,10})\s*$/i);
+    return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: "" };
+  }
+  function cuPhoneDisplay(raw) {
+    var p = cuSplitExt(raw);
+    var d = p.main.replace(/\D/g, "");
+    var plus = p.main.charAt(0) === "+";
+    var s;
+    if (d.length === 10 && !plus) s = "+1 " + d.slice(0, 3) + "-" + d.slice(3, 6) + "-" + d.slice(6);
+    else if (d.length === 11 && d.charAt(0) === "1" && (!plus || !/[\s-]/.test(p.main))) s = "+1 " + d.slice(1, 4) + "-" + d.slice(4, 7) + "-" + d.slice(7);
+    // Already formatted with its country code (libphonenumber's
+    // INTERNATIONAL, e.g. "+44 20 7946 0958"): kept as is.
+    else if (plus) s = p.main.replace(/\s+/g, " ");
+    else s = p.main;
+    return s + (p.ext ? " ext" + p.ext : "");
+  }
+  // Same number whatever the punctuation (the CRM's phoneKey).
+  function cuPhoneKey(raw) {
+    return cuPhoneDisplay(raw).toLowerCase().replace(/ext/, "x").replace(/[^\dx+]/g, "");
+  }
+
+  // ── Phone parser (2026-11-27, on request: "install the phone number
+  // parser like in the profitpad crm. remember to only parse on blur") ──
+  // Google's libphonenumber, the same package and version the CRM's API
+  // uses (google-libphonenumber 3.2.47, its browser build copied into
+  // vendor/), loaded the first time a phone editor opens. cuPhoneCheck() is
+  // the CRM's checkPhone() (api/src/phone.ts): a number typed without + is
+  // read in the picked country, then shown as INTERNATIONAL
+  // ("+1 613-222-0328 ext9"). The country picker is the CRM's
+  // (web/src/public/phone-regions.ts): the closed select shows the flag, its
+  // list "🇨🇦 Canada +1". Default country US (the CRM's is CA).
+  var CU_PHONE_REGION = "US";
+  var CU_PHONE_LIB = "vendor/google-libphonenumber-3.2.47.js";
+  var cuPhoneLibWait = null;
+  var cuPhoneRegionList = null;
+  function cuLoadPhoneLib() {
+    if (window.libphonenumber) return Promise.resolve(window.libphonenumber);
+    if (!cuPhoneLibWait) {
+      cuPhoneLibWait = new Promise(function (resolve, reject) {
+        var app = document.getElementById("app");
+        var s = document.createElement("script");
+        s.src = ((app && app.getAttribute("data-base")) || "") + CU_PHONE_LIB;
+        s.onload = function () { window.libphonenumber ? resolve(window.libphonenumber) : reject(new Error("The phone parser did not load.")); };
+        s.onerror = function () { reject(new Error("The phone parser did not load.")); };
+        document.head.appendChild(s);
+      });
+      cuPhoneLibWait.catch(function () { cuPhoneLibWait = null; });
+    }
+    return cuPhoneLibWait;
+  }
+  // { valid, display, value (E.164 + "ext9"), region, reason }
+  function cuPhoneCheck(lib, input, region) {
+    var util = lib.PhoneNumberUtil.getInstance();
+    var bad = function (reason) { return { valid: false, reason: reason }; };
+    var raw = String(input || "").trim().replace(/\s*[×✕✖]\s*/g, " x ");
+    if (!raw) return bad("the number is empty");
+    if (raw.length > 64) return bad("the number is too long");
+    var n;
+    try { n = util.parse(raw, region || CU_PHONE_REGION); } catch (e) { return bad("this does not look like a phone number"); }
+    if (!util.isValidNumber(n)) {
+      var V = lib.PhoneNumberUtil.ValidationResult;
+      var why = {};
+      why[V.INVALID_COUNTRY_CODE] = "the country code is not valid";
+      why[V.TOO_SHORT] = "the number is too short";
+      why[V.TOO_LONG] = "the number is too long";
+      why[V.INVALID_LENGTH] = "the number has the wrong length";
+      return bad(why[util.isPossibleNumberWithReason(n)] || "this is not a valid phone number");
+    }
+    var ext = n.getExtension() || "";
+    var bare = n.clone();
+    bare.clearExtension();
+    var F = lib.PhoneNumberFormat;
+    return {
+      valid: true,
+      display: util.format(bare, F.INTERNATIONAL) + (ext ? " ext" + ext : ""),
+      value: util.format(bare, F.E164) + (ext ? "ext" + ext : ""),
+      region: util.getRegionCodeForNumber(n) || null,
+      reason: null,
+    };
+  }
+  // Every region the library knows: { region, code, main, name, flag },
+  // the default first, then by name (Intl.DisplayNames).
+  function cuPhoneRegions(lib) {
+    if (cuPhoneRegionList) return cuPhoneRegionList;
+    var util = lib.PhoneNumberUtil.getInstance();
+    var names = null;
+    try { names = new Intl.DisplayNames(undefined, { type: "region" }); } catch (e) { names = null; }
+    var flag = function (r) {
+      return /^[A-Z]{2}$/.test(r) && String.fromCodePoint ? String.fromCodePoint(0x1f1e6 + r.charCodeAt(0) - 65, 0x1f1e6 + r.charCodeAt(1) - 65) : "";
+    };
+    var list = util.getSupportedRegions().map(function (region) {
+      var code = util.getCountryCodeForRegion(region);
+      var name = region;
+      try { name = (names && names.of(region)) || region; } catch (e) { name = region; }
+      return { region: region, code: code, main: util.getRegionCodeForCountryCode(code) === region, name: name, flag: flag(region) };
+    });
+    list.sort(function (a, b) {
+      return a.region === CU_PHONE_REGION ? -1 : b.region === CU_PHONE_REGION ? 1 : a.name.localeCompare(b.name);
+    });
+    cuPhoneRegionList = list;
+    return list;
+  }
+  // A number typed without + gets the picked country's code in front.
+  function cuComposePhone(text, region) {
+    var t = String(text || "").trim();
+    if (!t || t.charAt(0) === "+" || !region) return t;
+    var r = (cuPhoneRegionList || []).filter(function (x) { return x.region === region; })[0];
+    return r ? "+" + r.code + " " + t : t;
+  }
+  // ── Phone rows editor, shared by the Customers panel's Phones editor and
+  // the New customer form's Contact card (2026-11-27, on request: "should be
+  // able to add a phone number when creating a customer, both for eclipse
+  // and not"). rows: [{ number, label, custom, region, regionTouched }],
+  // the first is the primary; rowErr: { <index>: message }, changed in
+  // place. Each row: country picker + number (one group; leaving both is
+  // the blur that parses), the CRM's compact label picker, star, trash. ──
+  function cuNewPhoneRow() {
+    return { number: "", label: "", custom: false, region: cuPhoneRegionList ? CU_PHONE_REGION : "" };
+  }
+  // Each row's country: from its +code, else the default (the CRM's
+  // regionForNumber); rows that already have one keep it.
+  function cuSetPhoneRegions(rows) {
+    if (!cuPhoneRegionList) return;
+    rows.forEach(function (p) { if (!p.region) p.region = cuRegionForNumber(p.number, CU_PHONE_REGION) || CU_PHONE_REGION; });
+  }
+  // idp: an id prefix for the inputs (the New customer form re-renders and
+  // puts focus back by id); "" for none.
+  function cuPhoneRowsHtml(rows, rowErr, dis, idp) {
+    var id = function (what, i) { return idp ? ' id="' + idp + what + "-" + i + '"' : ""; };
+    return rows.map(function (p, i) {
+      var labelBox = p.custom
+        ? '<input class="fop-input fcu-ph__label"' + id("label", i) + ' data-ed="label" data-i="' + i + '" value="' + esc(p.label) + '" placeholder="Label" maxlength="40" aria-label="Custom label"' + dis + ">"
+        : '<select class="fop-input fcu-ph__label"' + id("labelpick", i) + ' data-ed="labelpick" data-i="' + i + '" aria-label="Label"' + dis + ">" +
+          '<option value="">No label</option>' +
+          CU_PHONE_LABELS.map(function (l) { return '<option value="' + l + '"' + (p.label === l ? " selected" : "") + ">" + l + "</option>"; }).join("") +
+          '<option value="__custom">Custom…</option></select>';
+      var primary = i === 0;
+      // Country picker (once the parser has loaded): the flag closed,
+      // "🇨🇦 Canada +1" in the list (data-list-label, dropdown.js).
+      var country = cuPhoneRegionList
+        ? '<select class="fop-input fcu-ph__country"' + id("country", i) + ' data-ed="country" data-i="' + i + '" aria-label="Country"' + dis + ">" +
+          cuPhoneRegionList.map(function (r) {
+            return '<option value="' + r.region + '"' + (r.region === p.region ? " selected" : "") +
+              ' data-list-label="' + esc((r.flag + " " + r.name + " +" + r.code).trim()) + '">' + esc(r.flag || r.region) + "</option>";
+          }).join("") + "</select>"
+        : "";
+      return '<div class="fcu-ph">' +
+        '<div class="fcu-ph__group" data-i="' + i + '">' + country +
+        '<input class="fop-input fcu-ph__num' + (rowErr[i] ? " fop-input--err" : "") + '"' + id("num", i) + ' data-ed="number" data-i="' + i + '" type="tel" value="' + esc(p.number) + '" placeholder="888-234-5678 ext9" maxlength="64" aria-label="Phone number"' + dis + ">" +
+        "</div>" +
+        labelBox +
+        '<button type="button" class="fcu-ph__btn' + (primary ? " fcu-ph__btn--on" : "") + '" data-action="ph-primary" data-i="' + i + '"' +
+          (primary || !p.number.trim() || dis ? " disabled" : "") + ' title="' + (primary ? "Primary" : "Make primary") + '" aria-label="' + (primary ? "Primary" : "Make primary") + '">' + lucideIcon("star") + "</button>" +
+        '<button type="button" class="fcu-ph__btn" data-action="ph-del" data-i="' + i + '" title="Remove" aria-label="Remove phone"' + dis + ">" + lucideIcon("trash2") + "</button>" +
+        "</div>" + '<div class="fcu-ed__err" data-ph-err="' + i + '" role="alert"' + (rowErr[i] ? "" : " hidden") + ">" + esc(rowErr[i] || "") + "</div>";
+    }).join("");
+  }
+  // The CRM's check on blur: when focus leaves a row's number and country
+  // picker (not when it moves between them), the number is parsed; a
+  // valid one is shown formatted and its country picked, an invalid one
+  // gets a message under the row. Updated in place, not redrawn, so a
+  // click on Save / Create that caused the blur still lands.
+  function cuCheckPhoneRow(root, rows, rowErr, i) {
+    if (!window.libphonenumber || !cuPhoneRegionList) return;
+    var p = rows[i];
+    if (!p) return;
+    var row = root.querySelector('.fcu-ph__group[data-i="' + i + '"]');
+    var input = row && row.querySelector('[data-ed="number"]');
+    var errEl = root.querySelector('[data-ph-err="' + i + '"]');
+    var setErr = function (msg) {
+      if (msg) rowErr[i] = msg; else delete rowErr[i];
+      if (input) input.classList.toggle("fop-input--err", !!msg);
+      if (errEl) { errEl.textContent = msg || ""; errEl.hidden = !msg; }
+    };
+    var composed = cuComposePhone(p.number, p.region);
+    if (!composed) { setErr(""); return; }
+    var res = cuPhoneCheck(window.libphonenumber, composed, p.region);
+    if (!res.valid) { setErr("Not a valid phone number" + (res.reason ? " (" + res.reason + ")" : "")); return; }
+    p.number = res.display;
+    if (input) input.value = res.display;
+    if (res.region && cuPhoneRegionList.some(function (r) { return r.region === res.region; })) {
+      p.region = res.region;
+      var sel = row.querySelector('[data-ed="country"]');
+      if (sel) sel.value = res.region;
+    }
+    setErr("");
+  }
+  // The rows to send, or row errors. With the parser: the CRM's check
+  // (valid number, shown formatted) and no number twice; if it could not
+  // load: at least 7 digits, as the flows check. list: [{ number, label }].
+  function cuPhonesToSave(rows) {
+    var errs = {};
+    var seen = {};
+    var out = [];
+    var lib = window.libphonenumber && cuPhoneRegionList ? window.libphonenumber : null;
+    rows.forEach(function (p, i) {
+      var n = p.number.trim();
+      if (!n) return;
+      var key;
+      if (lib) {
+        var res = cuPhoneCheck(lib, cuComposePhone(n, p.region), p.region);
+        if (!res.valid) { errs[i] = "Not a valid phone number" + (res.reason ? " (" + res.reason + ")" : ""); return; }
+        n = res.display;
+        key = res.value;
+      } else {
+        if (cuSplitExt(n).main.replace(/\D/g, "").length < 7) { errs[i] = "Not a valid phone number."; return; }
+        key = cuPhoneKey(n);
+      }
+      if (seen[key]) { errs[i] = "This number is already listed."; return; }
+      seen[key] = true;
+      out.push({ number: n, label: cuPhoneLabel(p.label) });
+    });
+    return { list: out, errs: errs };
+  }
+  // An input / change event in the rows. Returns null when it is not a
+  // phone field, else { focus } when the rows must be redrawn (Custom…
+  // picked; focus is the selector to focus), else {}.
+  function cuPhoneRowInput(ev, rows, rowErr, root) {
+    var t = ev.target;
+    var f = t.getAttribute && t.getAttribute("data-ed");
+    if (!f || f === "value") return null;
+    var i = +t.getAttribute("data-i");
+    var p = rows[i];
+    if (!p) return null;
+    if (f === "number") {
+      // Typing only stores the text; it is parsed on blur (cuCheckPhoneRow).
+      p.number = t.value;
+      if (rowErr[i]) {
+        delete rowErr[i];
+        t.classList.remove("fop-input--err");
+        var errEl = root.querySelector('[data-ph-err="' + i + '"]');
+        if (errEl) errEl.hidden = true;
+      }
+      // The star needs a number.
+      var star = t.closest(".fcu-ph").querySelector('[data-action="ph-primary"]');
+      if (star && i > 0) star.disabled = !p.number.trim();
+    } else if (f === "country") {
+      p.region = t.value;
+      p.regionTouched = true;
+    } else if (f === "label") {
+      p.label = t.value;
+    } else if (f === "labelpick" && ev.type === "change") {
+      if (t.value === "__custom") { p.custom = true; p.label = ""; return { focus: '[data-ed="label"][data-i="' + i + '"]' }; }
+      p.label = t.value;
+    }
+    return {};
+  }
+  // + Add phone, trash, star. Returns null when act is not one of them,
+  // else the selector to focus after redrawing ("" for none).
+  function cuPhoneRowAction(act, i, rows, rowErr) {
+    var clearErr = function () { Object.keys(rowErr).forEach(function (k) { delete rowErr[k]; }); };
+    if (act === "ph-add") {
+      rows.push(cuNewPhoneRow());
+      return '[data-ed="number"][data-i="' + (rows.length - 1) + '"]';
+    }
+    if (act === "ph-del") {
+      rows.splice(i, 1);
+      clearErr();
+      if (!rows.length) rows.push(cuNewPhoneRow());
+      return "";
+    }
+    if (act === "ph-primary") {
+      if (i > 0) { rows.unshift(rows.splice(i, 1)[0]); clearErr(); }
+      return "";
+    }
+    return null;
+  }
+  // A custom label that matches a preset becomes the preset (as in the
+  // CRM); the box is not redrawn, so a click on Save still lands.
+  function cuPhoneLabelBlur(ev, rows) {
+    var t = ev.target;
+    if (!t.getAttribute || t.getAttribute("data-ed") !== "label") return false;
+    var p = rows[+t.getAttribute("data-i")];
+    if (!p) return false;
+    p.label = cuPhoneLabel(p.label);
+    if (t.value !== p.label) t.value = p.label;
+    return true;
+  }
+
+  // The country to show for a +number: the current one when its code
+  // matches, else the main region for that code (GB for +44).
+  function cuRegionForNumber(text, current) {
+    var m = /^\+(\d{1,3})/.exec(String(text || "").trim().replace(/[\s().-]/g, ""));
+    if (!m || !cuPhoneRegionList) return null;
+    for (var len = 3; len >= 1; len--) {
+      var code = Number(m[1].slice(0, len));
+      var hits = cuPhoneRegionList.filter(function (r) { return r.code === code; });
+      if (hits.length) {
+        return (hits.filter(function (r) { return r.region === current; })[0] ||
+          hits.filter(function (r) { return r.main; })[0] || hits[0]).region;
+      }
+    }
+    return null;
+  }
+  // A typed label that matches a preset becomes the preset; ( ) ; and line
+  // breaks would break all_phones, so they become spaces.
+  function cuPhoneLabel(raw) {
+    var t = String(raw || "").replace(/[()\r\n;]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+    var hit = CU_PHONE_LABELS.filter(function (l) { return l.toLowerCase() === t.toLowerCase(); })[0];
+    return hit || t;
+  }
+  // all_phones → [{ number, label }]: one per line (";" too, older data),
+  // the label in the last "( )".
+  function cuParsePhones(s) {
+    return String(s || "").split(/\r?\n|;/).map(function (line) {
+      line = line.trim();
+      if (!line) return null;
+      var m = line.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+      return { number: cuPhoneDisplay(m ? m[1] : line), label: m ? cuPhoneLabel(m[2]) : "" };
+    }).filter(Boolean);
+  }
+  // As ProfitPad CRM's MultiValueTable: number left, label right in small
+  // muted text, a "Primary" pill on the first when there are several.
+  function cuPhonesHtml(list) {
+    if (!list.length) return '<span class="fcu-empty">--</span>';
+    return '<table class="fcu-mv"><tbody>' + list.map(function (p, i) {
+      return "<tr><td class=\"fcu-mv__value\"><span>" + esc(p.number) + "</span>" +
+        (i === 0 && list.length > 1 ? '<span class="fcu-mv__primary">Primary</span>' : "") + "</td>" +
+        '<td class="fcu-mv__label">' + esc(p.label) + "</td></tr>";
+    }).join("") + "</tbody></table>";
+  }
+  // Industry options (value → label) from new-customer/options, loaded once
+  // on the first panel open; until then the value shows as is.
+  var cuIndustries = null;
+  var cuIndustriesWait = null;
+  function cuLoadIndustries() {
+    if (!cuIndustriesWait) {
+      cuIndustriesWait = getJson(API.newCustomerOptions, {}).then(function (d) {
+        cuIndustries = d.industries || [];
+        return cuIndustries;
+      }).catch(function (err) {
+        cuIndustriesWait = null;
+        throw err;
+      });
+    }
+    return cuIndustriesWait;
+  }
+  function cuOptionLabel(opts, v) {
+    var o = (opts || []).filter(function (x) { return x.value === v; })[0];
+    return o ? o.label : v;
+  }
+
   function cuPanelKit(root, user, withActAs, hooks) {
     hooks = hooks || {};
     root.insertAdjacentHTML("beforeend",
@@ -8547,6 +9298,254 @@
 
     function propHtml(label, value, html) {
       return '<div class="fcu-prop"><div class="fcu-prop__lbl">' + esc(label) + '</div><div class="fcu-prop__val">' + (html || cell(value)) + "</div></div>";
+    }
+
+    // ── Editable properties (2026-11-27, see CU_UPDATE_API) ──
+    // A click on the property (or its pencil) turns it into an editor with
+    // Save / Cancel; Enter saves (Cmd / Ctrl + Enter in Description), Escape
+    // cancels. One property is edited at a time; each save writes only that
+    // property, then shows what HubSpot now holds.
+    var EDITS = {
+      phones: { label: "Phones" },
+      industry: { label: "Industry" },
+      ph_type: { label: "Project Harvest customer type" },
+      description: { label: "Description" },
+    };
+    var edit = null;   // { key, r, draft, saving, error, rowErr }
+    function editViewHtml(key, r) {
+      if (key === "phones") return cuPhonesHtml(cuParsePhones(r.all_phones));
+      if (key === "industry") return cell(r.industry ? cuOptionLabel(cuIndustries, r.industry) : "");
+      if (key === "ph_type") return cell(r.ph_type ? cuOptionLabel(CU_PH_TYPES, r.ph_type) : "");
+      return r.description ? '<span class="fcu-prop__notes">' + esc(r.description) + "</span>" : cell("");
+    }
+    function editPropHtml(key, r) {
+      return '<div class="fcu-prop fcu-prop--edit" data-edit="' + key + '">' + editInner(key, r) + "</div>";
+    }
+    // While editing, Cancel and Save sit at the right of the property's
+    // label line, as in the CRM (2026-11-27, on request).
+    function editInner(key, r) {
+      var on = edit && edit.key === key && edit.r === r;
+      if (on) {
+        var dis = edit.saving ? " disabled" : "";
+        // .fcu-ed__ghost: the property as it was, kept in the list behind
+        // while the editor card is pinned on top (phones; hidden on wider
+        // screens, where the editor sits in place). 2026-11-27, on request.
+        return '<div class="fcu-ed__ghost" aria-hidden="true"><div class="fcu-prop__lbl">' + esc(EDITS[key].label) + "</div>" +
+          '<div class="fcu-prop__val">' + editViewHtml(key, r) + "</div></div>" +
+          '<div class="fcu-ed__card">' +
+          '<div class="fcu-prop__lbl fcu-ed__head"><span>' + esc(EDITS[key].label) + "</span>" +
+          '<span class="fcu-ed__btns">' +
+          '<button type="button" class="fcu-ed__cancel" data-action="ed-cancel"' + dis + ">Cancel</button>" +
+          '<button type="button" class="fop-btn fcu-ed__save" data-action="ed-save"' + (saveBlocked() ? " disabled" : "") + ">" + (edit.saving ? "Saving…" : "Save") + "</button>" +
+          "</span></div>" + editorHtml() + "</div>";
+      }
+      return '<div class="fcu-prop__lbl">' + esc(EDITS[key].label) +
+        '<button type="button" class="fcu-prop__pen" data-action="edit-prop" aria-label="Edit ' + esc(EDITS[key].label) + '">' + lucideIcon("pencil") + "</button>" +
+        "</div>" + '<div class="fcu-prop__val">' + editViewHtml(key, r) + "</div>";
+    }
+    function selectOpts(opts, v, none) {
+      var list = (opts || []).slice();
+      if (v && !list.some(function (o) { return o.value === v; })) list.unshift({ value: v, label: v });
+      return '<option value="">' + esc(none) + "</option>" + list.map(function (o) {
+        return '<option value="' + esc(o.value) + '"' + (o.value === v ? " selected" : "") + ">" + esc(o.label) + "</option>";
+      }).join("");
+    }
+    function editorHtml() {
+      var k = edit.key;
+      var dis = edit.saving ? " disabled" : "";
+      var body;
+      if (k === "description") {
+        body = '<textarea class="fop-input fcu-ed__text" data-ed="value" rows="4" maxlength="5000"' + dis + ">" + esc(edit.draft) + "</textarea>";
+      } else if (k === "industry") {
+        body = cuIndustries
+          ? '<select class="fop-input" data-ed="value"' + dis + ">" + selectOpts(cuIndustries, edit.draft, "No industry") + "</select>"
+          : '<div class="fcu-ed__wait">' + (edit.optsError ? '<span class="fcu-ed__err">' + esc(edit.optsError) + "</span>" : "Loading industries…") + "</div>";
+      } else if (k === "ph_type") {
+        // "New Customer" is not offered (2026-11-27, on request); a record
+        // that already has it still shows it as its current value.
+        body = '<select class="fop-input" data-ed="value"' + dis + ">" +
+          selectOpts(CU_PH_TYPES.filter(function (o) { return o.value !== "new_customer" || edit.r.ph_type === "new_customer"; }), edit.draft, "None") + "</select>";
+      } else {
+        // Shared with the New customer form (cuPhoneRowsHtml()).
+        body = cuPhoneRowsHtml(edit.draft, edit.rowErr, dis, "");
+      }
+      return '<div class="fcu-ed">' + body +
+        (k === "phones" ? '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="ph-add"' + dis + ">+ Add phone</button>" : "") +
+        (edit.error ? '<div class="fop-alert fop-alert--error fcu-ed__alert">' + esc(edit.error) + "</div>" : "") +
+        "</div>";
+    }
+    // ── Unsaved changes (2026-11-27, on request: "the save button should be
+    // greyed out until something changes") ──
+    // editSnap(): the edit's value in a form that compares, taken when the
+    // edit starts (edit.orig) and on every change. Phones: the filled rows
+    // in order, number, label, and the country only when the rep picked one
+    // for a number typed without +.
+    function editSnap(e) {
+      if (e.key !== "phones") return String(e.draft == null ? "" : e.draft).trim();
+      return JSON.stringify(e.draft.filter(function (p) { return p.number.trim(); }).map(function (p) {
+        var n = p.number.trim();
+        return [n, cuPhoneLabel(p.label), n.charAt(0) === "+" || !p.regionTouched ? "" : p.region];
+      }));
+    }
+    function editDirty() { return !!edit && editSnap(edit) !== edit.orig; }
+    function saveBlocked() { return !edit || edit.saving || !editDirty() || (edit.key === "industry" && !cuIndustries); }
+    function syncSave() {
+      var b = panel.querySelector('[data-action="ed-save"]');
+      if (b) b.disabled = saveBlocked();
+    }
+
+    // focusSel: what to focus after. Without it, a field that had focus in
+    // this property keeps it (and its caret), e.g. when the phone parser
+    // finishes loading while the rep types.
+    function paintEdit(key, focusSel) {
+      var el = panel.querySelector('[data-edit="' + key + '"]');
+      if (!el || !kit.selected) return;
+      // .fcu-prop--editing: on phones the property is pinned to the top of
+      // the screen until Save or Cancel (2026-11-27, on request), over a
+      // backdrop (.fcu-ed-scrim, in the panel so it stacks under the card);
+      // body.fcu-editing stops the panel behind from scrolling (CSS).
+      var editingNow = !!(edit && edit.key === key && edit.r === kit.selected);
+      el.classList.toggle("fcu-prop--editing", editingNow);
+      document.body.classList.toggle("fcu-editing", editingNow);
+      if (editingNow && !panel.querySelector(".fcu-ed-scrim")) panel.insertAdjacentHTML("beforeend", '<div class="fcu-ed-scrim" aria-hidden="true"></div>');
+      var a = document.activeElement;
+      var keep = !focusSel && a && el.contains(a) && a.getAttribute("data-ed")
+        ? { sel: '[data-ed="' + a.getAttribute("data-ed") + '"]' + (a.hasAttribute("data-i") ? '[data-i="' + a.getAttribute("data-i") + '"]' : ""),
+            start: a.selectionStart, end: a.selectionEnd }
+        : null;
+      el.innerHTML = editInner(key, kit.selected);
+      var f = (focusSel || keep) && el.querySelector(focusSel || keep.sel);
+      if (f) {
+        f.focus();
+        if (keep && keep.start != null && f.setSelectionRange) { try { f.setSelectionRange(keep.start, keep.end); } catch (e) { /* not a text box */ } }
+      }
+    }
+    function startEdit(key) {
+      var r = kit.selected;
+      if (!r || !r.hs_id) return;
+      if (edit && edit.saving) return;
+      if (edit && edit.key !== key) { var was = edit.key; edit = null; paintEdit(was); }
+      var draft = key === "phones"
+        ? cuParsePhones(r.all_phones).map(function (p) { return { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0 }; })
+        : key === "ph_type" ? r.ph_type || "" : key === "industry" ? r.industry || "" : r.description || "";
+      if (key === "phones" && !draft.length) draft.push(cuNewPhoneRow());
+      edit = { key: key, r: r, draft: draft, saving: false, error: "", rowErr: {} };
+      edit.orig = editSnap(edit);
+      if (key === "phones") setPhoneRegions();
+      paintEdit(key, key === "phones" ? '[data-ed="number"]' : '[data-ed="value"]');
+      // The parser loads in the background; the pickers show when it is in.
+      if (key === "phones" && !cuPhoneRegionList) {
+        cuLoadPhoneLib().then(function (lib) {
+          cuPhoneRegions(lib);
+          if (edit && edit.key === "phones") { setPhoneRegions(); paintEdit("phones"); }
+        }).catch(function () { /* saves fall back to the plain digit check */ });
+      }
+      if (key === "industry" && !cuIndustries) {
+        cuLoadIndustries().then(function () {
+          if (edit && edit.key === "industry") paintEdit("industry", '[data-ed="value"]');
+        }).catch(function (err) {
+          if (edit && edit.key === "industry") { edit.optsError = "Could not load the industry list: " + err.message; paintEdit("industry"); }
+        });
+      }
+    }
+    function cancelEdit() {
+      if (!edit || edit.saving) return;
+      var key = edit.key;
+      edit = null;
+      paintEdit(key);
+      var pen = panel.querySelector('[data-edit="' + key + '"] [data-action="edit-prop"]');
+      if (pen) pen.focus({ preventScroll: true });
+    }
+    function setPhoneRegions() {
+      if (edit && edit.key === "phones") cuSetPhoneRegions(edit.draft);
+    }
+    // The CRM's check on blur (cuCheckPhoneRow(), shared).
+    panel.addEventListener("focusout", function (ev) {
+      var g = ev.target.closest && ev.target.closest(".fcu-ph__group");
+      if (!g || !edit || edit.key !== "phones") return;
+      if (ev.relatedTarget && g.contains(ev.relatedTarget)) return;
+      cuCheckPhoneRow(panel, edit.draft, edit.rowErr, +g.getAttribute("data-i"));
+      syncSave();
+    });
+    function phonesToSave() { return cuPhonesToSave(edit.draft); }
+    function saveEdit() {
+      if (!edit || edit.saving || !editDirty()) return;
+      var e = edit;
+      var props = {};
+      if (e.key === "phones") {
+        var ph = phonesToSave();
+        e.rowErr = ph.errs;
+        if (Object.keys(ph.errs).length) { e.error = ""; paintEdit("phones"); return; }
+        props.phones = ph.list;
+      } else {
+        props[e.key === "ph_type" ? "project_harvest___new_prospect" : e.key] = typeof e.draft === "string" ? e.draft.trim() : e.draft;
+      }
+      e.saving = true;
+      e.error = "";
+      paintEdit(e.key);
+      postJson(CU_UPDATE_API, { hs_id: e.r.hs_id, properties: props }).then(function (d) {
+        var c = (d && d.customer) || {};
+        ["description", "industry", "ph_type", "all_phones"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
+        if (edit === e) edit = null;
+        if (kit.selected === e.r) paintEdit(e.key);
+        if (hooks.saved) hooks.saved(e.r);
+      }).catch(function (err) {
+        e.saving = false;
+        e.error = (err && err.message) || "Could not save. Nothing was changed.";
+        if (edit === e && kit.selected === e.r) paintEdit(e.key);
+      });
+    }
+    panel.addEventListener("input", onEditInput);
+    panel.addEventListener("change", onEditInput);
+    function onEditInput(ev) {
+      var t = ev.target;
+      var f = t.getAttribute && t.getAttribute("data-ed");
+      if (!edit || !f) return;
+      if (f === "value") { edit.draft = t.value; syncSave(); return; }
+      if (edit.key !== "phones") return;
+      var res = cuPhoneRowInput(ev, edit.draft, edit.rowErr, panel);
+      if (res && res.focus) paintEdit("phones", res.focus);
+      setTimeout(syncSave, 0);
+    }
+    panel.addEventListener("focusout", function (ev) {
+      if (edit && edit.key === "phones" && cuPhoneLabelBlur(ev, edit.draft)) syncSave();
+    });
+    panel.addEventListener("keydown", function (ev) {
+      if (!edit || !ev.target.closest || !ev.target.closest(".fcu-ed")) return;
+      if (ev.key === "Escape") { ev.preventDefault(); cancelEdit(); return; }
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        var ta = ev.target.tagName === "TEXTAREA";
+        if (ta && !(ev.metaKey || ev.ctrlKey)) return;
+        if (ev.target.tagName === "BUTTON") return;
+        ev.preventDefault();
+        saveEdit();
+      }
+    });
+    // Clicks for the editor; true when handled.
+    function onEditClick(e) {
+      var t = e.target;
+      // The backdrop behind the pinned editor (phones): closes it when
+      // nothing has changed, otherwise does nothing (2026-11-27, on request).
+      if (t.classList && t.classList.contains("fcu-ed-scrim")) {
+        if (edit && !editDirty()) cancelEdit();
+        return true;
+      }
+      var a = t.closest("[data-action]");
+      var act = a && a.getAttribute("data-action");
+      if (act === "ed-save") { saveEdit(); return true; }
+      if (act === "ed-cancel") { cancelEdit(); return true; }
+      if (edit && edit.key === "phones" && act && act.indexOf("ph-") === 0) {
+        var focus = cuPhoneRowAction(act, +a.getAttribute("data-i"), edit.draft, edit.rowErr);
+        if (focus != null) paintEdit("phones", focus || undefined);
+        return true;
+      }
+      var prop = t.closest(".fcu-prop--edit");
+      if (prop && (act === "edit-prop" || (!t.closest(".fcu-ed") && !t.closest("a")))) {
+        var key = prop.getAttribute("data-edit");
+        if (!(edit && edit.key === key)) startEdit(key);
+        return true;
+      }
+      return false;
     }
 
     function priceClassUrl(r) {
@@ -8601,6 +9600,8 @@
       reset();
       pending = null;
       kit.selected = r;
+      edit = null;
+      document.body.classList.remove("fcu-editing");
       var hasId = !!r.e_customer_id;
       panel.innerHTML = headHtml(r) +
         '<div class="fcu-panel__actions">' +
@@ -8625,7 +9626,14 @@
         // Bill to / Ship-tos sit last, above the links.
         propHtml("Owner", r.owner_name || (r.owner_id ? "Owner " + r.owner_id : "")) +
         propHtml("Address", cuAddress(r)) +
+        // Editable (2026-11-27, on request): Phones, Industry, Description
+        // here and Project Harvest customer type below # Orders; see
+        // editPropHtml(). A record with no HubSpot id shows them read-only.
+        // Home branch above Phones (2026-11-27, on request).
         propHtml("Home branch", cuBranch(r.home_branch)) +
+        (r.hs_id ? editPropHtml("phones", r) : propHtml("Phones", "", cuPhonesHtml(cuParsePhones(r.all_phones)))) +
+        (r.hs_id ? editPropHtml("industry", r) : propHtml("Industry", r.industry)) +
+        (r.hs_id ? editPropHtml("description", r) : propHtml("Description", "", editViewHtml("description", r))) +
         // Price class: hover / focus shows a popover pointing at the Price
         // class change form (2026-11-26, on request: "when i hover over price
         // class, show a tooltip saying that i can submit this form to change
@@ -8636,14 +9644,16 @@
             '<div class="fcu-pc__pop" role="tooltip">To change this customer\'s price class, submit the ' +
             '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(priceClassUrl(r)) + '">Price class change form' + EXT_ICON + "</a>.</div></div>"
           : propHtml("Price class", r.price_class)) +
-        propHtml("Last modified", cuDate(r.modified, true)) +
-        propHtml("Create date", cuDate(r.created, true)) +
         // # Orders opens the orders panel like the Orders button (2026-11-26,
         // on request: "make clicking #orders open the orders thing"); same
         // data-action, so the panel's click handler covers it.
         propHtml("# Orders", String(r.deals || 0), hasId
           ? '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs("../", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>"
           : "") +
+        // Project Harvest customer type (2026-11-27, on request): HubSpot's
+        // project_harvest___new_prospect, sent as ph_type by the customers
+        // list flow. Editable since 2026-11-27.
+        (r.hs_id ? editPropHtml("ph_type", r) : propHtml("Project Harvest customer type", r.ph_type)) +
         // PH company notes (2026-11-26, on request: HubSpot's ph_notes, from
         // the customers list flow); line breaks kept.
         propHtml("PH company notes", r.ph_notes, r.ph_notes ? '<span class="fcu-prop__notes">' + esc(r.ph_notes) + "</span>" : "") +
@@ -8656,10 +9666,26 @@
         '<div class="fcu-panel__links">' +
         (hasId ? '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(priceClassUrl(r)) + '">Price class change form' + EXT_ICON + "</a>" : "") +
         (r.hs_id ? '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(HS_COMPANY + r.hs_id) + '">Open in HubSpot' + EXT_ICON + "</a>" : "") +
-        "</div>";
+        "</div>" +
+        // Created / Last updated footer (2026-11-27, on request: "show
+        // created at and last modified at as gray at the bottom of the
+        // panel", then "like this" with a ProfitPad CRM record card): a
+        // shaded bar across the bottom, Created left, Last updated right.
+        ((r.created || r.modified)
+          ? '<div class="fcu-panel__meta">' +
+            (r.created ? "<span>Created " + esc(cuDate(r.created, true)) + "</span>" : "<span></span>") +
+            (r.modified ? "<span>Modified " + esc(cuDate(r.modified, true)) + "</span>" : "") +
+            "</div>"
+          : "");
       showPanel();
       markPicked(r);
       panel.querySelector('[data-action="close"]').focus({ preventScroll: true });
+      // Industry labels (most HubSpot values are codes like FARMING).
+      if (r.industry && !cuIndustries) {
+        cuLoadIndustries().then(function () {
+          if (kit.selected === r && !(edit && edit.key === "industry")) paintEdit("industry");
+        }).catch(function () {});
+      }
       loadFamily(r);
       // Another customer while the orders panel is open: show its orders
       // instead (or close the panel when it has no Eclipse id).
@@ -8880,6 +9906,8 @@
       var i = indexOf(kit.selected || pending);
       kit.selected = null;
       pending = null;
+      edit = null;
+      document.body.classList.remove("fcu-editing");
       syncUrl();
       var wasOther = reset();
       panel.hidden = true;
@@ -8897,6 +9925,7 @@
     panel.addEventListener("click", function (e) {
       var t = e.target;
       var b;
+      if (onEditClick(e)) return;
       if (t.closest('[data-action="orders"]')) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
         e.preventDefault();
@@ -9838,59 +10867,69 @@
   // All customers only (shownCols()). kind: money (right-aligned $), var
   // (money, green / red), num (right-aligned count), bool (Yes / No), date,
   // text, notes.
-  var RP_LEAD = [{ key: "name", label: "Customer", kind: "text" }, { key: "owner_name", label: "Owner", kind: "text" }, { key: "place", label: "City", kind: "text" }];
+  // tip: the header tooltip (2026-11-27, on request: "on all reports, when i
+  // hover over a column header, show a description tooltip of what the col
+  // is"); wording follows the Project Harvest dataset formulas in HANDOFF.
+  var RP_REV = " Invoiced orders, by order date.";
+  var RP_LEAD = [
+    { key: "name", label: "Customer", kind: "text", tip: "Customer name from HubSpot, with its Eclipse ID, AG / LP and Bill-to / Ship-to pills. Click a name to open the customer." },
+    { key: "owner_name", label: "Owner", kind: "text", tip: "The customer's HubSpot owner." },
+    { key: "place", label: "City", kind: "text", tip: "City and state from HubSpot." },
+  ];
   function rpProspectCols(seg, label) {
+    var what = seg === "parts" ? "parts revenue (GL types FTPT, LPPT, OTPT)" : "equipment revenue (GL types FTHE, LPHE, OTHE, FTTK, TRLR)";
+    var lc = label.toLowerCase();
     return RP_LEAD.concat([
-      { key: "scale_" + seg, label: "Scale of customer - " + label, kind: "money" },
-      { key: "ty_ytd_" + seg, label: label + " TY YTD", kind: "money" },
-      { key: "ly_full_" + seg, label: label + " LY full", kind: "money" },
-      { key: "ly_ytd_" + seg, label: label + " LY YTD", kind: "money" },
-      { key: "variance_ly_" + seg, label: label + " variance YTD vs LY YTD", kind: "var" },
-      { key: "target_" + seg, label: "Target TY " + label.toLowerCase(), kind: "money" },
-      { key: "target_ytd_" + seg, label: "Target YTD " + label.toLowerCase(), kind: "money" },
-      { key: "variance_target_" + seg, label: label + " variance YTD vs target YTD", kind: "var" },
-      { key: "ph_notes_" + seg, label: "PH prospect notes - " + label.toLowerCase(), kind: "notes" },
+      { key: "scale_" + seg, label: "Scale of customer - " + label, kind: "money", tip: "Scale of customer for " + (seg === "parts" ? "parts" : "equipment") + ", as entered in HubSpot." },
+      { key: "ty_ytd_" + seg, label: label + " TY YTD", kind: "money", tip: "This year's " + what + ", Jan 1 to today." + RP_REV },
+      { key: "ly_full_" + seg, label: label + " LY full", kind: "money", tip: "All of last year's " + what + "." + RP_REV },
+      { key: "ly_ytd_" + seg, label: label + " LY YTD", kind: "money", tip: "Last year's " + what + ", Jan 1 to today's date last year." + RP_REV },
+      { key: "variance_ly_" + seg, label: label + " variance YTD vs LY YTD", kind: "var", tip: label + " TY YTD minus " + label + " LY YTD. Red means behind last year." },
+      { key: "target_" + seg, label: "Target TY " + lc, kind: "money", tip: "This year's " + lc + " target: " + label + " LY full x 1.1." },
+      { key: "target_ytd_" + seg, label: "Target YTD " + lc, kind: "money", tip: "The " + lc + " target to date: Target TY " + lc + " x days since Jan 1 / 365." },
+      { key: "variance_target_" + seg, label: label + " variance YTD vs target YTD", kind: "var", tip: label + " TY YTD minus Target YTD " + lc + ". Red means behind target." },
+      { key: "ph_notes_" + seg, label: "PH prospect notes - " + lc, kind: "notes", tip: "Project Harvest " + lc + " prospect notes on the HubSpot company." },
     ]);
   }
   var RP_COLUMNS = {
     new: RP_LEAD.slice(0, 2).concat([
-      { key: "deals_count", label: "# Deals", kind: "num" },
+      { key: "deals_count", label: "# Deals", kind: "num", tip: "Number of Eclipse order generations, any status, billed or shipped to this customer." },
       RP_LEAD[2],
-      { key: "open_to_team_selling", label: "Open to team selling", kind: "bool" },
-      { key: "ty_ytd", label: "Rev TY YTD", kind: "money" },
-      { key: "ph_notes", label: "PH company notes", kind: "notes" },
-      { key: "hs_created_at", label: "Create date", kind: "date" },
+      { key: "open_to_team_selling", label: "Open to team selling", kind: "bool", tip: "Whether the customer is open to team selling, as set in HubSpot." },
+      { key: "ty_ytd", label: "Rev TY YTD", kind: "money", tip: "Revenue this year, Jan 1 to today." + RP_REV },
+      { key: "ph_notes", label: "PH company notes", kind: "notes", tip: "Project Harvest notes on the HubSpot company." },
+      { key: "hs_created_at", label: "Create date", kind: "date", tip: "The date the company was created in HubSpot." },
     ]),
     leaky: RP_LEAD.concat([
-      { key: "scale_total", label: "Scale of customer", kind: "money" },
-      { key: "ly_full", label: "Last year full", kind: "money" },
-      { key: "ly_ytd", label: "Last year YTD", kind: "money" },
-      { key: "ty_ytd", label: "Rev TY YTD", kind: "money" },
-      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var" },
-      { key: "target_total", label: "Target TY total", kind: "money" },
-      { key: "target_ytd", label: "Target YTD total", kind: "money" },
-      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var" },
-      { key: "ph_notes", label: "PH company notes - general", kind: "notes" },
+      { key: "scale_total", label: "Scale of customer", kind: "money", tip: "Scale of customer (total), as entered in HubSpot." },
+      { key: "ly_full", label: "Last year full", kind: "money", tip: "Revenue for all of last year." + RP_REV },
+      { key: "ly_ytd", label: "Last year YTD", kind: "money", tip: "Last year's revenue, Jan 1 to today's date last year." + RP_REV },
+      { key: "ty_ytd", label: "Rev TY YTD", kind: "money", tip: "Revenue this year, Jan 1 to today." + RP_REV },
+      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var", tip: "Rev TY YTD minus Last year YTD. Red means behind last year." },
+      { key: "target_total", label: "Target TY total", kind: "money", tip: "This year's target: Last year full x 1.1." },
+      { key: "target_ytd", label: "Target YTD total", kind: "money", tip: "The target to date: Target TY total x days since Jan 1 / 365." },
+      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var", tip: "Rev TY YTD minus Target YTD total. Red means behind target." },
+      { key: "ph_notes", label: "PH company notes - general", kind: "notes", tip: "Project Harvest general notes on the HubSpot company." },
     ]),
     equipment: rpProspectCols("equipment", "Equip"),
     parts: rpProspectCols("parts", "Parts"),
     top: RP_LEAD.concat([
-      { key: "open_to_team_selling", label: "Open to team selling", kind: "bool" },
-      { key: "scale_total", label: "Scale of customer - total", kind: "money" },
-      { key: "ly_full", label: "Last year full", kind: "money" },
-      { key: "ly_full_cogs", label: "COGS LY full", kind: "money" },
-      { key: "gm_ly_full", label: "Gross margin LY full", kind: "pct" },
-      { key: "ly_ytd", label: "Last year YTD", kind: "money" },
-      { key: "ly_ytd_cogs", label: "COGS LY YTD", kind: "money" },
-      { key: "gm_ly_ytd", label: "Gross margin LY YTD", kind: "pct" },
-      { key: "ty_ytd", label: "Rev TY YTD", kind: "money" },
-      { key: "ty_ytd_cogs", label: "COGS TY YTD", kind: "money" },
-      { key: "gm_ty_ytd", label: "Gross margin TY YTD", kind: "pct" },
-      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var" },
-      { key: "target_total", label: "Target TY total", kind: "money" },
-      { key: "target_ytd", label: "Target YTD total", kind: "money" },
-      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var" },
-      { key: "ph_notes", label: "PH company notes - general", kind: "notes" },
+      { key: "open_to_team_selling", label: "Open to team selling", kind: "bool", tip: "Whether the customer is open to team selling, as set in HubSpot." },
+      { key: "scale_total", label: "Scale of customer - total", kind: "money", tip: "Scale of customer (total), as entered in HubSpot." },
+      { key: "ly_full", label: "Last year full", kind: "money", tip: "Revenue for all of last year." + RP_REV },
+      { key: "ly_full_cogs", label: "COGS LY full", kind: "money", tip: "Cost of goods sold (Eclipse COGS x quantity) for all of last year." + RP_REV },
+      { key: "gm_ly_full", label: "Gross margin LY full", kind: "pct", tip: "Gross margin for all of last year: (revenue minus COGS) / revenue." },
+      { key: "ly_ytd", label: "Last year YTD", kind: "money", tip: "Last year's revenue, Jan 1 to today's date last year." + RP_REV },
+      { key: "ly_ytd_cogs", label: "COGS LY YTD", kind: "money", tip: "Cost of goods sold (Eclipse COGS x quantity) for last year, Jan 1 to today's date last year." + RP_REV },
+      { key: "gm_ly_ytd", label: "Gross margin LY YTD", kind: "pct", tip: "Gross margin for last year, Jan 1 to today's date last year: (revenue minus COGS) / revenue." },
+      { key: "ty_ytd", label: "Rev TY YTD", kind: "money", tip: "Revenue this year, Jan 1 to today." + RP_REV },
+      { key: "ty_ytd_cogs", label: "COGS TY YTD", kind: "money", tip: "Cost of goods sold (Eclipse COGS x quantity) for this year, Jan 1 to today." + RP_REV },
+      { key: "gm_ty_ytd", label: "Gross margin TY YTD", kind: "pct", tip: "Gross margin for this year, Jan 1 to today: (revenue minus COGS) / revenue." },
+      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var", tip: "Rev TY YTD minus Last year YTD. Red means behind last year." },
+      { key: "target_total", label: "Target TY total", kind: "money", tip: "This year's target: Last year full x 1.1." },
+      { key: "target_ytd", label: "Target YTD total", kind: "money", tip: "The target to date: Target TY total x days since Jan 1 / 365." },
+      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var", tip: "Rev TY YTD minus Target YTD total. Red means behind target." },
+      { key: "ph_notes", label: "PH company notes - general", kind: "notes", tip: "Project Harvest general notes on the HubSpot company." },
     ]),
   };
   // HubSpot's sorts: the prospects sort on the segment's last year YTD.
@@ -9921,6 +10960,34 @@
       return gm == null || !rev ? null : Math.round(gm / rev * 1000) / 10;
     }
     return r[key];
+  }
+  // Column header tooltips (Reports and Executive Dash): any <th data-tip>
+  // inside el. One fixed box on <body>, so a scrolling frame does not clip
+  // it; shows at once (no title delay), just above the hovered header.
+  function headerTips(el) {
+    var tip = document.createElement("div");
+    tip.className = "frp-tip";
+    tip.setAttribute("role", "tooltip");
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    function hideTip() { tip.hidden = true; }
+    function showTip(th) {
+      tip.textContent = th.getAttribute("data-tip");
+      tip.hidden = false;
+      var r = th.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      var left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
+      tip.style.left = left + "px";
+      tip.style.top = Math.max(4, r.top - h - 6) + "px";
+    }
+    function thOf(e) { return e.target.closest && e.target.closest("th[data-tip]"); }
+    el.addEventListener("mouseover", function (e) { var th = thOf(e); if (th) showTip(th); else hideTip(); });
+    el.addEventListener("mouseleave", hideTip);
+    // Capture, so a scroll in any frame inside el hides it (scroll does not bubble).
+    el.addEventListener("scroll", hideTip, { passive: true, capture: true });
+    window.addEventListener("scroll", hideTip, { passive: true });
+    el.addEventListener("focusin", function (e) { var th = thOf(e); if (th) showTip(th); });
+    el.addEventListener("focusout", hideTip);
+    el.addEventListener("click", hideTip);
   }
   function rpNum(v) { var n = Number(v); return v == null || v === "" || !isFinite(n) ? null : n; }
   // Whole dollars in the table (the reports are about thousands).
@@ -10095,10 +11162,11 @@
         var cls = (rpIsNum(c.kind) ? "fop-num " : "") + (c.key === "name" ? "fcu-lead" : "");
         var on = st.sort === c.key;
         var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
-        return '<th class="' + cls + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '">' +
-          '<button type="button" class="fcu-sort" data-sort="' + c.key + '">' + esc(c.label) + icon + "</button></th>";
+        return '<th class="' + cls + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + (c.tip ? ' data-tip="' + esc(c.tip) + '"' : "") + ">" +
+          '<button type="button" class="fcu-sort" data-sort="' + c.key + '"' + (c.tip ? ' aria-description="' + esc(c.tip) + '"' : "") + ">" + esc(c.label) + icon + "</button></th>";
       }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     }
+    headerTips(frame);
     function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
     // The Customers table's pills in its three fixed slots (2026-11-26, on
     // request: "add the pills to the project harvest tables"): E customer
@@ -10151,7 +11219,8 @@
       }).join("");
       var warn = root.querySelector('[data-cell="warn"]');
       var warnings = st.warnings.slice();
-      if (st.rowLimit && total != null && total > st.rowLimit) warnings.push("Showing the first " + st.rowLimit.toLocaleString("en-US") + " of " + total.toLocaleString("en-US") + "; the totals cover all of them.");
+      // No "Showing the first N of M" note (removed 2026-11-27, on request:
+      // "its unecessary").
       warn.hidden = !warnings.length;
       warn.textContent = warnings.join(" ");
       shown = visibleRows();
@@ -11199,9 +12268,18 @@
       }
       // One owner picked for the dash: the frame fits its few rows instead
       // of the fixed group-switch height (2026-11-27, on request).
-      var table = '<div class="fcu-frame fex-scroll' + (st.ownerId ? " fex-fit" : "") + '"><table class="fcu-grid fex-table"><thead><tr><th class="fcu-lead">Owner</th>' +
-        cols.map(function (m) { return '<th class="fop-num">' + esc(exMonthLabel(m)) + "</th>"; }).join("") +
-        '<th class="fop-num fex-r3">Quote $</th><th class="fop-num fex-r2">Ordered $</th><th class="fop-num fex-r1">Yield</th></tr></thead><tbody>' +
+      // Header tooltips (2026-11-27, on request: "exec dash should also have
+      // the tooltips"), worded from the card's description.
+      function th(cls, label, tip) { return '<th class="' + cls + '" data-tip="' + esc(tip) + '">' + esc(label) + "</th>"; }
+      var table = '<div class="fcu-frame fex-scroll' + (st.ownerId ? " fex-fit" : "") + '"><table class="fcu-grid fex-table"><thead><tr>' +
+        th("fcu-lead", "Owner", "The deal's HubSpot owner, in the picked owner group. Deactivated owners are left out. Total sums the rows shown.") +
+        cols.map(function (m) {
+          return th("fop-num", exMonthLabel(m), "Yield for bids with an order date in " + exMonthLabel(m, true) + ": ordered amount / bid amount, both excluding non-revenue GL types. Hover a cell for its quote and ordered amounts.");
+        }).join("") +
+        th("fop-num fex-r3", "Quote $", "Full bid total for all the months shown.") +
+        th("fop-num fex-r2", "Ordered $", "Amount of these bids that was ordered, excluding non-revenue GL types, for all the months shown.") +
+        th("fop-num fex-r1", "Yield", "Ordered amount / bid amount (both excluding non-revenue GL types) for all the months shown.") +
+        "</tr></thead><tbody>" +
         (list.length ? list.map(function (o) { return rowHtml(ownerName(o.id), o); }).join("") + rowHtml("Total", tot, "fex-total")
           : '<tr><td class="fcu-lead fex-muted" colspan="' + (cols.length + 4) + '">No bids.</td></tr>') +
         "</tbody></table></div>";
@@ -11302,6 +12380,7 @@
       load();
     });
     exBindTips(root);
+    headerTips(root);
     load();
   }
 

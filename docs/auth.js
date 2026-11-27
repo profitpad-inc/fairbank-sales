@@ -70,7 +70,6 @@
   var ACT_AS_EMAILS = [
     'chris.becher@profitpad.com',
     'ali.ismail@profitpad.com',
-    'treyj@fairbankequipment.com',
     'darrinc@fairbankequipment.com',
   ];
   var ACT_AS_HS_USER_ID = '62490421';

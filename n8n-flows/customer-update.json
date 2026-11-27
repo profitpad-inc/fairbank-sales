@@ -1,0 +1,621 @@
+{
+  "name": "e-order-placement: customer update",
+  "nodes": [
+    {
+      "id": "7122ec60-ee5b-51e9-acce-82fa1035b6c8",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "e-order-placement/customer-update",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "authentication": "jwtAuth"
+      },
+      "webhookId": "89de8db0-1f78-5934-a0e7-29b1ad9b9a70",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "id": "d836e147-3a51-59b2-806c-a8e09cb8a90f",
+      "name": "Read token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Customers panel edits (docs/order-placement/customers/, 2026-11-27):\n// any signed-in rep may change these HubSpot company fields.\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst h = item.headers || {};\nconst m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);\nif (!m) return [{ json: { ok: false, statusCode: 401, body: { error: 'No session token.' } } }];\nreturn [{ json: { ok: true, token: m[1], HUB_ID, reqBody: item.body || {} } }];\n"
+      }
+    },
+    {
+      "id": "6c66ebb6-b36d-58c0-a358-f0b4b515f151",
+      "name": "Has token?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "85c256d9-8546-5aad-b5ec-f53f7e0f849e",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d7fd2ddf-be72-57f0-92ff-5eafeb2b0d97",
+      "name": "Verify session",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "verify",
+        "token": "={{ $json.token }}",
+        "options": {
+          "algorithm": "HS256"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "id": "dc2f1792-b5d9-5271-a16e-a83efa2389a9",
+      "name": "Check session",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The JWT node checked the signature and expiry with the session secret.\nconst cfg = $('Read token').first().json;\nconst r = $input.first().json;\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nif (r.error) return deny(401, 'Session is not valid. Sign in again.');\nconst c = r.payload || r;\nif (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nreturn [{ json: { ok: true, e_user_id: String(c.e_user_id || '').trim().toUpperCase() } }];\n"
+      }
+    },
+    {
+      "id": "e11d1c89-3763-53d6-9aab-b20b6add2a80",
+      "name": "Signed in?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "9a623a86-b318-51fc-ac77-d862f5d829db",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0394b84-7411-5c0e-b516-f0923f973137",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Body: { hs_id, properties: { ... } } with any of:\n//   description                     text, '' clears\n//   industry                        a HubSpot option value, '' clears\n//   project_harvest___new_prospect  a HubSpot option value, '' clears\n//   phones                          [{ number, label }], primary first; [] clears\n// phones become two HubSpot properties, the same shape \"E Customers → HS\"\n// writes for Eclipse customers:\n//   all_phones  one phone per line, \"<number> (<label>)\" or \"<number>\",\n//               primary first; numbers as ProfitPad CRM shows them\n//               (\"+1 316-213-1089 ext9\"), so it reads well in HubSpot and\n//               splits back on line breaks and the last \"( )\".\n//   phone       the primary as +1XXXXXXXXXX (\" ext9\"), as the sync writes it.\n// Industry and Project Harvest values are checked by HubSpot itself (an\n// unknown option fails the update).\n// Keep phoneDisplay() and the label rules in step with cuPhoneDisplay() /\n// CU_PHONE_LABELS in docs/order-placement/app.js.\nconst b = $('Read token').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst id = String(b.hs_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_id.');\nconst inP = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst PLAIN = { description: 5000, industry: 200, project_harvest___new_prospect: 200 };\nconst out = {};\nfor (const k of Object.keys(inP)) {\n  if (k === 'phones') continue;\n  if (!(k in PLAIN)) return bad('Property ' + k + ' cannot be changed here.');\n  const v = inP[k] == null ? '' : String(inP[k]).trim();\n  if (v.length > PLAIN[k]) return bad('Value for ' + k + ' is too long.');\n  out[k] = v;\n}\n\n// \"+1 316-213-1089 ext9\": 10 digits, or 11 starting with 1, as +1 (NANP);\n// numbers already formatted with a leading + kept; anything else as typed.\n// The page checks numbers with libphonenumber on blur and before saving.\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim().replace(/[×✕✖]/g, ' x ');\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let s;\n  if (d.length === 10 && !main.startsWith('+')) s = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) s = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  // Already formatted with its country code (the page parses numbers with\n  // libphonenumber and sends INTERNATIONAL, e.g. \"+44 20 7946 0958\"): kept.\n  else if (main.startsWith('+')) s = main.replace(/\\s+/g, ' ');\n  else s = main;\n  return s + (ext ? ' ext' + ext : '');\n};\nconst phoneE164 = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;\n  return n + (ext ? ' ext' + ext : '');\n};\nconst phoneKey = (s) => phoneE164(s).toLowerCase().replace(/ext/, 'x').replace(/[^\\dx+]/g, '');\n\nlet phones = null;\nif ('phones' in inP) {\n  const list = Array.isArray(inP.phones) ? inP.phones : null;\n  if (!list) return bad('phones must be a list.');\n  if (list.length > 50) return bad('At most 50 phones.');\n  phones = [];\n  const seen = {};\n  for (const p of list) {\n    const num = String((p && p.number) || '').trim();\n    if (!num) continue;\n    if (num.length > 64) return bad('Phone ' + num.slice(0, 40) + '… is too long.');\n    if (splitExt(num).main.replace(/\\D/g, '').length < 7) return bad(num + ' is not a valid phone number.');\n    // Labels: no line breaks or ( ) ; (they separate phones and labels in\n    // all_phones), spaces collapsed, at most 40 characters.\n    const label = String((p && p.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    const key = phoneKey(num);\n    if (seen[key]) return bad(num + ' is listed twice.');\n    seen[key] = true;\n    phones.push({ number: phoneDisplay(num), label });\n  }\n  out.all_phones = phones.map((p) => (p.label ? p.number + ' (' + p.label + ')' : p.number)).join('\\n');\n  out.phone = phones.length ? phoneE164(phones[0].number) : '';\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, update: JSON.stringify(out), changed: Object.keys(out), phones, e_user_id: $('Check session').first().json.e_user_id } }];\n"
+      }
+    },
+    {
+      "id": "ce8b859f-f830-541e-be04-5dee52e4bf35",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "f1e3ca5a-3c1a-57d0-b227-8c8785a55dab",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "23706c2d-0e63-50d8-b1da-c135b8a015d4",
+      "name": "HubSpot: get company",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        -300
+      ],
+      "parameters": {
+        "objectType": "0-2",
+        "operation": "get",
+        "objectId": "={{ $json.id }}",
+        "properties": [
+          "e_customer_id"
+        ]
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      }
+    },
+    {
+      "id": "2b965f95-2bd9-5239-ae9b-85a8bc5d9b64",
+      "name": "Eclipse plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Phones also go to Eclipse (2026-11-27, on request: \"add phones\"): E\n// Customers → HS copies Eclipse's phones into HubSpot phone / all_phones\n// whenever the Eclipse customer changes, so phones saved only in HubSpot\n// were wiped (tested on 58734, execution 401695). For a customer with an\n// Eclipse id, Eclipse is written first and HubSpot only if Eclipse took it.\n// Eclipse numbers are written as Eclipse keeps them (\"316-213-1089\",\n// \" x12\" for an extension); the label is the phone's description.\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (!v.phones) return [{ json: { eclipse: false } }];\nif (r.error) return [{ json: { eclipse: false, stop: true, statusCode: 502, body: { error: 'Could not read the customer from HubSpot: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst eId = s((r.properties || {}).e_customer_id).trim();\nif (!eId) return [{ json: { eclipse: false } }];\nconst eclNumber = (n) => {\n  const m = n.match(/^\\+1 (\\d{3}-\\d{3}-\\d{4})(?: ext(\\d+))?$/);\n  return m ? m[1] + (m[2] ? ' x' + m[2] : '') : n;\n};\nconst phones = v.phones.map((p) => ({ number: eclNumber(p.number), description: p.label }));\nreturn [{ json: { eclipse: true, eId, body: JSON.stringify({ phones }) } }];\n"
+      }
+    },
+    {
+      "id": "921ca4a2-de29-54d5-abc9-c84d7c76e661",
+      "name": "Stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "0f029d1e-ad8c-5f19-b4ad-505af9684685",
+              "leftValue": "={{ $json.stop === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ece88085-5829-53cf-a228-542d0a8510f2",
+      "name": "To Eclipse?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "3fe99266-f6f0-5dea-80a9-a8574bfa0867",
+              "leftValue": "={{ $json.eclipse === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4265a311-c05b-5245-a979-fc8803d1e2ba",
+      "name": "Eclipse: update phones",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        -300
+      ],
+      "parameters": {
+        "resource": "customer",
+        "operation": "update",
+        "customerId": "={{ $json.eId }}",
+        "inputMode": "json",
+        "updateCustomJson": "={{ $json.body }}"
+      },
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "eclipse"
+        }
+      }
+    },
+    {
+      "id": "c390d569-a8ef-5199-8f99-e37dab617df8",
+      "name": "Eclipse failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Eclipse refused the phones: nothing was saved (HubSpot is written only\n// after Eclipse).\nconst e = $input.first().json || {};\nconst msg = String((e.error && (e.error.description || e.error.message)) || e.message || e.error || 'unknown error').slice(0, 300);\nreturn [{ json: { statusCode: 502, body: { error: 'Eclipse did not save the phones: ' + msg + '. Nothing was changed.' } } }];\n"
+      }
+    },
+    {
+      "id": "da89be36-d3d1-56c5-8d01-4444f71fe60a",
+      "name": "HubSpot: update company",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        2860,
+        -400
+      ],
+      "parameters": {
+        "resource": "objects",
+        "objectType": "0-2",
+        "operation": "update",
+        "objectId": "={{ $('Validate').first().json.id }}",
+        "updateInputMode": "json",
+        "updateJson": "={{ $('Validate').first().json.update }}"
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      }
+    },
+    {
+      "id": "28684aca-8ad7-5205-b760-7b308f8b722a",
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        -400
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, customer: { hs_id, <changed fields> } }: what HubSpot now\n// holds, in the customers list's field names (description, industry,\n// ph_type, all_phones).\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot did not save the customer: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst NAMES = { description: 'description', industry: 'industry', project_harvest___new_prospect: 'ph_type', all_phones: 'all_phones' };\nconst customer = { hs_id: s(r.id || v.id) };\nfor (const k of v.changed) if (NAMES[k]) customer[NAMES[k]] = s(p[k]);\n// eclipse: true when the phones were written to Eclipse too.\ncustomer.eclipse = !!$('Eclipse plan').first().json.eclipse;\nreturn [{ json: { statusCode: 200, body: { success: true, customer } } }];\n"
+      }
+    },
+    {
+      "id": "dabf981d-eb14-56ab-96f4-d2f7f75b2925",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Read token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read token": {
+      "main": [
+        [
+          {
+            "node": "Has token?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has token?": {
+      "main": [
+        [
+          {
+            "node": "Verify session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify session": {
+      "main": [
+        [
+          {
+            "node": "Check session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check session": {
+      "main": [
+        [
+          {
+            "node": "Signed in?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signed in?": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: get company",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: get company": {
+      "main": [
+        [
+          {
+            "node": "Eclipse plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse plan": {
+      "main": [
+        [
+          {
+            "node": "Stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stop?": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "To Eclipse?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To Eclipse?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: update phones",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HubSpot: update company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: update phones": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: update company",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Eclipse failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse failed": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: update company": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "description": "POST e-order-placement/customer-update (JWT): the Customers panel's edits to a HubSpot company: description, industry, Project Harvest customer type, phones (all_phones + phone). Any signed-in rep. Repo: n8n-flows/customer-update.json"
+}

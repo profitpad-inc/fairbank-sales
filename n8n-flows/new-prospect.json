@@ -1,0 +1,315 @@
+{
+  "name": "e-order-placement: new prospect",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "e-order-placement/new-prospect",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "authentication": "jwtAuth"
+      },
+      "id": "e5f3a94e-a589-44a5-b219-1ae320629379",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "65020686-8621-4f1d-8072-cd56c288d051",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// New prospect (2026-11-27): a HubSpot company only, never sent to\n// Eclipse (no e_customer_id, no billto_shipto_flag). Industry and outside\n// sales are required; propane, description and the address are optional.\nconst b = $input.first().json.body || {};\nconst s = (v) => String(v == null ? '' : v).trim();\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { success: false, error: msg } } }];\n\nconst input = {\n  name: s(b.name),\n  domain: s(b.domain).toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/\\/.*$/, ''),\n  industry: s(b.industry),\n  outsideSales: s(b.outside_salesperson).toUpperCase(),\n  propane: s(b.e_propane_customer),\n  description: s(b.description),\n  address: s(b.address),\n  address2: s(b.address2),\n  city: s(b.city),\n  state: s(b.state).toUpperCase(),\n  zip: s(b.zip).replace(/[\\s-]/g, ''),\n  hsOwnerId: s(b.hs_owner_id),\n  eUserId: s(b.e_user_id).toUpperCase(),\n  lat: b.latitude === '' || b.latitude == null ? null : Number(b.latitude),\n  lng: b.longitude === '' || b.longitude == null ? null : Number(b.longitude),\n  emails: (Array.isArray(b.emails) ? b.emails : []).map(s).filter(Boolean),\n  phones: (Array.isArray(b.phones) ? b.phones : [])\n    .map((p) => ({ number: s(p && p.number), description: s(p && p.description) }))\n    .filter((p) => p.number),\n};\n\nif (!input.name) return bad('Enter a name.');\nif (!input.industry) return bad('Pick an industry.');\nif (!input.outsideSales) return bad('Pick the outside sales.');\nif (input.propane && input.propane !== 'yes' && input.propane !== 'no') return bad('Propane must be yes or no.');\nif (input.state && !/^[A-Z]{2}$/.test(input.state)) return bad('State must be a 2-letter code.');\nif (input.zip && !/^\\d{5}(\\d{4})?$/.test(input.zip)) return bad('Zip must be 5 or 9 digits.');\nconst coord = (v, max) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= max;\nif (!coord(input.lat, 90) || !coord(input.lng, 180)) { input.lat = null; input.lng = null; }\nconst badEmail = input.emails.find((e) => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(e));\nif (badEmail) return bad('Not a valid email: ' + badEmail);\nconst badPhone = input.phones.find((p) => p.number.replace(/\\D/g, '').length < 7);\nif (badPhone) return bad('Not a valid phone number: ' + badPhone.number);\n\nreturn [{ json: { ok: true, input } }];\n"
+      },
+      "id": "68ea13dc-c58c-47c3-b126-c89e07ab9aaf",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "db431f3b-b429-45c5-bdc9-03f95a25af89",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3ccb8c94-bc00-4b13-bdf3-b3a398f05c91",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "users",
+        "operation": "search",
+        "searchInputMode": "json",
+        "filterJson": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'e_user_id', operator: 'EQ', value: $json.input.eUserId || '-' }] }] }) }}",
+        "returnAll": false,
+        "limit": 1,
+        "searchOptions": {
+          "errorWhenNotFound": false,
+          "properties": [
+            "e_user_id",
+            "hs_internal_user_id",
+            "e_user_default_territory",
+            "e_user_default_branch",
+            "e_user_default_sales_source_id"
+          ]
+        }
+      },
+      "id": "8c9eaadb-b182-4355-b500-1af011434481",
+      "name": "HubSpot: find user",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "owners",
+        "operation": "get",
+        "idProperty": "userId",
+        "objectId": "={{ (($json.results || [])[0] || { properties: {} }).properties.hs_internal_user_id || '0' }}",
+        "additionalOptions": {
+          "errorWhenNotFound": false
+        }
+      },
+      "id": "e47b2c4e-f07c-48ad-ac98-836c7b2f6674",
+      "name": "HubSpot: owner id",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// HubSpot company properties. Owner: the page's hs_owner_id, else the\n// rep's owner (HubSpot user by e_user_id → owner by hs_internal_user_id),\n// like new-customer. e_outside_salesperson is the [E] Outside Sales\n// dropdown (territory codes) that \"E Customers → HS\" fills for Eclipse\n// customers; a prospect gets the rep's pick.\nconst inp = $('Validate').first().json.input;\nconst props = { name: inp.name, industry: inp.industry, e_outside_salesperson: inp.outsideSales };\nif (inp.domain) props.domain = inp.domain;\nif (inp.propane) props.e_propane_customer = inp.propane;\nif (inp.description) props.description = inp.description;\nif (inp.address) props.address = inp.address;\nif (inp.address2) props.address2 = inp.address2;\nif (inp.city) props.city = inp.city;\nif (inp.state) props.state = inp.state;\nif (inp.zip) props.zip = inp.zip.length === 9 ? inp.zip.slice(0, 5) + '-' + inp.zip.slice(5) : inp.zip;\n// Emails and phones as \"E Customers → HS\" writes them for Eclipse\n// customers: email = all addresses lower-cased, ';'-joined; phone = the\n// first number as +1XXXXXXXXXX (ext kept) when it has 10 or 11 digits, else\n// as typed; all_phones = \"number (description)\" one per line.\nconst formatPhone = (p) => {\n  if (!p) return '';\n  const clean = (p.match(/^[^ex]*/)?.[0] || '').replace(/\\D/g, '');\n  const ext = (p.match(/[ex].*/)?.[0] || '').replace(/\\D/g, '');\n  if (clean.length < 10 || clean.length > 11) return p;\n  return '+1' + clean.slice(-10) + (ext ? ' ext' + ext : '');\n};\nif (inp.emails && inp.emails.length) props.email = inp.emails.map((e) => e.toLowerCase()).join(';');\nif (inp.phones && inp.phones.length) {\n  props.phone = formatPhone(inp.phones[0].number);\n  props.all_phones = inp.phones.map((p) => (p.description ? p.number + ' (' + p.description + ')' : p.number)).join('\\n');\n}\nif (inp.lat != null && inp.lng != null) { props.latitude = String(inp.lat); props.longitude = String(inp.lng); }\nconst ow = $('HubSpot: owner id').first().json || {};\nconst ownerId = inp.hsOwnerId || (!ow.error && ow.objectFound !== false && ow.id ? String(ow.id) : '');\nif (ownerId) props.hubspot_owner_id = ownerId;\nreturn [{ json: { props, ownerFound: !!ownerId } }];\n"
+      },
+      "id": "cc225cf3-0cb5-4f40-ab69-7ed21d1bfe26",
+      "name": "Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "objects",
+        "objectType": "0-2",
+        "operation": "create",
+        "createInputMode": "json",
+        "createJson": "={{ $json.props }}"
+      },
+      "id": "2c0407ea-b31a-49f7-9216-a7e7b68896a9",
+      "name": "HubSpot: create company",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        0
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// { success, hs_id, name, warnings } or HubSpot's error (502).\nconst r = $input.first().json || {};\nconst b = $('Build').first().json;\nif (r.error || !r.id) {\n  const m = r.message || r.error || 'HubSpot returned no company id.';\n  return [{ json: { statusCode: 502, body: { success: false, step: 'hubspot', error: 'HubSpot did not create the prospect: ' + String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 500) } } }];\n}\nconst warnings = [];\nif (!b.ownerFound) warnings.push('No HubSpot owner was found for Eclipse user ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so the prospect has no owner.');\nreturn [{ json: { statusCode: 200, body: { success: true, hs_id: String(r.id), name: b.props.name, warnings } } }];\n"
+      },
+      "id": "117b0f7c-6765-444a-8bd3-a4394ffcf9b7",
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "50769735-20cc-4e60-b5c7-41bb4af3e994",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: find user",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: find user": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: owner id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: owner id": {
+      "main": [
+        [
+          {
+            "node": "Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: create company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: create company": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": false
+}

@@ -40,7 +40,10 @@
     return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
   }
 
-  function labelOf(o) { return (o.label || o.textContent || "").trim(); }
+  // data-list-label (2026-11-27): the text in the open list and for search
+  // when the closed face should show something shorter (the phone country
+  // picker: a flag closed, "🇨🇦 Canada +1" in the list, as in the CRM).
+  function labelOf(o) { return (o.getAttribute("data-list-label") || o.label || o.textContent || "").trim(); }
 
   // rows: { o: option } or { group: "label" } (optgroup headers, hidden while searching)
   function rowsFor(select, q) {
