@@ -548,151 +548,36 @@
     start();
   }
 
-  // ── Page header ──────────────────────────────────────────────────────────
-  // The same dark bar as order placement (initHeader() in
-  // ../order-placement/app.js, styled by its styles.css): the Fairbank mark
-  // left, the rep's user menu right (email, Eclipse ID, theme, Sign out).
-  // The links slot stays empty here (no deal or customer is open). A Tools
-  // menu beside the mark links to the site's pages.
+  // ── Left rail (shared with order placement) ──────────────────────────────
+  // The same sidebar as every other page (2026-11-26, on request: "the find
+  // orders by product should have the same sidebar as everything else"):
+  // built by ../order-placement/rail.js (FbRail.build(), loaded before this
+  // script in index.html, mounted early by an inline script there), with
+  // Product Lookup marked current. Rail on desktop, bottom bar on phones;
+  // styles in ../order-placement/styles.css. It replaces this page's old
+  // dark header bar and its Tools menu (as on order placement).
   function initHeader(root, user) {
-    var name = user.name || user.e_user_id || "";
-    var header = document.createElement("header");
-    header.className = "fop-header";
-    header.innerHTML =
-      '<div class="fop-header__start">' +
-      '<div class="fop-header__logo">' +
-      '<img src="../order-placement/fairbank-mark.png" alt="Fairbank" width="32" height="24">' +
-      "</div>" + toolsMenuHtml("product-lookup") + "</div>" +
-      '<div class="fop-header__end">' +
-      '<span class="fop-header__links" data-cell="hdr-links"></span>' +
-      '<div class="fop-umenu">' +
-      '<button type="button" class="fop-umenu__btn" aria-haspopup="true" aria-expanded="false"' +
-      (user.acting_for ? ' title="Acting as ' + esc(name) + '"' : "") + ">" +
-      '<span class="fop-umenu__name fop-umenu__name--full">' + esc(name) + "</span>" +
-      '<span class="fop-umenu__name fop-umenu__name--first">' + esc(name.split(/\s+/)[0]) + "</span>" +
-      '<svg class="fop-umenu__caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z" fill="currentColor"/></svg></button>' +
-      '<div class="fop-umenu__panel" hidden>' +
-      '<div class="fop-umenu__tools"><span class="fop-umenu__lbl">Tools</span>' + toolsItemsHtml("product-lookup") + "</div>" +
-      // Acting as another rep (?e_user_id=): who is really signed in.
-      (user.acting_for ? '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Signed in as</span>' +
-        esc(user.acting_for.name || user.acting_for.e_user_id) + "</div>" : "") +
-      (user.email ? '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Email</span>' + esc(user.email) + "</div>" : "") +
-      '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Eclipse ID</span>' + esc(user.e_user_id || "") + "</div>" +
-      '<button type="button" class="fop-umenu__theme"></button>' +
-      '<a class="fop-umenu__link" target="_blank" rel="noopener" href="' + esc(feedbackUrl(user)) + '">Feedback</a>' +
-      '<button type="button" class="fop-umenu__out">Sign out</button>' +
-      "</div></div>" +
-      "</div>";
-    root.parentNode.insertBefore(header, root);
-    bindThemeBtn(header.querySelector(".fop-umenu__theme"));
-    header.querySelector(".fop-umenu__out").addEventListener("click", function () { window.fbSignOut(); });
-
-    bindHeaderMenu(header, ".fop-umenu");
-    bindHeaderMenu(header, ".fop-tools");
-
-    // Phones: hide on a scroll down past the header, show on a scroll up.
-    var lastY = window.scrollY;
-    window.addEventListener("scroll", function () {
-      var y = window.scrollY;
-      if (y <= header.offsetHeight) header.classList.remove("fop-header--hidden");
-      else if (y - lastY > 4) header.classList.add("fop-header--hidden");
-      else if (lastY - y > 4) header.classList.remove("fop-header--hidden");
-      else return;
-      lastY = y;
-    }, { passive: true });
-    return header;
+    window.FbRail.build({
+      user: user,
+      current: "product-lookup",
+      base: "../order-placement/",
+      feedbackUrl: feedbackUrl(user),
+    });
   }
 
-  // Feedback form, the user menu row above Sign out: a copy of order
+  // Feedback form, the Settings panel row above Sign out: a copy of order
   // placement's feedbackUrl() (no customer or order is open here).
   var FEEDBACK_URL = "https://n8n.profitpad.com/form/fairbank-feedback";
 
-  function feedbackUrl(user, customerId, orderId) {
-    var p = new URLSearchParams();
+  function feedbackUrl(user) {
     var userId = (user.acting_for && user.acting_for.e_user_id) || user.e_user_id;
-    if (userId) p.set("e_user_id", userId);
-    if (customerId) p.set("e_customer_id", customerId);
-    if (orderId) p.set("e_sorder_id", orderId);
-    var q = p.toString();
-    return FEEDBACK_URL + (q ? "?" + q : "");
-  }
-
-  // Tools menu: same list and markup as order placement's (its styles.css).
-  // [key, label, link, only these logins (e_user_id; none = everyone)].
-  var TOOLS = [
-    ["order-placement", "Order placement", "../order-placement/"],
-    ["product-lookup", "Find order by product", "../product-lookup/"],
-    ["new-customer", "New customer", "../order-placement/new-customer/"],
-    ["sales-outreach", "Sales outreach", "../sales-outreach/", ["BECCHR"]],
-  ];
-
-  function toolsMenuHtml(current) {
-    return '<div class="fop-tools">' +
-      '<button type="button" class="fop-tools__btn" aria-haspopup="true" aria-expanded="false">Tools' +
-      '<svg class="fop-umenu__caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z" fill="currentColor"/></svg></button>' +
-      '<div class="fop-tools__panel" hidden>' + toolsItemsHtml(current) + "</div></div>";
-  }
-
-  // The page links, also at the top of the user menu on phones, where the
-  // Tools button is hidden (styles.css).
-  function toolsItemsHtml(current) {
-    // The signed-in login's own id, also while acting as another rep.
-    var u = window.FB_USER || {};
-    var me = String((u.acting_for || u).e_user_id || "").toUpperCase();
-    return TOOLS.filter(function (t) { return !t[3] || t[3].indexOf(me) >= 0; }).map(function (t) {
-      var on = t[0] === current;
-      return '<a class="fop-tools__item' + (on ? " fop-tools__item--on" : "") + '" href="' + t[2] + '"' + (on ? ' aria-current="page"' : "") + ">" + esc(t[1]) + "</a>";
-    }).join("");
-  }
-
-  // One header dropdown (wrap = ".fop-umenu" or ".fop-tools"): its button
-  // toggles its panel; a click outside or Escape closes it.
-  function bindHeaderMenu(header, wrap) {
-    var box = header.querySelector(wrap);
-    var btn = box.querySelector("button");
-    var panel = box.querySelector(wrap + "__panel");
-    function setOpen(open) {
-      panel.hidden = !open;
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
-    }
-    btn.addEventListener("click", function () { setOpen(panel.hidden); });
-    document.addEventListener("click", function (e) {
-      if (!panel.hidden && !box.contains(e.target)) setOpen(false);
-    });
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); }
-    });
-  }
-
-  // ── Light / dark theme toggle (shared with order placement) ─────────────
-  var THEME_KEY = "fop-theme";
-  var SUN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>';
-  var MOON_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
-
-  function currentTheme() {
-    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-  }
-
-  function paintThemeBtn(btn) {
-    var light = currentTheme() === "light";
-    btn.innerHTML = (light ? MOON_ICON : SUN_ICON) + "<span>" + (light ? "Dark mode" : "Light mode") + "</span>";
-  }
-
-  function bindThemeBtn(btn) {
-    paintThemeBtn(btn);
-    btn.addEventListener("click", function () {
-      var next = currentTheme() === "light" ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", next);
-      try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode: not saved */ }
-      paintThemeBtn(btn);
-    });
+    return FEEDBACK_URL + (userId ? "?e_user_id=" + encodeURIComponent(userId) : "");
   }
 
   function boot() {
     initApp(document.getElementById("app"));
   }
 
-  // Last, so the theme icons above are set before the header uses them.
   // Acting as another rep (?e_user_id=, auth.js): wait for their user.
   if (window.FB_USER) (window.FB_USER_READY || Promise.resolve()).then(boot);
   else window.addEventListener("fb:auth", boot, { once: true });

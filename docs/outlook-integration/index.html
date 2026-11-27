@@ -3,69 +3,67 @@
 <head>
   <meta charset="UTF-8">
   <script src="../auth.js"></script>
+  <script>
+    // Theme before first paint, shared with order placement: the saved
+    // choice from the Settings menu toggle, else the system setting.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("fop-theme"); } catch (e) {}
+      if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Fairbank | Outlook Sync</title>
   <link rel="icon" href="../favicon.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend+Deca:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=Lexend+Deca:wght@400;500;600&display=swap">
+  <!-- Order placement's stylesheet: theme tokens (light / dark), the left
+       rail, buttons, tabs and type. This page's own rules come after. -->
+  <link rel="stylesheet" href="../order-placement/styles.css">
   <link rel="stylesheet" href="styles.css">
+  <!-- The shared sidebar (FbRail), the same as order placement's. -->
+  <script src="../order-placement/rail.js"></script>
+  <script src="../order-placement/dropdown.js"></script>
   <script src="index.js" defer></script>
 </head>
 <body>
-  <div class="fairbank-outlook-module">
+  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). -->
+  <script>window.FbRail && FbRail.mount({ current: "outlook", base: "../order-placement/" });</script>
+  <div class="fairbank-outlook-module fop-app">
 
-    <!-- ── Left sidebar / tab switcher ── -->
-    <aside class="fom-sidebar">
-      <div class="fom-brand">
-        <div class="fom-logo" aria-hidden="true">
-          <svg viewBox="0 0 20 20" fill="none">
-            <rect x="2.5" y="4.5" width="15" height="11" rx="1.8" stroke="currentColor" stroke-width="1.8"/>
-            <path d="M3 5.5l7 5 7-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <div class="fom-brand-text">
-          <div class="fom-brand-name">Outlook Sync</div>
-          <div class="fom-brand-sub">Fairbank Equipment</div>
+    <section class="fom-main" data-tab="settings">
+
+      <!-- ── Page title and tabs (order placement's .fop-top / .fop-switch) ── -->
+      <div class="fop-top fom-top">
+        <div>
+          <div class="fop-kicker">Outlook integration</div>
+          <h1 class="fop-h1">Outlook Sync</h1>
         </div>
       </div>
-
-      <nav class="fom-nav" role="tablist" aria-orientation="vertical">
-        <button class="fom-nav-btn" role="tab" data-tab="dashboard" aria-selected="false">
-          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M3 8.5L10 3l7 5.5V16a1 1 0 0 1-1 1h-3.5v-5h-5v5H4a1 1 0 0 1-1-1V8.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-          </svg>
-          <span>Dashboard</span>
-        </button>
-        <button class="fom-nav-btn active" role="tab" data-tab="settings" aria-selected="true">
-          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M3 5h8M15 5h2M3 10h2M9 10h8M3 15h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            <circle cx="13" cy="5" r="2" stroke="currentColor" stroke-width="1.5"/>
-            <circle cx="7" cy="10" r="2" stroke="currentColor" stroke-width="1.5"/>
-            <circle cx="15" cy="15" r="2" stroke="currentColor" stroke-width="1.5"/>
-          </svg>
-          <span>Settings</span>
-          <span class="fom-dirty-dot" id="fom-dirty-dot" title="Unsaved changes"></span>
-        </button>
-      </nav>
-    </aside>
-
-    <section class="fom-main">
-
-      <!-- ── Dashboard tab ── -->
-      <div class="fom-panel" id="fom-panel-dashboard" role="tabpanel">
-        <div class="fom-panel-head">
-          <div>
-            <div class="page-title">Overview</div>
-            <h1>Dashboard</h1>
-          </div>
-          <button class="fom-ghost-btn" id="fom-info-refresh">
+      <div class="fop-switch fom-switch">
+        <div class="fop-tabs" role="tablist">
+          <button type="button" class="fop-tab fom-nav-btn" role="tab" data-tab="dashboard" aria-selected="false">Dashboard</button>
+          <button type="button" class="fop-tab fom-nav-btn fop-tab--active active" role="tab" data-tab="settings" aria-selected="true">Settings<span class="fom-dirty-dot" id="fom-dirty-dot" title="Unsaved changes"></span></button>
+        </div>
+        <div class="fop-switch__end fop-row">
+          <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fom-ghost-btn fom-refresh-dashboard" id="fom-info-refresh">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M16 10a6 6 0 1 1-1.76-4.24M16 3.5v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <span>Refresh</span>
           </button>
+          <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fom-ghost-btn fom-refresh-settings" id="fom-settings-refresh">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M16 10a6 6 0 1 1-1.76-4.24M16 3.5v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Reload</span>
+          </button>
         </div>
+      </div>
 
+      <!-- ── Dashboard tab ── -->
+      <div class="fom-panel" id="fom-panel-dashboard" role="tabpanel">
         <div class="state-box" id="fom-info-error">
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
             <circle cx="10" cy="10" r="9" stroke="currentColor" stroke-width="2"/>
@@ -129,19 +127,6 @@
 
       <!-- ── Settings tab ── -->
       <div class="fom-panel active" id="fom-panel-settings" role="tabpanel">
-        <div class="fom-panel-head">
-          <div>
-            <div class="page-title">Configuration</div>
-            <h1>Settings</h1>
-          </div>
-          <button class="fom-ghost-btn" id="fom-settings-refresh">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M16 10a6 6 0 1 1-1.76-4.24M16 3.5v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <span>Reload</span>
-          </button>
-        </div>
-
         <div class="state-box" id="fom-settings-error">
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
             <circle cx="10" cy="10" r="9" stroke="currentColor" stroke-width="2"/>
@@ -200,7 +185,7 @@
             <form class="fom-add-row fom-users-grid" id="fom-users-form" autocomplete="off" novalidate>
               <label class="fom-field">
                 <span class="fom-field-label">Email</span>
-                <input type="email" name="email" placeholder="name@fairbankequipment.com" required />
+                <input type="text" inputmode="email" autocapitalize="off" name="email" placeholder="name@fairbankequipment.com" required />
               </label>
               <label class="fom-field">
                 <span class="fom-field-label">Eclipse User ID</span>
@@ -210,7 +195,7 @@
                 <span class="fom-field-label">HubSpot Owner ID <em>Optional</em></span>
                 <input type="text" name="hs_owner_id" placeholder="e.g. 91217120" inputmode="numeric" />
               </label>
-              <button type="submit" class="fom-add-btn" title="Add user">
+              <button type="submit" class="fop-btn fop-btn--ghost fom-add-btn" title="Add user">
                 <svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <span>Add</span>
               </button>
@@ -230,7 +215,7 @@
 
             <form class="fom-add-inline" id="fom-include-domains-form" autocomplete="off" novalidate>
               <input type="text" name="value" placeholder="example.com, example.org" />
-              <button type="submit" class="fom-add-btn" title="Add domain">
+              <button type="submit" class="fop-btn fop-btn--ghost fom-add-btn" title="Add domain">
                 <svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <span>Add</span>
               </button>
@@ -250,7 +235,7 @@
 
             <form class="fom-add-inline" id="fom-domains-form" autocomplete="off" novalidate>
               <input type="text" name="value" placeholder="example.com, example.org" />
-              <button type="submit" class="fom-add-btn" title="Add domain">
+              <button type="submit" class="fop-btn fop-btn--ghost fom-add-btn" title="Add domain">
                 <svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <span>Add</span>
               </button>
@@ -270,7 +255,7 @@
 
             <form class="fom-add-inline" id="fom-emails-form" autocomplete="off" novalidate>
               <input type="text" name="value" placeholder="someone@example.com, another@example.com" />
-              <button type="submit" class="fom-add-btn" title="Add email">
+              <button type="submit" class="fop-btn fop-btn--ghost fom-add-btn" title="Add email">
                 <svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <span>Add</span>
               </button>
@@ -310,9 +295,9 @@
       <div class="fom-savebar" id="fom-savebar" aria-live="polite">
         <span class="fom-savebar-msg" id="fom-savebar-msg">You have unsaved changes</span>
         <div class="fom-savebar-actions">
-          <button class="fom-ghost-btn" id="fom-cancel-btn">Cancel</button>
-          <button class="search-btn" id="fom-save-btn">
-            <div class="spinner" id="fom-save-spinner"></div>
+          <button type="button" class="fop-btn fop-btn--ghost" id="fom-cancel-btn">Cancel</button>
+          <button type="button" class="fop-btn fom-save-btn" id="fom-save-btn">
+            <span class="spinner" id="fom-save-spinner"></span>
             <span id="fom-save-label">Save</span>
           </button>
         </div>

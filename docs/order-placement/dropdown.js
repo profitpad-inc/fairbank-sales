@@ -1,0 +1,284 @@
+/* Dropdowns, the ProfitPad CRM way (its web/src/components/Select.tsx and
+   web/src/public/dropdown.ts), for every <select> on every page that loads
+   this file.
+
+   The native <select> stays where it is and stays the closed face, so its
+   styling (select.fop-input, the phone floating labels), its value, its
+   change events and the app's keyboard handlers that look for a SELECT keep
+   working. Only its native list is replaced: a click, a tap, or ArrowDown /
+   ArrowUp / Enter / Space on a focused select opens a list drawn like the
+   CRM's under it (above it when there is no room below). Lists longer than
+   10 get a search box, which puts a choice whose value is exactly the search
+   first, then every choice whose label contains it. Keyboard in the list:
+   arrows, Home / End, Enter picks, Escape and Tab close, and typing a letter
+   (no search box) jumps to the next choice starting with it. Picking sets the
+   select's value and fires input and change, like the native list. A click
+   outside, scrolling the page or resizing the window closes it (on a touch
+   screen the list follows the select instead).
+
+   Delegated on document, so selects drawn later (innerHTML renders) need no
+   setup. Leave one native with data-native-select; multiple / size > 1
+   selects are left alone. FbDropdown.open(select) opens one from code.
+   Styled by the "Dropdowns" block in order-placement/styles.css (.fdd-*). */
+(function () {
+  "use strict";
+  if (window.FbDropdown) return;
+
+  var SEARCH_FROM = 11;
+  var CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  var touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  var counter = 0;
+
+  // the one open list: { select, pop, search, options, shown, active, searchable, openedAt }
+  var cur = null;
+
+  function managed(t) {
+    return t && t.tagName === "SELECT" && !t.multiple && !(t.size > 1) && !t.hasAttribute("data-native-select");
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
+  }
+
+  function labelOf(o) { return (o.label || o.textContent || "").trim(); }
+
+  // rows: { o: option } or { group: "label" } (optgroup headers, hidden while searching)
+  function rowsFor(select, q) {
+    var rows = [];
+    var all = Array.prototype.slice.call(select.options);
+    if (q) {
+      var exact = all.filter(function (o) { return o.value.toLowerCase() === q; });
+      var rest = all.filter(function (o) { return exact.indexOf(o) < 0 && labelOf(o).toLowerCase().indexOf(q) >= 0; });
+      return exact.concat(rest).map(function (o) { return { o: o }; });
+    }
+    var lastGroup = null;
+    all.forEach(function (o) {
+      var g = o.parentNode && o.parentNode.tagName === "OPTGROUP" ? o.parentNode : null;
+      if (g && g !== lastGroup) rows.push({ group: g.label });
+      lastGroup = g;
+      rows.push({ o: o });
+    });
+    return rows;
+  }
+
+  function draw() {
+    var q = cur.search ? cur.search.value.trim().toLowerCase() : "";
+    var rows = rowsFor(cur.select, q);
+    cur.shown = rows.filter(function (r) { return r.o; }).map(function (r) { return r.o; });
+    if (cur.active >= cur.shown.length) cur.active = 0;
+    var i = -1;
+    var html = rows.map(function (r) {
+      if (!r.o) return '<div class="fdd-group" role="presentation">' + esc(r.group) + "</div>";
+      i++;
+      var o = r.o, sel = o.selected && o.value === cur.select.value;
+      return '<div class="fdd-opt' + (i === cur.active ? " fdd-opt--active" : "") + (sel ? " fdd-opt--sel" : "") + '" role="option" data-i="' + i + '"' +
+        ' aria-selected="' + sel + '"' + (o.disabled ? ' aria-disabled="true"' : "") + ">" +
+        "<span>" + (esc(labelOf(o)) || "&nbsp;") + "</span>" + (sel ? CHECK : "") + "</div>";
+    }).join("");
+    if (!cur.shown.length) html += '<div class="fdd-none">No matches</div>';
+    cur.options.innerHTML = html;
+  }
+
+  function optRow(i) { return cur.options.querySelector('[data-i="' + i + '"]'); }
+
+  function setActive(i) {
+    var old = optRow(cur.active);
+    if (old) old.classList.remove("fdd-opt--active");
+    cur.active = i;
+    var row = optRow(i);
+    if (row) {
+      row.classList.add("fdd-opt--active");
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function move(from, step) {
+    for (var i = from + step; i >= 0 && i < cur.shown.length; i += step) {
+      if (!cur.shown[i].disabled) return setActive(i);
+    }
+  }
+
+  function place() {
+    var r = cur.select.getBoundingClientRect();
+    var pop = cur.pop;
+    var below = window.innerHeight - r.bottom - 8;
+    var above = r.top - 8;
+    var up = below < 240 && above > below;
+    pop.style.minWidth = r.width + "px";
+    pop.style.maxHeight = Math.min(340, (up ? above : below) - 4) + "px";
+    if (up) { pop.style.top = "auto"; pop.style.bottom = (window.innerHeight - r.top + 4) + "px"; }
+    else { pop.style.bottom = "auto"; pop.style.top = (r.bottom + 4) + "px"; }
+    // keep it inside the window when it is wider than the select
+    var over = r.left + pop.offsetWidth - (window.innerWidth - 8);
+    pop.style.left = Math.max(8, over > 0 ? r.left - over : r.left) + "px";
+  }
+
+  function open(select) {
+    if (!managed(select) || select.disabled) return;
+    if (cur && cur.select === select) return;
+    close(false);
+    var id = "fdd-list-" + (++counter);
+    var pop = document.createElement("div");
+    pop.className = "fdd-pop";
+    var searchable = select.options.length >= SEARCH_FROM;
+    var label = select.getAttribute("aria-label") || (select.labels && select.labels[0] ? select.labels[0].textContent.trim() : "");
+    pop.innerHTML = (searchable ? '<input class="fdd-search" type="text" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false">' : "") +
+      '<div class="fdd-options" role="listbox" id="' + id + '"' + (label ? ' aria-label="' + esc(label) + '"' : "") + "></div>";
+    document.body.appendChild(pop);
+    cur = {
+      select: select, pop: pop, search: pop.querySelector(".fdd-search"), options: pop.querySelector(".fdd-options"),
+      shown: [], active: Math.max(0, select.selectedIndex), searchable: searchable, openedAt: Date.now()
+    };
+    draw();
+    // the picked option's place among the shown ones (optgroup headers are not options)
+    cur.active = Math.max(0, cur.shown.indexOf(select.options[select.selectedIndex]));
+    draw();
+    place();
+    select.classList.add("fdd-open");
+    select.setAttribute("aria-expanded", "true");
+    select.setAttribute("aria-controls", id);
+    var row = optRow(cur.active);
+    if (row) row.scrollIntoView({ block: "nearest" });
+    if (cur.search) {
+      cur.search.addEventListener("input", function () { cur.active = 0; draw(); });
+      cur.search.focus({ preventScroll: true });
+    } else if (document.activeElement !== select) {
+      select.focus({ preventScroll: true });
+    }
+    pop.addEventListener("mousedown", function (e) {
+      // clicks in the list keep focus on the select or the search box, and
+      // are not "a click elsewhere" to the page (closing its own lists)
+      e.stopPropagation();
+      if (e.target !== cur.search) e.preventDefault();
+    });
+    pop.addEventListener("mousemove", function (e) {
+      var r = e.target.closest && e.target.closest(".fdd-opt");
+      if (r && Number(r.getAttribute("data-i")) !== cur.active) setActive(Number(r.getAttribute("data-i")));
+    });
+    pop.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var r = e.target.closest && e.target.closest(".fdd-opt");
+      if (r) pick(cur.shown[Number(r.getAttribute("data-i"))]);
+    });
+  }
+
+  function close(refocus) {
+    if (!cur) return;
+    var c = cur;
+    cur = null;
+    if (c.pop.parentNode) c.pop.parentNode.removeChild(c.pop);
+    c.select.classList.remove("fdd-open");
+    c.select.setAttribute("aria-expanded", "false");
+    if (refocus && c.select.isConnected) c.select.focus({ preventScroll: true });
+  }
+
+  function pick(o) {
+    if (!cur || !o || o.disabled) return;
+    var select = cur.select;
+    close(true);
+    if (o.selected && o.value === select.value) return;
+    o.selected = true;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Opening: a mouse press on a select (instead of its native list) ...
+  document.addEventListener("mousedown", function (e) {
+    var t = e.target;
+    if (cur && !cur.pop.contains(t) && t !== cur.select) close(false);
+    if (e.button !== 0 || !managed(t) || t.disabled) return;
+    e.preventDefault();
+    if (cur && cur.select === t) { close(true); return; }
+    t.focus({ preventScroll: true });
+    open(t);
+  }, true);
+
+  // ... or a tap (a phone opens its own picker on touchend)
+  // (not after a drag that started on it: that was the page scrolling)
+  var touchFrom = null;
+  document.addEventListener("touchend", function (e) {
+    var t = e.target;
+    if (!managed(t) || t.disabled) return;
+    var p = e.changedTouches && e.changedTouches[0];
+    if (p && touchFrom && Math.abs(p.clientX - touchFrom.x) + Math.abs(p.clientY - touchFrom.y) > 10) return;
+    e.preventDefault();
+    if (cur && cur.select === t) {
+      // the tap that opened it, landing again
+      if (Date.now() - cur.openedAt > 400) close(true);
+      return;
+    }
+    t.focus({ preventScroll: true });
+    open(t);
+  }, { capture: true, passive: false });
+  document.addEventListener("touchstart", function (e) {
+    var p = e.touches && e.touches[0];
+    touchFrom = p ? { x: p.clientX, y: p.clientY } : null;
+    if (cur && !cur.pop.contains(e.target) && e.target !== cur.select) close(false);
+  }, { capture: true, passive: true });
+
+  // ... or a key on a focused select the page did not use itself (window,
+  // bubbling: after the app's own handlers, which may preventDefault).
+  window.addEventListener("keydown", function (e) {
+    var t = e.target;
+    if (cur || e.defaultPrevented || !managed(t) || t.disabled || e.ctrlKey || e.metaKey) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || (!e.altKey && (e.key === "Enter" || e.key === " "))) {
+      e.preventDefault();
+      open(t);
+    }
+  });
+
+  // An open list owns the keyboard (window, capturing: before the page sees it).
+  window.addEventListener("keydown", function (e) {
+    if (!cur) return;
+    var t = e.target;
+    if (t !== cur.select && t !== cur.search) return;
+    e.stopPropagation();
+    var k = e.key;
+    if (k === "ArrowDown") { e.preventDefault(); move(cur.active, 1); }
+    else if (k === "ArrowUp") { e.preventDefault(); move(cur.active, -1); }
+    else if (k === "Home" && !cur.search) { e.preventDefault(); move(-1, 1); }
+    else if (k === "End" && !cur.search) { e.preventDefault(); move(cur.shown.length, -1); }
+    else if (k === "Enter" || (k === " " && !cur.search)) { e.preventDefault(); pick(cur.shown[cur.active]); }
+    else if (k === "Escape") { e.preventDefault(); close(true); }
+    else if (k === "Tab") { e.preventDefault(); close(true); }
+    else if (!cur.search && k.length === 1 && !e.metaKey && !e.ctrlKey) {
+      // a native select would change its value on a letter
+      e.preventDefault();
+      var n = cur.shown.length, low = k.toLowerCase();
+      for (var s = 1; s <= n; s++) {
+        var i = (cur.active + s) % n;
+        if (!cur.shown[i].disabled && labelOf(cur.shown[i]).toLowerCase().indexOf(low) === 0) return setActive(i);
+      }
+    }
+  }, true);
+
+  // Leaving the search box for somewhere else closes the list.
+  document.addEventListener("focusout", function (e) {
+    if (!cur || e.target !== cur.search) return;
+    var to = e.relatedTarget;
+    if (to && (to === cur.select || cur.pop.contains(to))) return;
+    setTimeout(function () { if (cur && document.activeElement !== cur.search && document.activeElement !== cur.select) close(false); }, 0);
+  }, true);
+
+  // Scrolling the page or resizing the window closes it with a mouse; on a
+  // touch screen (page scrolled to a field, keyboard opening) it follows.
+  window.addEventListener("scroll", function (e) {
+    if (!cur || cur.pop.contains(e.target)) return;
+    if (!cur.select.isConnected) close(false);
+    else if (touch) place();
+    else close(false);
+  }, true);
+  window.addEventListener("resize", function () {
+    if (!cur) return;
+    if (touch && cur.select.isConnected) place();
+    else close(false);
+  });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", function () { if (cur && touch && cur.select.isConnected) place(); });
+  window.addEventListener("blur", function () { setTimeout(function () { if (cur && document.activeElement instanceof HTMLIFrameElement) close(false); }, 0); });
+
+  // The page redrew the select away (renders replace innerHTML): drop its list.
+  new MutationObserver(function () { if (cur && !cur.select.isConnected) close(false); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+
+  window.FbDropdown = { open: open, close: function () { close(true); }, isOpen: function (s) { return !!cur && (!s || cur.select === s); } };
+})();

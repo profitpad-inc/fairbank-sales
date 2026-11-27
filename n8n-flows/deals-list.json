@@ -1,0 +1,380 @@
+{
+  "name": "e-order-placement: deals list",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "e-order-placement/deals",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "authentication": "jwtAuth"
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "18f2274c-8f16-5d80-b3c2-a437875db004",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      },
+      "id": "2ebbe58b-ef31-548a-bdd5-cbfa9b5b30de"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Orders table (docs/order-placement/orders/): one page of HubSpot deals\n// (0-3, one per Eclipse order generation), 100 at a time.\n//   ?q=acme        free text (HubSpot's deal search), or S1234567 / S1234567.0001\n//                  (Eclipse order id: with a gen suffix exact, without it every gen)\n//   &owner=mine    only that rep's deals (owner from e_user_id); default all\n//   &owner_id=N    one HubSpot owner (from owners in the answer), or none for\n//                  records with no owner; replaces owner=mine (2026-11-26)\n//   &e_user_id=X   the rep (the page's FB_USER, so acting as a rep works)\n//   &stage=<id>    one deal stage (dealstage internal value)\n//   &sort=name|amount|stage|order_date|ship_date|required_date|close_date|modified|created  &dir=asc|desc\n//   &after=<next from the last page>\nconst p = $input.first().json.query || {};\nconst SORTS = {\n  name: 'dealname', amount: 'amount', stage: 'dealstage', order_date: 'e_order_date',\n  close_date: 'closedate', modified: 'hs_lastmodifieddate', created: 'createdate',\n  ship_date: 'e_ship_date', required_date: 'e_required_date',\n};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst q = String(p.q || '').trim().slice(0, 100);\nconst mine = String(p.owner || '').toLowerCase() === 'mine';\nconst ownerId = String(p.owner_id || '').trim().toLowerCase();\nif (ownerId && !/^(\\d{1,15}|none)$/.test(ownerId)) return bad('Bad owner_id');\nconst eUserId = String(p.e_user_id || '').trim().toUpperCase();\nif (eUserId && !/^[A-Z0-9._-]{1,30}$/.test(eUserId)) return bad('Bad e_user_id');\nif (mine && !ownerId && !eUserId) return bad('My orders needs your Eclipse user id (e_user_id).');\nconst stage = String(p.stage || '').trim();\nif (stage && !/^[A-Za-z0-9_.:-]{1,60}$/.test(stage)) return bad('Bad stage');\nconst sort = SORTS[p.sort] ? String(p.sort) : 'modified';\nconst dirIn = String(p.dir || '').toLowerCase();\nconst dir = dirIn === 'asc' ? 'ASCENDING' : dirIn === 'desc' ? 'DESCENDING' : (sort === 'name' ? 'ASCENDING' : 'DESCENDING');\nconst after = String(p.after || '').trim();\nif (after && !/^\\d{1,5}$/.test(after)) return bad('Bad after');\nconst m = q.match(/^(S\\d{5,9})(?:\\.(\\d{1,4}))?$/i);\nconst orderBase = m ? m[1].toUpperCase() : '';\nconst orderId = m && m[2] ? orderBase + '.' + m[2].padStart(4, '0') : '';\nreturn [{ json: { ok: true, mine: mine && !ownerId, ownerId, eUserId, q: m ? '' : q, orderBase, orderId, stage, sort, sortProp: SORTS[sort], dir, after } }];\n"
+      },
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "474f4ec5-203f-5c08-9898-99a115ff0dd0"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "7aa0c05a-507d-5310-9ccb-529707a35e53",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "0ce6762a-bd21-565c-b9ce-330393cb8430"
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "users",
+        "operation": "search",
+        "searchInputMode": "json",
+        "filterJson": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'e_user_id', operator: 'EQ', value: $json.eUserId || '-' }] }] }) }}",
+        "returnAll": false,
+        "limit": 1,
+        "searchOptions": {
+          "errorWhenNotFound": false,
+          "properties": [
+            "e_user_id",
+            "hs_internal_user_id"
+          ]
+        }
+      },
+      "name": "HubSpot: find user",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "28b35c90-8976-5542-a9e1-e8d33abb2d3e"
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "owners",
+        "operation": "list",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "maxPages": 10
+      },
+      "name": "HubSpot: owners",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        880,
+        -100
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "feb3105e-291b-592b-bf12-a30dc7635370"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/crm/v3/pipelines/deals",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "name": "HubSpot: deal stages",
+      "id": "1e8241ce-7c05-56a5-9e3f-51d3a029699d",
+      "position": [
+        1100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The rep's HubSpot owner: user (by e_user_id) -> hs_internal_user_id ->\n// the owner with that userId (same chain as customers list).\nconst v = $('Validate').first().json;\nconst users = $('HubSpot: find user').first().json || {};\nconst u = (users.results || [])[0] || { properties: {} };\nconst hsUserId = String((u.properties || {}).hs_internal_user_id || '');\nconst owners = $('HubSpot: owners').all()\n  .flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json.id ? [i.json] : []));\nconst me = hsUserId ? owners.find((o) => String(o.userId || '') === hsUserId) : null;\nconst myOwnerId = me ? String(me.id) : '';\n// Only the \"Eclipse - New\" pipeline (2026-11-26, on request: \"only show\n// deals that are in the eclipse-new pipeline\"); the deal sync writes every\n// Eclipse order there (pipeline 887429784, MOTHOBoSFdinNgyP's stage lookup).\nconst PIPELINE = '887429784';\n// Only deals with an Eclipse order id (2026-11-26, on request: \"only show\n// orders with an eclipse id\").\nconst filters = [\n  { propertyName: 'pipeline', operator: 'EQ', value: PIPELINE },\n  { propertyName: 'e_sorder_id', operator: 'HAS_PROPERTY' },\n];\n// No owner found for \"mine\": an owner id no record has, so the list is empty\n// (Shape explains why) instead of showing everyone's deals.\n// One owner picked on the page (2026-11-26, on request: \"enable filtering\n// by a specific owner\"); none = no owner. Validate drops mine then.\nif (v.ownerId === 'none') filters.push({ propertyName: 'hubspot_owner_id', operator: 'NOT_HAS_PROPERTY' });\nelse if (v.ownerId) filters.push({ propertyName: 'hubspot_owner_id', operator: 'EQ', value: v.ownerId });\nif (v.mine) filters.push({ propertyName: 'hubspot_owner_id', operator: 'EQ', value: myOwnerId || '0' });\nif (v.stage) filters.push({ propertyName: 'dealstage', operator: 'EQ', value: v.stage });\n// Order id: exact with a gen suffix; without one, every generation of it\n// (e_sorder_id starts \"<base>.\").\nif (v.orderId) filters.push({ propertyName: 'e_sorder_id', operator: 'EQ', value: v.orderId });\nelse if (v.orderBase) filters.push({ propertyName: 'e_sorder_id', operator: 'CONTAINS_TOKEN', value: v.orderBase + '*' });\nconst search = {\n  filterGroups: [{ filters }],\n  sorts: [{ propertyName: v.sortProp, direction: v.dir }],\n};\nif (v.q) search.query = v.q;\nif (v.after) search.after = v.after;\nreturn [{ json: { search: JSON.stringify(search), myOwnerId } }];\n"
+      },
+      "name": "Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ],
+      "id": "db52da2d-ec2a-5c5f-848f-f925b714d53f"
+    },
+    {
+      "parameters": {
+        "objectType": "0-3",
+        "operation": "search",
+        "searchInputMode": "json",
+        "filterJson": "={{ $json.search }}",
+        "properties": [
+          "dealname",
+          "dealstage",
+          "pipeline",
+          "amount",
+          "closedate",
+          "hubspot_owner_id",
+          "e_sorder_id",
+          "e_customer_id",
+          "e_bill_to_id",
+          "e_ship_to_id",
+          "e_ship_to_name",
+          "e_ship_branch",
+          "e_writer",
+          "e_po_number",
+          "e_order_date",
+          "e_required_date",
+          "e_ship_date",
+          "e_outside_salesperson",
+          "e_price_branch",
+          "e_ship_via",
+          "e_payment_status",
+          "e_invoice_number",
+          "e_status",
+          "hs_lastmodifieddate",
+          "createdate"
+        ],
+        "returnAll": false,
+        "limit": 100,
+        "searchOptions": {}
+      },
+      "name": "HubSpot: deals",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        -100
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "0e96894f-2a3e-5196-b17c-2832e9750033"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, deals: [...], stages: [{ value, label }], total, next, capped,\n// my_owner_id, warnings }. next is HubSpot's cursor for the following 100;\n// HubSpot search stops at 10,000 results (capped: true).\nconst r = $input.first().json || {};\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot search failed: ' + String(r.error.message || r.error).slice(0, 300) } } }];\nconst b = $('Build').first().json;\nconst v = $('Validate').first().json;\nconst warnings = [];\nconst ownerItems = $('HubSpot: owners').all();\nif (ownerItems.some((i) => i.json.error)) warnings.push('Owner names could not be read from HubSpot.');\nconst ownerName = {};\nconst owners = [];\nfor (const it of ownerItems) {\n  for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n    ownerName[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    if (!o.archived && ownerName[String(o.id)]) owners.push({ id: String(o.id), name: ownerName[String(o.id)] });\n  }\n}\n// Stage labels from HubSpot's deal pipelines (GET /crm/v3/pipelines/deals;\n// dealstage's own property definition has no options, externalOptions).\n// Only the \"Eclipse - New\" pipeline's stages (Build filters on it too).\nconst PIPELINE = '887429784';\nconst sp = $('HubSpot: deal stages').first().json || {};\nif (sp.error || !Array.isArray(sp.results)) warnings.push('Deal stage names could not be read from HubSpot.');\nconst pipes = (Array.isArray(sp.results) ? sp.results : []).filter((x) => !x.archived && String(x.id) === PIPELINE)\n  .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));\nconst stageLabel = {};\nconst stageClosed = {};\nconst stages = [];\nfor (const pl of pipes) {\n  const st = (pl.stages || []).filter((x) => !x.archived).sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));\n  for (const x of st) {\n    const id = String(x.id);\n    stageLabel[id] = String(x.label || id);\n    stageClosed[id] = String((x.metadata || {}).isClosed) === 'true';\n    stages.push({ value: id, label: String(x.label || id), closed: stageClosed[id] });\n  }\n}\nif (v.mine && !b.myOwnerId) warnings.push('No HubSpot owner was found for Eclipse user ' + v.eUserId + ', so My orders is empty.');\n// The page's owner picker, A to Z.\nowners.sort((a, b) => a.name.localeCompare(b.name));\nconst s = (x) => (x == null ? '' : String(x));\nconst num = (x) => (x === null || x === undefined || x === '' || !isFinite(Number(x)) ? null : Number(x));\nconst deals = (r.results || []).map((d) => {\n  const p = d.properties || {};\n  const ownerId = s(p.hubspot_owner_id);\n  const stage = s(p.dealstage);\n  return {\n    hs_id: s(d.id),\n    e_sorder_id: s(p.e_sorder_id),\n    name: s(p.dealname),\n    stage,\n    stage_label: stage ? (stageLabel[stage] || stage) : '',\n    stage_closed: !!stageClosed[stage],\n    pipeline: s(p.pipeline),\n    amount: num(p.amount),\n    close_date: s(p.closedate),\n    owner_id: ownerId,\n    owner_name: ownerId ? (ownerName[ownerId] || '') : '',\n    e_customer_id: s(p.e_customer_id),\n    bill_to_id: s(p.e_bill_to_id),\n    ship_to_id: s(p.e_ship_to_id),\n    ship_to_name: s(p.e_ship_to_name),\n    ship_branch: s(p.e_ship_branch),\n    writer: s(p.e_writer),\n    po_number: s(p.e_po_number),\n    order_date: s(p.e_order_date),\n    required_date: s(p.e_required_date),\n    ship_date: s(p.e_ship_date),\n    outside_sales: s(p.e_outside_salesperson),\n    price_branch: s(p.e_price_branch),\n    ship_via: s(p.e_ship_via),\n    payment_status: s(p.e_payment_status),\n    invoice_number: s(p.e_invoice_number),\n    status: s(p.e_status),\n    modified: s(p.hs_lastmodifieddate),\n    created: s(p.createdate),\n  };\n});\nconst total = Number(r.total);\nlet next = (r.paging && r.paging.next && r.paging.next.after) ? String(r.paging.next.after) : null;\nconst capped = next != null && Number(next) >= 10000;\nif (capped) next = null;\nreturn [{ json: { statusCode: 200, body: {\n  success: true, deals, stages, total: isFinite(total) ? total : deals.length, next, capped,\n  my_owner_id: b.myOwnerId, owners, warnings,\n} } }];\n"
+      },
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -100
+      ],
+      "id": "bb8cad86-561a-56d6-b7e4-f03ca5917308"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        0
+      ],
+      "id": "90921767-31cc-5270-b912-64621197fbe0"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: find user",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: find user": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: owners",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: owners": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: deal stages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: deal stages": {
+      "main": [
+        [
+          {
+            "node": "Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: deals": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": false
+}

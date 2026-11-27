@@ -61,7 +61,11 @@ body {
   font-family: 'Barlow', sans-serif;
   font-size: 15px;
   color: var(--text);
-  padding: 24px 16px 96px;
+  /* Bottom 24px, like the top (2026-11-26, on request: "remove the 96px
+     empty space on the other pages too"). It was 96px, an empty strip
+     under every page once the feedback note became the order page's only.
+     Phones keep the room for the fixed bottom bar (--fop-bar-h, below). */
+  padding: 24px 16px 24px;
 }
 
 .fop-app *,
@@ -1474,8 +1478,16 @@ html .flatpickr-calendar,
 html .flatpickr-calendar *,
 html .fop-header,
 html .fop-header *,
+html .fop-rail,
+html .fop-rail *,
+html .fop-rail__panel,
+html .fop-rail__panel *,
+html .fop-tabbar,
+html .fop-tabbar *,
 html .fop-feedback,
-html .fop-feedback * {
+html .fop-feedback *,
+html .fdd-pop,
+html .fdd-pop *:not(svg):not(path) {
   font-family: 'Lexend Deca', 'Barlow', sans-serif !important;
   letter-spacing: normal !important;
   text-transform: none !important;
@@ -1869,6 +1881,133 @@ html[data-theme="light"] .fop-modal__box { border-radius: 12px; box-shadow: 0 10
   .fop-umenu__name--first { display: inline; }
 }
 
+/* ── Sidebar (2026-11-26, on request), both themes ──
+   Order placement's pages (and New customer) use this left rail, built by
+   initHeader() in app.js, in place of the top bar above (which product
+   lookup and sales outreach still use). Same format as the ProfitPad CRM's
+   sidebar: 64px of icons collapsed, 200px with labels expanded
+   (html.fop-rail-x, saved per browser); mark and Search at the top, the
+   tools under a divider, Expand / Collapse and Settings at the bottom.
+   The old top bar's colours in both themes (#333 gray, #555 lines), the current page marked with a white bar like the old Tools menu.
+   Settings opens its panel beside the rail, bottom aligned. Phones: a bar
+   across the top, icons only, no Expand. */
+:root { --fop-rail-w: 64px; }
+html.fop-rail-x { --fop-rail-w: 200px; }
+body.fop-has-rail { padding-left: var(--fop-rail-w); transition: padding-left .15s ease; }
+.fop-rail {
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 60;
+  box-sizing: border-box; width: var(--fop-rail-w);
+  display: flex; flex-direction: column; padding: 12px 10px;
+  font-size: 14px; font-weight: 500; color: #f2f2f2; background: #333333;
+  border-right: 1px solid #444444;
+  transition: width .15s ease;
+}
+.fop-rail *, .fop-rail *::before, .fop-rail *::after { box-sizing: border-box; }
+.fop-rail__top, .fop-rail__bottom { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.fop-rail__items {
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px;
+}
+.fop-rail__links { display: flex; flex-direction: column; gap: 2px; }
+/* A divider above HS Deal / HS Customer when the open order has them. */
+.fop-rail__divider,
+.fop-rail__links:not(:empty)::before { content: ""; flex: none; height: 1px; margin: 10px 8px; background: #555555; }
+.fop-rail__logo {
+  display: grid; place-items: center; width: 36px; height: 36px; margin: 0 4px 6px;
+  border-radius: 6px; text-decoration: none;
+}
+.fop-rail__logo img { display: block; height: 24px; width: auto; }
+.fop-rail__item {
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 8px 12px; border: 0; border-radius: 4px; background: none;
+  font: inherit; color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; cursor: pointer;
+}
+html:not(.fop-rail-x) .fop-rail__item { justify-content: center; padding: 10px 0; }
+html:not(.fop-rail-x) .fop-rail__label { display: none; }
+.fop-rail__item:hover { background: rgba(255, 255, 255, .08); }
+.fop-rail__item[aria-current="page"],
+.fop-rail__item[aria-expanded="true"] { background: rgba(255, 255, 255, .12); }
+.fop-rail__item[aria-current="page"]::before {
+  content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px;
+  border-radius: 0 2px 2px 0; background: #ffffff;
+}
+.fop-rail__icon { flex: none; }
+.fop-rail__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fop-rail :focus-visible,
+.fop-rail__panel :focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; border-radius: 4px; }
+.fop-rail__panel *, .fop-rail__panel *::before, .fop-rail__panel *::after { box-sizing: border-box; }
+/* Settings panel: the old user menu's rows (.fop-umenu__*) in the rail's navy. */
+.fop-rail__settings { position: relative; }
+.fop-rail__panel {
+  position: fixed; left: calc(var(--fop-rail-w) + 8px); bottom: 12px; z-index: 70;
+  width: max-content; min-width: 220px; max-width: calc(100vw - var(--fop-rail-w) - 24px);
+  box-sizing: border-box; font-size: 14px; font-weight: 500;
+  color: #f2f2f2; background: #333333; border: 1px solid #555555; border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35); overflow: hidden;
+}
+.fop-rail__panel[hidden] { display: none; }
+.fop-rail__panel .fop-umenu__row,
+.fop-rail__panel .fop-umenu__theme,
+.fop-rail__panel .fop-umenu__link { border-bottom-color: #555555; }
+.fop-rail__panel .fop-umenu__lbl { color: #b5b5b5; }
+.fop-rail__panel .fop-umenu__out:hover,
+.fop-rail__panel .fop-umenu__theme:hover,
+.fop-rail__panel .fop-umenu__link:hover { background: rgba(255, 255, 255, .08); }
+/* Phone bottom bar (2026-11-26, on request: "make the bottom bar behave
+   like the profitpad crm one does on mobile"), built by initHeader(): the
+   CRM's BottomBar in the rail's gray. Fixed to the bottom of the screen
+   under 768px, where the rail is hidden; an icon over a small label per
+   item (Customers, Search, Settings), the current page in white. Settings
+   opens the rail's panel as a sheet rising from behind the bar over a
+   dimmed page (.fop-sheet-backdrop; a tap on it closes the sheet). The
+   order page's action bar and the floating New order / New ship-to buttons
+   sit above it. Hidden on desktop. */
+:root { --fop-tabbar-h: calc(56px + env(safe-area-inset-bottom)); }
+.fop-tabbar, .fop-sheet-backdrop { display: none; }
+@keyframes fop-sheet-up { from { transform: translateY(100%); } }
+@keyframes fop-fade-in { from { opacity: 0; } }
+@media (max-width: 767px) {
+  body.fop-has-rail { padding-left: 0; padding-bottom: var(--fop-tabbar-h); }
+  .fop-rail { display: none; }
+  .fop-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 71;
+    display: flex; padding-bottom: env(safe-area-inset-bottom);
+    background: #333333; border-top: 1px solid #444444;
+  }
+  .fop-tabbar__item {
+    flex: 1; min-width: 0; min-height: 56px; box-sizing: border-box;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    padding: 8px 2px 6px; border: 0; background: none; cursor: pointer;
+    font: inherit; font-size: 11px; color: #b5b5b5; text-decoration: none;
+  }
+  .fop-tabbar__item svg { width: 22px; height: 22px; flex: none; }
+  .fop-tabbar__item span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fop-tabbar__item[aria-current="page"],
+  .fop-tabbar__item[aria-expanded="true"] { color: #ffffff; font-weight: 500; }
+  .fop-tabbar :focus-visible { outline: 2px solid #ffffff; outline-offset: -4px; border-radius: 6px; }
+  .fop-sheet-backdrop {
+    display: block; position: fixed; top: 0; left: 0; right: 0; bottom: var(--fop-tabbar-h); z-index: 69;
+    background: rgba(15, 18, 22, .3); animation: fop-fade-in .15s ease;
+  }
+  .fop-sheet-backdrop[hidden] { display: none; }
+  .fop-rail__panel {
+    left: 0; right: 0; bottom: var(--fop-tabbar-h); top: auto;
+    width: auto; min-width: 0; max-width: none; max-height: 70dvh; overflow-y: auto;
+    border-width: 1px 0 0; border-radius: 10px 10px 0 0;
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, .25); animation: fop-sheet-up .18s ease;
+  }
+  .fop-rail__panel .fop-umenu__row { white-space: normal; }
+  /* The order page's fixed action bar and the orders list's floating
+     buttons move up to sit on top of the bar. */
+  body.fop-has-rail .fop-bar { bottom: var(--fop-tabbar-h); padding-bottom: 8px; }
+  body.fop-has-rail .fop-fab { bottom: calc(var(--fop-tabbar-h) + 16px); }
+  /* The Outlook integration page's sticky Save bar, likewise. */
+  body.fop-has-rail .fairbank-outlook-module .fom-savebar { bottom: calc(var(--fop-tabbar-h) + 12px); }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .fop-sheet-backdrop, .fop-rail__panel { animation: none; }
+}
+
 /* ── View Quote dialog (2026-10-19) ──
    Header (title, Open in new tab, ×), the HubSpot quote page in an iframe
    taking all the height left, then the "Send to" email box with Send Quote
@@ -2176,3 +2315,666 @@ body > .fop-feedback { margin-top: auto; }
    empty, or holds only the full-page spinner (viewLoading(), .fop-center). */
 .fop-app:empty + .fop-feedback,
 .fop-app:has(> .fop-center) + .fop-feedback { display: none; }
+
+/* ============================================================
+   Customers table (2026-11-26, on request: "a table view, just like the
+   profitpad crm table"), customers/index.html, initCustomers() in app.js.
+   Format of the CRM's table.css: a title row with the count and the
+   create button, a toolbar (search box, then the All / My customers
+   toggle), one framed grid that scrolls inside itself with a sticky header
+   and a sticky first column, hairlines between rows, a footer with
+   Load more. A row opens .fcu-panel on the right. Theme tokens only, so
+   both themes work.
+   ============================================================ */
+.fcu { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; }
+/* Customers, Orders and Reports (2026-11-26, on request): the wide tables take the full width on big screens. */
+.fcu--full { max-width: none; }
+.fcu .fop-rail__icon { width: 18px; height: 18px; }
+.fcu-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.fcu-title { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--white); }
+.fcu-title > svg { color: var(--muted); width: 20px; height: 20px; }
+.fcu-title h1 { margin: 0; font-size: 22px; font-weight: 600; color: var(--white); }
+.fcu-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fcu-create { padding: 8px 16px; font-size: 15px; }
+.fcu-create svg { width: 16px; height: 16px; }
+
+.fcu-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 12px; }
+.fcu-search {
+  display: flex; align-items: center; gap: 8px; width: 300px; max-width: 100%; height: 34px; padding: 0 4px 0 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg); color: var(--muted);
+}
+.fcu-search:focus-within { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(0, 145, 174, .12); }
+.fcu-search > svg { width: 15px; height: 15px; flex: none; }
+.fcu-search input {
+  flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none;
+  color: var(--text); font-size: 14px; outline: none;
+}
+/* The box's own ring shows focus; drop the app-wide :focus-visible outline
+   (.fop-app :focus-visible outranks the plain outline: none above). */
+.fcu-search input:focus-visible { outline: none; }
+.fcu-search input::-webkit-search-cancel-button { display: none; }
+.fcu-clear { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.fcu-clear[hidden] { display: none; }
+.fcu-clear svg { width: 14px; height: 14px; }
+.fcu-clear:hover { color: var(--text); background: var(--row-hover); }
+
+/* All / My customers: a two-button segmented switch. */
+.fcu-toggle { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); }
+.fcu-toggle button {
+  height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: none;
+  color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.fcu-toggle button:hover { color: var(--text); }
+.fcu-toggle button[aria-pressed="true"] { background: var(--card-bg); color: var(--white); box-shadow: 0 1px 2px var(--shadow); }
+
+/* Owner picker right of My / All (Customers and Orders): toolbar height,
+   muted until an owner is picked, then a gold border like a pressed filter. */
+select.fop-input.fcu-owner {
+  width: auto; min-width: 170px; max-width: 240px; height: 34px; padding-top: 0; padding-bottom: 0;
+  border-color: var(--border); border-radius: 6px; font-size: 13px; color: var(--muted);
+}
+select.fop-input.fcu-owner.fcu-owner--on { border-color: var(--gold); color: var(--text); }
+@media (max-width: 767px) {
+  select.fop-input.fcu-owner { flex: 1 1 100%; max-width: none; height: 38px; font-size: 16px; }
+}
+
+.fcu-warn { margin-bottom: 10px; font-size: 13px; color: var(--warning); }
+
+/* The frame: fills the window below the toolbar and scrolls both ways. */
+.fcu-frame {
+  position: relative; overflow: auto; max-height: calc(100vh - 190px); min-height: 200px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--card-bg);
+}
+.fcu-grid { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 13.5px; }
+.fcu-grid th, .fcu-grid td {
+  height: 38px; padding: 0 12px; text-align: left; vertical-align: middle; white-space: nowrap;
+  max-width: 320px; overflow: hidden; text-overflow: ellipsis;
+  background: var(--card-bg); border-bottom: 1px solid var(--line);
+}
+.fcu-grid th {
+  position: sticky; top: 0; z-index: 2; height: 36px; padding-left: 16px;
+  font-size: 12.5px; font-weight: 500; color: var(--muted); background: var(--surface-head); border-bottom-color: var(--border);
+}
+.fcu-grid th.fcu-sorted { color: var(--white); }
+.fcu-grid td { color: var(--text); padding-left: 16px; }
+.fcu-grid .fop-num { text-align: right; padding-right: 20px; }
+.fcu-grid th.fop-num .fcu-sort { margin-left: auto; }
+.fcu-grid .fcu-fill { width: auto; min-width: 0; padding: 0; }
+.fcu-grid .fcu-lead { position: sticky; left: 0; z-index: 1; box-shadow: inset -1px 0 0 var(--line); max-width: 380px; }
+.fcu-grid th.fcu-lead { z-index: 3; }
+.fcu-sort {
+  display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none;
+  color: inherit; font: inherit; font-weight: 500; cursor: pointer;
+}
+.fcu-sort:hover { color: var(--white); }
+.fcu-sort svg { width: 13px; height: 13px; flex: none; }
+.fcu-grid th.fcu-sorted .fcu-sort svg { color: var(--gold); }
+.fcu-sort-idle { visibility: hidden; opacity: .7; }
+.fcu-grid th:hover .fcu-sort-idle, .fcu-sort:focus-visible .fcu-sort-idle { visibility: visible; }
+@media (hover: none) { .fcu-sort-idle { visibility: visible; } }
+.fcu-name {
+  display: block; max-width: 100%; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--white); font: inherit; font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis;
+}
+.fcu-name:hover { color: var(--gold-lt); text-decoration: underline; text-underline-offset: 2px; }
+.fcu-id { font-variant-numeric: tabular-nums; }
+.fcu-empty { color: var(--muted); opacity: .6; }
+.fcu-grid tbody tr { cursor: pointer; }
+.fcu-grid tbody tr:hover td { background: var(--row-hover); }
+.fcu-grid tbody tr.fcu-picked td { background: var(--tint-bg); }
+.fcu-grid tbody tr.fcu-picked td.fcu-lead { box-shadow: inset 3px 0 0 var(--gold), inset -1px 0 0 var(--line); }
+/* Dark theme: the card colour is translucent, so the sticky header and
+   column need a solid colour under them or rows show through. */
+html:not([data-theme="light"]) .fcu-grid th,
+html:not([data-theme="light"]) .fcu-grid td.fcu-lead { background-color: var(--panel-hi); }
+html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background: #13284d; }
+
+.fcu-empty-state { position: sticky; left: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 16px; text-align: center; color: var(--text); }
+.fcu-foot {
+  position: sticky; left: 0; display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding: 10px 12px; font-size: 12.5px; color: var(--muted);
+}
+.fcu-foot-spin { width: 18px; height: 18px; border-width: 2px; }
+
+/* Right panel: the clicked customer. Over the page; on wide screens the
+   page moves over so the table stays readable. */
+.fcu-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; width: 400px; max-width: 100vw;
+  display: flex; flex-direction: column; overflow-y: auto;
+  background: var(--panel); border-left: 1px solid var(--border); box-shadow: -8px 0 24px var(--shadow);
+}
+.fcu-panel[hidden] { display: none; }
+@media (min-width: 1280px) { body.fcu-panel-open { padding-right: 400px; } }
+.fcu-panel__head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 12px; }
+.fcu-panel__title { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; color: var(--white); overflow-wrap: anywhere; }
+.fcu-panel__x { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.fcu-panel__x:hover { color: var(--text); background: var(--row-hover); }
+.fcu-panel__actions { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 16px; border-bottom: 1px solid var(--line); }
+.fcu-panel__actions .fop-btn { width: 100%; justify-content: center; }
+.fcu-panel__actions svg { width: 18px; height: 18px; }
+.fcu-panel__body { padding: 8px 20px; }
+.fcu-prop { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fcu-prop:last-child { border-bottom: 0; }
+.fcu-prop__lbl { font-size: 12.5px; color: var(--muted); margin-bottom: 3px; }
+.fcu-prop__val { font-size: 14.5px; color: var(--text); overflow-wrap: anywhere; }
+.fcu-prop__notes { white-space: pre-wrap; }
+/* Price class popover (the Price class change form link). Opens on hover or
+   focus; padding-top bridges the gap so the pointer can reach the link. */
+.fcu-pc { position: relative; }
+.fcu-pc:focus { outline: none; }
+.fcu-pc:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
+.fcu-pc__pop {
+  display: none; position: absolute; left: 0; top: 100%; z-index: 60; width: max-content; max-width: 100%;
+  margin-top: -4px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; color: var(--text);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 14px 40px var(--shadow);
+}
+.fcu-pc__pop::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
+.fcu-pc:hover .fcu-pc__pop, .fcu-pc:focus-within .fcu-pc__pop { display: block; }
+.fcu-pc__pop .fcu-link { font-size: inherit; }
+.fcu-panel__links { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px 24px; border-top: 1px solid var(--line); }
+.fcu-link { color: var(--gold-lt); font-size: 14px; text-decoration: none; }
+.fcu-link:hover { text-decoration: underline; }
+.fcu-link .fop-ext { margin-left: .35em; }
+
+@media (max-width: 767px) {
+  .fcu-title h1 { font-size: 20px; }
+  .fcu-search { width: auto; flex: 1 1 100%; height: 38px; }
+  .fcu-search input { font-size: 16px; }
+  .fcu-toggle { flex: 1 1 100%; }
+  .fcu-toggle button { flex: 1; }
+  .fcu-frame { max-height: none; }
+  .fcu-grid th, .fcu-grid td { padding: 0 10px; max-width: 220px; }
+  .fcu-grid .fcu-lead { width: 48vw; min-width: 0; max-width: 48vw; }
+  .fcu-panel { width: 100vw; z-index: 80; }
+}
+
+/* New customer in the Customers panel (2026-11-26, on request: "creating a
+   customer should be a side panel thing"): initNewCustomer(…, { embedded })
+   renders .fop-nc--embed into .fcu-nc. The panel is wider for the form;
+   on screens 1440px and up the page moves over by that much. */
+.fcu-panel.fcu-panel--wide { width: 600px; }
+@media (min-width: 1280px) { body.fcu-panel-open.fcu-panel-wide { padding-right: 0; } }
+@media (min-width: 1440px) { body.fcu-panel-open.fcu-panel-wide { padding-right: 600px; } }
+.fcu-nc { padding: 0 20px 24px; }
+.fop-nc--embed .fop-nc__ehead {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
+  margin: 0 -20px; padding: 16px 20px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.fop-nc__etitle { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
+.fop-nc--embed .fop-nc__ehead svg { width: 18px; height: 18px; }
+.fop-nc--embed > .fop-alert { margin-top: 16px; }
+.fop-nc--embed .fop-nc__card { padding: 14px; }
+.fop-nc--embed .fop-nc__actions { position: sticky; bottom: 0; margin: 16px -20px 0; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); flex-wrap: wrap; }
+@media (max-width: 767px) {
+  .fcu-panel.fcu-panel--wide { width: 100vw; }
+  .fcu-nc { padding: 0 16px 16px; }
+  .fop-nc--embed .fop-nc__ehead, .fop-nc--embed .fop-nc__actions { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
+}
+
+/* Customers pills (2026-11-26, on request, colours from the user's
+   screenshot): Bill To teal, Ship To purple, both solid with white text in
+   both themes; AG green and LP orange the same way; the E customer id a
+   quiet outlined pill before the name. */
+.fcu-pill {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 7px;
+  font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; color: #ffffff;
+}
+.fcu-pill + .fcu-pill { margin-left: 6px; }
+.fcu-pill--bill { background: #3b7f7e; }
+.fcu-pill--ship { background: #7b57e0; }
+.fcu-pill--ag { background: #4e8a3e; }
+.fcu-pill--lp { background: #c2651a; }
+.fcu-pill--id {
+  height: 20px; padding: 0 7px; border: 1px solid var(--border); background: var(--surface-head);
+  color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums;
+}
+.fcu-namecell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fcu-namecell .fcu-name { flex: 1; min-width: 0; }
+.fcu-grid td.fcu-pills { overflow: visible; }
+.fcu-panel__titlewrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fcu-panel__pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.fcu-panel__pills .fcu-pill + .fcu-pill { margin-left: 0; }
+.fcu-panel__pills:empty { display: none; }
+
+/* Customers: id, Bill To / Ship To and AG / LP pills all sit left of the
+   name in one group (2026-11-26, on request), so the name column is wider
+   and the pills a touch smaller there. */
+.fcu-namepills { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.fcu-namepills .fcu-pill + .fcu-pill { margin-left: 0; }
+.fcu-namepills .fcu-pill { height: 20px; padding: 0 7px; font-size: 12px; }
+.fcu-grid .fcu-lead { max-width: 560px; }
+@media (max-width: 767px) {
+  .fcu-grid .fcu-lead { width: 80vw; max-width: 80vw; }
+}
+
+/* Bill To and Ship To on one customer: a single pill in two halves
+   (2026-11-26, on request), each half its own colour. */
+.fcu-pill.fcu-pill--both { padding: 0; overflow: hidden; }
+.fcu-pill__half { display: inline-flex; align-items: center; height: 100%; padding: 0 8px; }
+.fcu-namepills .fcu-pill--both .fcu-pill__half { padding: 0 7px; }
+
+/* Pills in fixed slots before the name (2026-11-26, on request: "a column
+   for the id, a column for ag/lp, then a col for bill/ship"), left aligned,
+   so they line up from row to row. Slot widths fit the widest pill of each:
+   a 5-digit id, "AG" / "LP", the split "Bill | Ship". */
+.fcu-namecell { display: grid; grid-template-columns: 58px 30px 80px minmax(0, 1fr); gap: 6px; align-items: center; }
+.fcu-slot { display: flex; align-items: center; min-width: 0; }
+.fcu-slot .fcu-pill { height: 20px; padding: 0 7px; font-size: 12px; }
+.fcu-slot .fcu-pill--both { padding: 0; }
+.fcu-slot .fcu-pill--both .fcu-pill__half { padding: 0 7px; }
+.fcu-slot--kind .fcu-pill { width: 30px; justify-content: center; padding: 0; }
+
+/* Columns at their content width (2026-11-26, on request: "the customer
+   name column should be its minimum width"): the empty last column takes
+   all the spare width (with width: auto the table spread it over every
+   column), and on phones the name column is no longer forced to 80vw,
+   only capped there. */
+.fcu-grid .fcu-fill { width: 100%; }
+.fcu-grid .fcu-lead { width: 1px; }
+@media (max-width: 767px) {
+  .fcu-grid .fcu-lead { width: 1px; max-width: 80vw; }
+}
+/* The name sizes to its text (an auto track; minmax(0, 1fr) would let the
+   1px cell squeeze it to nothing), capped with an ellipsis. */
+.fcu-namecell { grid-template-columns: 58px 30px 80px auto; }
+.fcu-namecell .fcu-name { max-width: 360px; }
+@media (max-width: 767px) {
+  .fcu-namecell .fcu-name { max-width: calc(80vw - 210px); }
+}
+/* The ellipsis is on an inner span: a box that clips its overflow counts
+   as 0 wide when the column sizes to its minimum, which hid every name
+   (checked in the browser, 2026-11-26). The button itself does not clip,
+   so it reports its text width, capped by its max-width. */
+.fcu-namecell .fcu-name { overflow: visible; }
+.fcu-name__t { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An older rule gave the button min-width: 0, which also let the column
+   squeeze the name to nothing; back to the automatic minimum (its text). */
+.fcu-namecell .fcu-name { min-width: auto; }
+
+/* ============================================================
+   Users (2026-11-26, on request: "a page for admins ... to modify HubSpot
+   user settings"), users/index.html, initUsers() in app.js. Reuses the
+   Customers table (.fcu-*): the branch region quick filter is the same
+   segmented switch, the panel the same right panel with the settings as a
+   form and a sticky Save bar.
+   ============================================================ */
+.fus-regions[hidden] { display: none; }
+.fus-grid .fus-mono { font-variant-numeric: tabular-nums; }
+.fus-grid .fcu-lead .fcu-name { max-width: 260px; }
+.fus-grid td { max-width: 260px; }
+.fus-ro { border-bottom: 1px solid var(--line); }
+.fus-ro .fcu-prop { padding: 8px 0; }
+.fus-form { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; }
+.fus-field .fcu-prop__lbl { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.fus-field .fop-input { width: 100%; box-sizing: border-box; }
+.fus-field--changed .fop-input { border-color: var(--gold); }
+.fus-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); }
+.fus-checks {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px;
+  max-height: 220px; overflow-y: auto; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg);
+}
+.fus-field--changed .fus-checks { border-color: var(--gold); }
+.fus-check { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--text); cursor: pointer; }
+.fus-check span { overflow-wrap: anywhere; }
+.fus-check input { flex: none; margin: 0; accent-color: var(--gold); }
+.fus-bar {
+  position: sticky; bottom: 0; margin-top: auto; display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 20px 16px; background: var(--panel); border-top: 1px solid var(--line);
+}
+.fus-bar__btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.fus-bar__btns[hidden], .fus-bar[hidden], .fus-note[hidden] { display: none; }
+.fus-bar .fop-alert { margin: 0; }
+.fus-saved { font-size: 13.5px; color: var(--success); }
+.fus-note { font-size: 12px; color: var(--muted); }
+.fus-pill-region { height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; border: 1px solid var(--border); background: var(--surface-head); color: var(--text); }
+@media (max-width: 767px) {
+  .fus-regions { overflow-x: auto; }
+  .fus-regions button { flex: 1 0 auto; }
+  .fus-form, .fus-bar { padding-left: 16px; padding-right: 16px; }
+}
+
+/* Customers panel: Bill to / Ship-tos links (2026-11-26, on request). Each
+   link is the id pill, the short name and "City, ST"; a click opens that
+   customer in the panel. */
+.fcu-family { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fcu-family__a {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  color: var(--gold-lt); font-size: 14px; text-decoration: none;
+}
+.fcu-family__a:hover .fcu-family__name { text-decoration: underline; }
+.fcu-family__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fcu-family__place { margin-left: auto; flex: none; color: var(--muted); font-size: 12.5px; }
+
+/* Users: the panel takes focus when it opens (so Tab goes into it) without
+   a focus ring and without highlighting a field (2026-11-26, on request). */
+.fus-panel:focus { outline: none; }
+
+/* ============================================================
+   Customers and Users on phones (2026-11-26, on request: "on mobile,
+   handle this the same way it's handled in the profitpad crm"): like the
+   CRM's table.css record cards. Below 768px the page renders .fcu-cards
+   instead of the table (cuCardsHtml() in app.js): the name as the title,
+   then up to five of the other columns as label and value. The column
+   headers' sorting moves to a Sort button (.fcu-sortbtn) beside the
+   search box, which opens .fcu-menu.
+   ============================================================ */
+.fcu-sortwrap { position: relative; display: none; flex: none; }
+.fcu-sortbtn {
+  display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg); color: var(--muted); cursor: pointer;
+}
+.fcu-sortbtn:hover, .fcu-sortbtn[aria-expanded="true"] { color: var(--text); }
+.fcu .fcu-sortbtn svg { width: 16px; height: 16px; }
+.fcu-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; min-width: 230px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow);
+}
+.fcu-menu[hidden] { display: none; }
+.fcu-menu__lbl { padding: 6px 10px 4px; font-size: 12px; color: var(--muted); }
+.fcu-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 0 10px;
+  border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+.fcu-menu button:hover { background: var(--row-hover); }
+.fcu-menu button.fcu-menu__on { color: var(--gold-lt); font-weight: 500; }
+.fcu-menu__t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-menu__dir { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; }
+.fcu .fcu-menu__dir svg { width: 13px; height: 13px; }
+
+.fcu-cards { list-style: none; margin: 0; padding: 0; }
+.fcu-cards li + li { border-top: 1px solid var(--line); }
+.fcu-card {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 12px 14px; border: 0; border-radius: 0;
+  background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.fcu-card:active { background: var(--row-hover); }
+.fcu-card.fcu-picked { background: var(--tint-bg); box-shadow: inset 3px 0 0 var(--gold); }
+.fcu-card__title {
+  max-width: 100%; margin-bottom: 1px; font-size: 15px; font-weight: 600; color: var(--white);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fcu-card__pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.fcu-card__pills .fcu-pill + .fcu-pill { margin-left: 0; }
+.fcu-card__field { display: flex; gap: 10px; width: 100%; min-width: 0; font-size: 13px; line-height: 1.4; }
+.fcu-card__lbl { flex: none; width: 36%; max-width: 140px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-card__val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 767px) {
+  .fcu-sortwrap { display: block; }
+  /* the search box shares its row with the Sort button */
+  .fcu-search { flex: 1 1 0; min-width: 0; }
+}
+
+/* Customers: orders panel (2026-11-26, on request: "when you click orders,
+   the customer sidebar slides to the left, and then you get the [orders]
+   page as another sidebar to its right"). .fcu-orders holds order
+   placement in a frame; while it is open the customer panel moves left by
+   its width. Phones: the orders panel covers the whole screen. */
+:root { --fcu-orders-w: min(960px, calc(100vw - 440px)); }
+.fcu-panel { transition: right .25s ease; }
+body.fcu-orders-open .fcu-panel { right: var(--fcu-orders-w); box-shadow: none; }
+.fcu-orders {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 61;
+  left: calc(100vw - var(--fcu-orders-w)); width: auto;
+  display: flex; flex-direction: column;
+  background: var(--page-bg); border-left: 1px solid var(--border); box-shadow: -8px 0 24px var(--shadow);
+  transform: translateX(100%); transition: transform .25s ease, left .25s ease;
+}
+/* An order (new or existing) or its done page in the frame: the panel
+   takes the whole screen right of the sidebar (body.fcu-orders-full, set
+   from the frame's fopView message). */
+body.fcu-orders-full .fcu-orders { left: var(--fop-rail-w); }
+.fcu-orders[hidden] { display: none; }
+body.fcu-orders-open .fcu-orders { transform: none; }
+.fcu-orders__frame { flex: 1; width: 100%; border: 0; background: transparent; }
+@media (prefers-reduced-motion: reduce) { .fcu-panel, .fcu-orders { transition: none; } }
+@media (max-width: 1023px) { :root { --fcu-orders-w: calc(100vw - 320px); } }
+@media (max-width: 767px) {
+  :root { --fcu-orders-w: 100vw; }
+  .fcu-orders { z-index: 81; }
+  body.fcu-orders-full .fcu-orders { left: 0; }
+  body.fcu-orders-open .fcu-panel { right: 0; }
+}
+
+/* Order placement framed in that panel (html.fop-embed, set by boot() in
+   app.js): no sidebar, phone bar, Settings panel or feedback note. */
+html.fop-embed { --fop-rail-w: 0px; --fop-tabbar-h: 0px; }
+html.fop-embed .fop-rail, html.fop-embed .fop-tabbar, html.fop-embed .fop-rail__panel,
+html.fop-embed .fop-sheet-backdrop, html.fop-embed .fop-feedback { display: none !important; }
+html.fop-embed body.fop-has-rail { padding-left: 0; padding-bottom: 0; }
+
+/* Back link (2026-11-26, on request: navigation Customers → Orders → Order
+   "should feel more intuitive", and no dead ends on phones). One "← <where
+   it goes>" link top left of every order-placement screen, one step up the
+   path; it replaces Exit and Change customer. backLinkHtml() in app.js;
+   New customer's Back uses it too. */
+.fop-back {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  min-height: 32px; margin-bottom: -8px; padding: 2px 8px 2px 4px; border-radius: 6px;
+  font-size: 14px; font-weight: 500; color: var(--muted); text-decoration: none; cursor: pointer;
+  max-width: 100%;
+}
+.fop-back__arrow { font-size: 16px; line-height: 1; }
+.fop-back__t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fop-back:hover, .fop-back:focus-visible { color: var(--gold-lt); background: var(--row-hover, rgba(255, 255, 255, .05)); }
+.fop-back .fop-key { margin-left: 4px; }
+@media (max-width: 767px) {
+  .fop-back { min-height: 44px; margin-bottom: -4px; font-size: 15px; }
+  .fop-back .fop-key { display: none; }
+}
+
+/* ── Deals table (2026-11-26, deals/, initDeals() in app.js) ──
+   The Customers table's .fcu-* styles plus: the order id slot before the
+   deal name (one fixed width so names line up), stage pills and the Stage
+   filter next to the My / All switch. */
+.fcu-namecell.fdl-namecell { grid-template-columns: 112px auto; }
+.fdl-slot--id .fcu-pill { font-size: 12px; }
+.fdl-stage { height: 20px; padding: 0 7px; font-size: 12px; }
+.fdl-stage--open { background: #2f6fb3; }
+.fdl-stage--won { background: #4e8a3e; }
+.fdl-stage--lost { background: #b3423a; }
+.fcu-panel__pills .fdl-stage { height: 22px; font-size: 12.5px; }
+/* Order drawer (2026-11-26, on request: "just open this page as a drawer"):
+   the .fcu-orders box, 1240px wide at most (never over the sidebar), over a
+   dimmed table; a click on the dim or the × closes it. It stays a drawer
+   (initDeals ignores the frame's fopView). Phones: full screen. */
+.fcu-orders.fdl-drawer { left: max(var(--fop-rail-w), calc(100vw - 1240px)); }
+.fdl-scrim {
+  position: fixed; top: 0; right: 0; bottom: 0; left: var(--fop-rail-w); z-index: 60;
+  background: rgba(0, 0, 0, .35); opacity: 0; pointer-events: none; transition: opacity .25s ease;
+}
+body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
+.fdl-drawer__x {
+  position: absolute; top: 10px; right: 12px; z-index: 1; display: grid; place-items: center;
+  width: 32px; height: 32px; padding: 0; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card-bg); color: var(--muted); cursor: pointer;
+}
+.fdl-drawer__x:hover { color: var(--text); }
+.fdl-drawer__x svg { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) { .fdl-scrim { transition: none; } }
+@media (max-width: 767px) {
+  .fcu-orders.fdl-drawer { left: 0; }
+  .fdl-scrim { display: none; }
+}
+
+/* Stage switch (All, Bid, Open, Invoiced, Delivered, Lost): the .fcu-toggle
+   segmented switch. On phones the six buttons share one row; it scrolls
+   sideways if they do not fit. */
+@media (max-width: 767px) {
+  .fdl-stages { overflow-x: auto; scrollbar-width: none; }
+  .fdl-stages button { flex: 1 0 auto; padding: 0 9px; }
+  .fcu-namecell.fdl-namecell { grid-template-columns: 104px auto; }
+}
+
+/* ── Reports: Project Harvest (reports/, initReports() in app.js, 2026-11-26) ── */
+.frp-reports { flex-wrap: wrap; }
+.frp-desc { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.frp-totals { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.frp-totals:empty { display: none; }
+.frp-tile { display: flex; flex-direction: column; gap: 2px; min-width: 130px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); }
+.frp-tile__l { font-size: 12px; color: var(--muted); }
+.frp-tile__v { font-size: 18px; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+.frp-neg { color: var(--err-text) !important; }
+.frp-pos { color: var(--ok-text) !important; }
+.fcu-grid td.frp-notes { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name cell is the Customers table's (.fcu-namecell: id, AG / LP and
+   Bill / Ship slots, then the name), since 2026-11-26 ("add the pills to
+   the project harvest tables"); the old two-slot .frp-namecell is gone. */
+/* One scrollbar (2026-11-26, on request: "i should only have one scrollbar
+   ideally"). The shared .fcu-frame height (100vh - 190px) fits the
+   Customers page; here the second toolbar, the description, the totals and
+   the warning sit above it, so the page scrolled as well as the table.
+   Desktop: the body is exactly the window's height, #app and .fcu fill
+   it, and the frame is as tall as its rows but
+   never taller than the rest (flex: 0 1 auto), so only the table scrolls
+   and a short list is not a tall empty box. Phones keep the page scroll
+   (frame max-height: none). */
+@media (min-width: 768px) {
+  body:has(> .fop-app[data-page="reports"]) { height: 100vh; display: flex; flex-direction: column; }
+  .fop-app[data-page="reports"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .fop-app[data-page="reports"] > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
+  .fop-app[data-page="reports"] .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
+}
+/* Phones: the five report buttons and the five total tiles each in one row
+   that scrolls sideways (like the Deals stage switch), instead of wrapping
+   into 2 + 2 + 1 buttons and four tiles with a lone fifth. */
+@media (max-width: 767px) {
+  .frp-reports { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .frp-reports button { flex: 1 0 auto; padding: 0 12px; }
+  .frp-totals { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
+  .frp-tile { flex: 0 0 auto; min-width: 120px; }
+}
+.fcu-grid .fop-num { font-variant-numeric: tabular-nums; }
+
+/* ── Dropdowns (dropdown.js, 2026-11-26): every <select>'s list is drawn
+   like ProfitPad CRM's dropdown (components/Select.tsx) instead of the
+   native one. The select stays the closed face; this is the list, on <body>
+   with position: fixed so scrolling boxes and dialogs cannot clip it. ── */
+.fdd-pop {
+  position: fixed; z-index: 9600; display: flex; flex-direction: column; box-sizing: border-box;
+  width: max-content; max-width: min(420px, calc(100vw - 16px)); padding: 4px;
+  font-family: 'Lexend Deca', 'Barlow', sans-serif; font-size: 14px; font-weight: 400; line-height: 1.4; text-align: left;
+  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 14px 40px var(--shadow);
+}
+.fdd-pop .fdd-search {
+  flex: none; display: block; width: 100%; box-sizing: border-box; margin: 0 0 4px; padding: 7px 10px;
+  font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--line); border-radius: 5px; box-shadow: none;
+}
+.fdd-pop .fdd-search:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px rgba(200, 150, 42, .25); }
+/* up and down only: long labels end in "…" (.fdd-opt > span) */
+.fdd-options { overflow-y: auto; overflow-x: hidden; min-height: 0; }
+.fdd-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.fdd-opt > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fdd-opt--active { background: rgba(200, 150, 42, .15); }
+.fdd-opt--sel { font-weight: 600; }
+.fdd-opt[aria-disabled="true"] { opacity: .5; cursor: default; }
+.fdd-opt svg { flex: none; color: var(--gold); }
+/* An optgroup's header: a full-width rule above it and a little air, so a
+   second group reads as a new section (2026-11-26, on request: "make this
+   visual break more obvious"). The first header, at the top, has no rule. */
+.fdd-group {
+  margin: 6px 0 2px; padding: 10px 10px 4px; border-top: 1px solid var(--border);
+  font-size: 12px; font-weight: 600; color: var(--muted);
+}
+.fdd-group:first-child { margin-top: 0; padding-top: 6px; border-top: 0; }
+.fdd-none { padding: 7px 10px; color: var(--muted); }
+html[data-theme="light"] .fdd-opt--active { background: var(--row-hover); }
+/* the select whose list is open keeps its focused look while the search box has focus */
+select.fop-input.fdd-open { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(200, 150, 42, .25); }
+@media (max-width: 767px) {
+  .fdd-pop { font-size: 16px; }
+  .fdd-opt { padding: 11px 12px; white-space: normal; }
+}
+
+/* ── Executive Dash (executive/, initExecutive() in app.js, 2026-11-26) ──
+   HubSpot dashboard 21234379 as plain SVG charts. Bars: gold = converted /
+   from a bid, steel = never converted, tint = never a bid; line = amount. */
+.fex-card { margin: 0 0 14px; padding: 12px 14px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.fex-card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--white); }
+.fex-card h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.fex-desc { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.fex-muted { color: var(--muted); font-weight: 400; }
+.fex-strong { font-weight: 600; color: var(--white); }
+.fex-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.fex-pair > .fex-card { margin-bottom: 14px; }
+.fex-b2b { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.fex-b2b .frp-totals { margin-bottom: 4px; }
+.fex-svg { display: block; width: 100%; height: auto; }
+line.fex-grid { stroke: var(--line); stroke-width: 1; }
+.fex-axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.fex-s1 { fill: var(--gold); }
+.fex-s2 { fill: var(--steel); }
+.fex-s3 { fill: var(--tint-label); }
+.fex-line { fill: none; stroke: var(--white); stroke-width: 2; }
+.fex-dot { fill: var(--white); }
+.fex-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.fex-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fex-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.fex-key.fex-s1 { background: var(--gold); }
+.fex-key.fex-s2 { background: var(--steel); }
+.fex-key.fex-s3 { background: var(--tint-label); }
+.fex-key.fex-l { height: 2px; background: var(--white); }
+/* Bid yield frame: one fixed height at every width, so switching owner
+   groups (All has many rows, AG Plains few) never resizes the card
+   (2026-11-27, on request). Short groups leave space under the Total row;
+   long ones scroll inside the frame. */
+.fex-scroll { overflow-x: auto; height: calc(100vh - 190px); min-height: 320px; }
+.fcu-frame.fex-scroll { max-height: none; }
+/* A single owner picked for the dash: only a row or two, so the frame
+   fits them (app.js adds fex-fit when owner_id is set). */
+.fcu-frame.fex-scroll.fex-fit { height: auto; min-height: 0; }
+.fex-table { width: 100%; }
+.fex-table th, .fex-table td { white-space: nowrap; }
+.fex-table tr.fex-total td { font-weight: 600; border-top: 1px solid var(--border); }
+/* Bid yield Total row stays at the bottom of the frame while the owners
+   scroll (2026-11-26, on request). Solid colour so rows don't show through;
+   its first cell sits above the sticky Owner column, like the header's. */
+.fex-table tr.fex-total td, .fex-table tbody tr.fex-total:hover td { position: sticky; bottom: 0; z-index: 2; background: var(--surface-head); }
+.fex-table tr.fex-total td.fcu-lead { z-index: 3; }
+html:not([data-theme="light"]) .fex-table tr.fex-total td { background-color: var(--panel-hi); }
+/* Bid yield: Quote $, Ordered $ and Yield stay pinned on the right while
+   the months scroll (2026-11-27, on request). Fixed widths so each column
+   knows its right offset; r1 is the last column. Same solid colours as the
+   sticky Owner column, and a line on the left edge of the group. */
+.fex-table .fex-r1, .fex-table .fex-r2, .fex-table .fex-r3 { position: sticky; z-index: 1; }
+.fex-table .fex-r1 { right: 0; width: 90px; min-width: 90px; max-width: 90px; }
+.fex-table .fex-r2 { right: 90px; width: 150px; min-width: 150px; max-width: 150px; }
+.fex-table .fex-r3 { right: 240px; width: 150px; min-width: 150px; max-width: 150px; box-shadow: inset 1px 0 0 var(--line); }
+.fex-table th.fex-r1, .fex-table th.fex-r2, .fex-table th.fex-r3,
+.fex-table tr.fex-total td.fex-r1, .fex-table tr.fex-total td.fex-r2, .fex-table tr.fex-total td.fex-r3 { z-index: 3; }
+html:not([data-theme="light"]) .fex-table td.fex-r1,
+html:not([data-theme="light"]) .fex-table td.fex-r2,
+html:not([data-theme="light"]) .fex-table td.fex-r3 { background-color: var(--panel-hi); }
+html:not([data-theme="light"]) .fex-table tbody tr:not(.fex-total):hover td.fex-r1,
+html:not([data-theme="light"]) .fex-table tbody tr:not(.fex-total):hover td.fex-r2,
+html:not([data-theme="light"]) .fex-table tbody tr:not(.fex-total):hover td.fex-r3 { background: #13284d; }
+/* Phones: the pinned group would cover most of the screen, so it scrolls
+   with the months (the Total row still sticks to the bottom). */
+@media (max-width: 767px) {
+  .fex-table .fex-r1, .fex-table .fex-r2, .fex-table .fex-r3 { position: static; right: auto; width: auto; min-width: 0; max-width: none; }
+}
+/* Month hover popup (2026-11-26), like HubSpot's chart tooltip. */
+.fex-chart { position: relative; }
+rect.fex-hit { fill: transparent; cursor: default; }
+/* See-through tint: the strip sits on top of the bars, and light mode's --alt-row is solid. */
+rect.fex-hit.fex-hit--on { fill: var(--text); fill-opacity: .07; }
+.fex-tip { position: absolute; z-index: 5; min-width: 220px; max-width: 300px; pointer-events: none;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 18px var(--shadow); font-size: 12px; color: var(--text); }
+.fex-tip[hidden] { display: none; }
+.fex-tip__head { padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--panel-hi); border-radius: 8px 8px 0 0; font-weight: 600; color: var(--white); }
+.fex-tip__body { padding: 6px 10px 8px; }
+.fex-tip__sub { margin-bottom: 4px; color: var(--muted); }
+.fex-tip__row { display: grid; grid-template-columns: 10px 1fr auto auto; align-items: center; gap: 8px; padding: 2px 0; }
+.fex-tip__row b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.fex-tip__row em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fex-tip__total { margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--border); }
+.fex-tip__line b, .fex-tip__line span { font-weight: 600; color: var(--white); }
+@media (max-width: 900px) {
+  .fex-pair, .fex-b2b { grid-template-columns: minmax(0, 1fr); }
+  .fex-pair > .fex-card { margin-bottom: 0; }
+  .fex-pair { margin-bottom: 14px; }
+}

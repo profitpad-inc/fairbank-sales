@@ -1,0 +1,573 @@
+{
+  "id": "fNHZypHY9iExnAmk",
+  "name": "eclipse orders db",
+  "description": "Eclipse orders in the fairbank warehouse: e_orders / e_sorder_lines (kept current by a trigger on e_sorders), e_products GL types (Hourly), GL bucket views. Manual actions: inspect | setup | enable live | products. Repo: n8n-flows/eclipse-orders-db.json",
+  "nodes": [
+    {
+      "name": "Run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "inspect e_sorders",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        -200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Read-only: is the trigger keeping e_sorders_v2 current?\nSELECT\n  (SELECT count(*) FROM e_sorders_v2) AS e_sorders_v2,\n  (SELECT count(*) FROM e_sorder_lines) AS e_sorder_lines,\n  (SELECT count(*) FROM e_products) AS e_products,\n  (SELECT max(last_modified) FROM e_sorders_v2) AS newest_in_e_sorders_v2,\n  (SELECT max(e_last_modified_date) FROM e_sorders) AS newest_in_e_sorders,\n  (SELECT count(*) FROM e_sorders_v2 WHERE gl_date IS NOT NULL) AS with_gl_date,\n  (SELECT json_agg(r) FROM (\n     SELECT o.e_sorder_id, o.status, o.gl_date, o.full_invoice_id, o.sales_total,\n       (SELECT sum(ext_price) FROM e_sorder_lines l WHERE l.e_sorder_id = o.e_sorder_id) AS lines_total,\n       o.last_modified, o.row_updated_at\n     FROM e_sorders_v2 o WHERE o.row_updated_at > now() - interval '15 minutes'\n     ORDER BY o.row_updated_at DESC LIMIT 15) r) AS recently_refreshed;",
+        "options": {}
+      },
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "name": "Eclipse: get invoiced order",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "resource": "salesOrder",
+        "operation": "get",
+        "salesOrderId": "S2747455.0001"
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "eclipse"
+        }
+      }
+    },
+    {
+      "name": "Action",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "action",
+              "value": "inspect",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Set action before each manual run: inspect | setup"
+    },
+    {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        400,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "inspect",
+              "renameOutput": true,
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "inspect",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "setup",
+              "renameOutput": true,
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "setup",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "enable live",
+              "renameOutput": true,
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "enable live",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "products",
+              "renameOutput": true,
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "products",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "rename",
+              "renameOutput": true,
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "rename",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "setup tables",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- eclipse orders db: setup. Safe to re-run. Never drops a table, never changes e_sorders' rows.\n-- e_sorders (written by \"Update HS Deal from Eclipse\") is a version log. This adds:\n--   e_sorders_v2        latest version of each generation, typed columns\n--   e_sorder_lines  the lines of that latest version\n--   e_products      product GL type (parts vs equipment), filled by the \"products\" path\n-- A trigger on e_sorders (action \"enable live\") keeps e_sorders_v2 and e_sorder_lines current on every write.\n\nCREATE OR REPLACE FUNCTION set_row_updated_at()\nRETURNS TRIGGER AS $$\nBEGIN\n  NEW.row_updated_at = now();\n  RETURN NEW;\nEND;\n$$ LANGUAGE plpgsql;\n\nCREATE TABLE IF NOT EXISTS e_sorders_v2 (\n  e_sorder_id         TEXT PRIMARY KEY,\n  e_sorder_number     TEXT,\n  generation_id       INTEGER,\n  status              TEXT,\n  print_status        TEXT,\n  quote_status        TEXT,\n  bill_to_id          TEXT,\n  ship_to_id          TEXT,\n  ship_to_name        TEXT,\n  price_branch        TEXT,\n  ship_branch         TEXT,\n  writer              TEXT,\n  outside_salesperson TEXT,\n  inside_salesperson  TEXT,\n  po_number           TEXT,\n  ship_via            TEXT,\n  price_class         TEXT,\n  terms_code          TEXT,\n  customer_type       TEXT,\n  invoice_number      INTEGER,\n  full_invoice_id     TEXT,\n  order_date          DATE,\n  ship_date           DATE,\n  required_date       DATE,\n  gl_date             DATE,\n  process_date        DATE,\n  sales_total         NUMERIC,\n  cogs_total          NUMERIC,\n  cost_total          NUMERIC,\n  tax_total           NUMERIC,\n  freight_out         NUMERIC,\n  total               NUMERIC,\n  balance_due         NUMERIC,\n  ship_city           TEXT,\n  ship_state          TEXT,\n  last_update_user    TEXT,\n  last_modified       TIMESTAMPTZ NOT NULL,\n  first_seen          TIMESTAMPTZ,\n  row_created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),\n  row_updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nDROP TRIGGER IF EXISTS trg_e_sorders_v2_row_updated_at ON e_sorders_v2;\nCREATE TRIGGER trg_e_sorders_v2_row_updated_at BEFORE UPDATE ON e_sorders_v2\nFOR EACH ROW EXECUTE FUNCTION set_row_updated_at();\nCREATE INDEX IF NOT EXISTS e_sorders_v2_bill_to_idx ON e_sorders_v2 (bill_to_id);\nCREATE INDEX IF NOT EXISTS e_sorders_v2_order_date_idx ON e_sorders_v2 (order_date);\nCREATE INDEX IF NOT EXISTS e_sorders_v2_gl_date_idx ON e_sorders_v2 (gl_date);\nCREATE INDEX IF NOT EXISTS e_sorders_v2_status_idx ON e_sorders_v2 (status);\nCREATE INDEX IF NOT EXISTS e_sorders_v2_outside_idx ON e_sorders_v2 (outside_salesperson);\n\nCREATE TABLE IF NOT EXISTS e_sorder_lines (\n  e_sorder_id    TEXT NOT NULL REFERENCES e_sorders_v2 (e_sorder_id) ON DELETE CASCADE,\n  line_id        INTEGER NOT NULL,\n  product_id     BIGINT,\n  description    TEXT,\n  line_status    TEXT,\n  order_qty      NUMERIC,\n  stock_qty      NUMERIC,\n  nonstock_qty   NUMERIC,\n  uom            TEXT,\n  price          NUMERIC,\n  original_price NUMERIC,\n  cost           NUMERIC,\n  cogs           NUMERIC,\n  ext_price      NUMERIC,\n  ext_cogs       NUMERIC,\n  row_created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  PRIMARY KEY (e_sorder_id, line_id)\n);\nCREATE INDEX IF NOT EXISTS e_sorder_lines_product_idx ON e_sorder_lines (product_id);\n\nCREATE TABLE IF NOT EXISTS e_products (\n  product_id     BIGINT PRIMARY KEY,\n  gl_type        TEXT,\n  buy_line_id    TEXT,\n  price_line_id  TEXT,\n  description    TEXT,\n  row_created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  row_updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nDROP TRIGGER IF EXISTS trg_e_products_row_updated_at ON e_products;\nCREATE TRIGGER trg_e_products_row_updated_at BEFORE UPDATE ON e_products\nFOR EACH ROW EXECUTE FUNCTION set_row_updated_at();\n\n-- Rebuild e_sorders_v2 / e_sorder_lines from the latest e_sorders version.\n-- ids NULL = every generation (initial fill); otherwise just those ids.\nCREATE OR REPLACE FUNCTION e_refresh_current(ids TEXT[])\nRETURNS INTEGER AS $$\nDECLARE n INTEGER;\nBEGIN\n  CREATE TEMP TABLE IF NOT EXISTS _e_latest (e_sorder_id TEXT PRIMARY KEY, e_sorder_number TEXT, e_status TEXT,\n    e_print_status TEXT, e_quote_status TEXT, e_writer TEXT, e_outside_salesperson TEXT, e_last_update_user TEXT,\n    e_last_modified_date TIMESTAMPTZ, first_seen TIMESTAMPTZ, e_data JSONB) ON COMMIT DROP;\n  TRUNCATE _e_latest;\n\n  INSERT INTO _e_latest\n  SELECT DISTINCT ON (s.e_sorder_id)\n    s.e_sorder_id, s.e_sorder_number, s.e_status, s.e_print_status, s.e_quote_status, s.e_writer,\n    s.e_outside_salesperson, s.e_last_update_user, s.e_last_modified_date, s.row_created_at, s.e_data\n  FROM e_sorders s\n  WHERE ids IS NULL OR s.e_sorder_id = ANY (ids)\n  ORDER BY s.e_sorder_id, s.e_last_modified_date DESC;\n\n  INSERT INTO e_sorders_v2 AS o (\n    e_sorder_id, e_sorder_number, generation_id, status, print_status, quote_status, bill_to_id, ship_to_id,\n    ship_to_name, price_branch, ship_branch, writer, outside_salesperson, inside_salesperson, po_number, ship_via,\n    price_class, terms_code, customer_type, invoice_number, full_invoice_id, order_date, ship_date, required_date,\n    gl_date, process_date, sales_total, cogs_total, cost_total, tax_total, freight_out, total, balance_due,\n    ship_city, ship_state, last_update_user, last_modified, first_seen)\n  SELECT\n    l.e_sorder_id, l.e_sorder_number, (g->>'generationId')::int, l.e_status, l.e_print_status, l.e_quote_status,\n    NULLIF(g->>'billToId', ''), NULLIF(g->>'shipToId', ''), g->>'shipToName', g->>'priceBranch', g->>'shipBranch',\n    l.e_writer, NULLIF(l.e_outside_salesperson, ''), NULLIF(g->>'insideSalesperson', ''), g->>'poNumber',\n    g->>'shipVia', g->>'priceClass', g->>'termsCode',\n    NULLIF(array_to_string(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(g->'customerType') = 'array' THEN g->'customerType' ELSE '[]'::jsonb END)), ';'), ''),\n    (g->>'invoiceNumber')::int, g->>'fullInvoiceID',\n    NULLIF(g->>'orderDate', '')::date, NULLIF(g->>'shipDate', '')::date, NULLIF(g->>'requiredDate', '')::date,\n    NULLIF(g->>'glDate', '')::date, NULLIF(g->>'processDate', '')::date,\n    (g->'salesTotal'->>'value')::numeric, (g->'cogsTotal'->>'value')::numeric, (g->'costTotal'->>'value')::numeric,\n    (g->'taxTotal'->>'value')::numeric, (g->'freightOutBillable'->>'value')::numeric, (g->'total'->>'value')::numeric,\n    (g->'balanceDue'->>'value')::numeric, g->>'shippingCity', g->>'shippingState',\n    l.e_last_update_user, l.e_last_modified_date, l.first_seen\n  FROM _e_latest l\n  CROSS JOIN LATERAL (SELECT l.e_data->'generations'->0 AS g) x\n  ON CONFLICT (e_sorder_id) DO UPDATE SET\n    e_sorder_number = EXCLUDED.e_sorder_number, generation_id = EXCLUDED.generation_id, status = EXCLUDED.status,\n    print_status = EXCLUDED.print_status, quote_status = EXCLUDED.quote_status, bill_to_id = EXCLUDED.bill_to_id,\n    ship_to_id = EXCLUDED.ship_to_id, ship_to_name = EXCLUDED.ship_to_name, price_branch = EXCLUDED.price_branch,\n    ship_branch = EXCLUDED.ship_branch, writer = EXCLUDED.writer, outside_salesperson = EXCLUDED.outside_salesperson,\n    inside_salesperson = EXCLUDED.inside_salesperson, po_number = EXCLUDED.po_number, ship_via = EXCLUDED.ship_via,\n    price_class = EXCLUDED.price_class, terms_code = EXCLUDED.terms_code, customer_type = EXCLUDED.customer_type,\n    invoice_number = EXCLUDED.invoice_number, full_invoice_id = EXCLUDED.full_invoice_id,\n    order_date = EXCLUDED.order_date, ship_date = EXCLUDED.ship_date, required_date = EXCLUDED.required_date,\n    gl_date = EXCLUDED.gl_date, process_date = EXCLUDED.process_date, sales_total = EXCLUDED.sales_total,\n    cogs_total = EXCLUDED.cogs_total, cost_total = EXCLUDED.cost_total, tax_total = EXCLUDED.tax_total,\n    freight_out = EXCLUDED.freight_out, total = EXCLUDED.total, balance_due = EXCLUDED.balance_due,\n    ship_city = EXCLUDED.ship_city, ship_state = EXCLUDED.ship_state, last_update_user = EXCLUDED.last_update_user,\n    last_modified = EXCLUDED.last_modified, first_seen = EXCLUDED.first_seen;\n  GET DIAGNOSTICS n = ROW_COUNT;\n\n  DELETE FROM e_sorder_lines d USING _e_latest l WHERE d.e_sorder_id = l.e_sorder_id;\n\n  INSERT INTO e_sorder_lines (e_sorder_id, line_id, product_id, description, line_status, order_qty, stock_qty,\n    nonstock_qty, uom, price, original_price, cost, cogs, ext_price, ext_cogs)\n  SELECT DISTINCT ON (l.e_sorder_id, (ln->>'lineId')::int)\n    l.e_sorder_id, (ln->>'lineId')::int, NULLIF(ln->>'productId', '')::bigint, ln->>'productDecription',\n    ln->>'status', (ln->>'orderQty')::numeric, (lg->>'stockQty')::numeric, (lg->>'nonstockQty')::numeric,\n    ln->>'displayUom', (lg->'price'->>'value')::numeric, (lg->'originalPrice'->>'value')::numeric,\n    (lg->'cost'->>'value')::numeric, (lg->'cogs'->>'value')::numeric,\n    round((lg->'price'->>'value')::numeric * (coalesce((lg->>'stockQty')::numeric, 0) + coalesce((lg->>'nonstockQty')::numeric, 0)), 2),\n    round((lg->'cogs'->>'value')::numeric * (coalesce((lg->>'stockQty')::numeric, 0) + coalesce((lg->>'nonstockQty')::numeric, 0)), 2)\n  FROM _e_latest l\n  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.e_data->'lines') = 'array' THEN l.e_data->'lines' ELSE '[]'::jsonb END) ln\n  CROSS JOIN LATERAL (SELECT ln->'generations'->0 AS lg) y\n  WHERE ln ? 'lineId';\n\n  RETURN n;\nEND;\n$$ LANGUAGE plpgsql;\n\n-- Keep e_sorders_v2 / e_sorder_lines current on every e_sorders write.\n-- Never fails the write: any error becomes a WARNING, so the HubSpot deal sync is never blocked.\nCREATE OR REPLACE FUNCTION e_sorders_after_write()\nRETURNS TRIGGER AS $$\nBEGIN\n  BEGIN\n    PERFORM e_refresh_current(ARRAY[NEW.e_sorder_id]);\n  EXCEPTION WHEN OTHERS THEN\n    RAISE WARNING 'e_refresh_current(%) failed: %', NEW.e_sorder_id, SQLERRM;\n  END;\n  RETURN NULL;\nEND;\n$$ LANGUAGE plpgsql;\n\n-- The trigger on e_sorders itself is created by the separate \"enable live\" action.\n\n-- Initial fill (every generation).\nSELECT e_refresh_current(NULL) AS orders_refreshed,\n  (SELECT count(*) FROM e_sorders_v2) AS e_sorders_v2,\n  (SELECT count(*) FROM e_sorder_lines) AS e_sorder_lines;\n",
+        "options": {
+          "connectionTimeout": 60
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "name": "enable live trigger",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        400
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Keeps e_sorders_v2 / e_sorder_lines current on every e_sorders write (from Update HS Deal from Eclipse).\n-- e_sorders_after_write() turns any error into a WARNING, so the insert never fails.\n-- To turn it off: DROP TRIGGER IF EXISTS trg_e_sorders_after_write ON e_sorders;\nDROP TRIGGER IF EXISTS trg_e_sorders_after_write ON e_sorders;\nCREATE TRIGGER trg_e_sorders_after_write AFTER INSERT OR UPDATE ON e_sorders\nFOR EACH ROW EXECUTE FUNCTION e_sorders_after_write();\n\n-- Catch up on anything written since the last setup run.\nSELECT\n  e_refresh_current(ARRAY(SELECT DISTINCT e_sorder_id FROM e_sorders WHERE row_updated_at > now() - interval '2 hours')) AS caught_up,\n  (SELECT tgname FROM pg_trigger WHERE tgname = 'trg_e_sorders_after_write') AS trigger_name;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "name": "missing product ids",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        600
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Product ids on order lines that are not in e_products yet (one row, comma-separated).\nSELECT count(DISTINCT l.product_id) AS n,\n  string_agg(DISTINCT l.product_id::text, ',') AS ids\nFROM e_sorder_lines l\nWHERE l.product_id IS NOT NULL\n  AND NOT EXISTS (SELECT 1 FROM e_products p WHERE p.product_id = l.product_id);",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "name": "any missing?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($json.n) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Eclipse: get products",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        600
+      ],
+      "parameters": {
+        "resource": "product",
+        "operation": "getMany",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "pageSize": 200,
+        "fieldsFilterMode": "selected",
+        "fieldsToInclude": "productId,buyLineId,priceLineId,description,productGlType",
+        "additionalOptions": {
+          "id": "={{ $json.ids }}"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "eclipse"
+        }
+      }
+    },
+    {
+      "name": "products to rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        600
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Eclipse product Get Many output -> one JSON string of e_products rows.\n// Over 200 ids the node returns { countItems, results } per chunk; otherwise one item with results.\n// Ids Eclipse does not return are stored with a blank GL type (counts as revenue, like HubSpot's\n// formula for a blank e_product_gl_type) so the hourly run does not ask for them again.\nconst rows = [];\nconst seen = new Set();\nfor (const item of $input.all()) {\n  const results = Array.isArray(item.json.results) ? item.json.results : [];\n  for (const p of results) {\n    const id = Number(p.id ?? p.productId);\n    if (!Number.isFinite(id) || seen.has(id)) continue;\n    seen.add(id);\n    rows.push({\n      product_id: id,\n      gl_type: p.productGlType == null ? null : String(p.productGlType).trim(),\n      buy_line_id: p.buyLineId == null ? null : String(p.buyLineId),\n      price_line_id: p.priceLineId == null ? null : String(p.priceLineId),\n      description: p.description == null ? null : String(p.description),\n    });\n  }\n}\nconst asked = String($('missing product ids').first().json.ids || '').split(',').map(Number).filter(Number.isFinite);\nlet notFound = 0;\nfor (const id of asked) {\n  if (seen.has(id)) continue;\n  seen.add(id);\n  notFound++;\n  rows.push({ product_id: id, gl_type: null, buy_line_id: null, price_line_id: null, description: '(not returned by Eclipse)' });\n}\nconst json = JSON.stringify(rows);\nif (json.includes('$e_rows$')) throw new Error('product text contains the SQL quote tag');\nreturn {\n  \"count\": rows.length,\n  \"not_found\": notFound,\n  \"rows\": json\n};"
+      }
+    },
+    {
+      "name": "upsert e_products",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1540,
+        600
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=-- Upsert products from Eclipse (rows JSON from the Code node, dollar-quoted).\nINSERT INTO e_products AS p (product_id, gl_type, buy_line_id, price_line_id, description)\nSELECT r.product_id, r.gl_type, r.buy_line_id, r.price_line_id, r.description\nFROM jsonb_to_recordset($e_rows${{ $json.rows }}$e_rows$::jsonb)\n  AS r(product_id BIGINT, gl_type TEXT, buy_line_id TEXT, price_line_id TEXT, description TEXT)\nON CONFLICT (product_id) DO UPDATE SET\n  gl_type = EXCLUDED.gl_type, buy_line_id = EXCLUDED.buy_line_id,\n  price_line_id = EXCLUDED.price_line_id, description = EXCLUDED.description;\nSELECT count(*) AS e_products FROM e_products;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "name": "views and check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1760,
+        600
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- GL type buckets and per-order amounts. Safe to re-run (CREATE OR REPLACE only).\n-- non_revenue: the 30 GL types in HubSpot's line item property \"Exclude from Revenue by GL Type\"\n-- (contains(\";4;5;...;1530;\", \";\" + e_product_gl_type + \";\")). Everything else is revenue.\n-- Revenue buckets (user, 2026-11-26): parts = lppt, ftpt, otpt; equipment = lphe, fthe, othe;\n-- tanks = fttk; trailers = trlr; other_revenue = any other GL type, a blank one, or a line with no product.\nCREATE OR REPLACE FUNCTION e_gl_bucket(gl TEXT)\nRETURNS TEXT LANGUAGE sql IMMUTABLE AS $$\n  SELECT CASE\n    WHEN btrim(coalesce(gl, '')) = ANY (ARRAY['4','5','25','53','60','61','62','112','113','114','151','223','235','292',\n      '299','309','328','551','616','623','630','690','784','830','940','976','1011','1518','1526','1530']) THEN 'non_revenue'\n    WHEN lower(btrim(coalesce(gl, ''))) IN ('lppt', 'ftpt', 'otpt') THEN 'parts'\n    WHEN lower(btrim(coalesce(gl, ''))) IN ('lphe', 'fthe', 'othe') THEN 'equipment'\n    WHEN lower(btrim(coalesce(gl, ''))) = 'fttk' THEN 'tanks'\n    WHEN lower(btrim(coalesce(gl, ''))) = 'trlr' THEN 'trailers'\n    ELSE 'other_revenue'\n  END\n$$;\n\n-- One row per line with its bucket. 'unknown' = product not in e_products yet (the products step fills it).\nCREATE OR REPLACE VIEW v_e_lines_bucketed AS\nSELECT l.*, p.gl_type,\n  CASE WHEN l.product_id IS NULL THEN 'other_revenue'\n       WHEN p.product_id IS NULL THEN 'unknown'\n       ELSE e_gl_bucket(p.gl_type) END AS bucket\nFROM e_sorder_lines l\nLEFT JOIN e_products p ON p.product_id = l.product_id;\n\n-- One row per generation: header fields plus amounts by bucket (line ext_price, no tax, no freight).\n-- revenue_total = everything except non_revenue (same as HubSpot \"Amount excl non-rev GLs\").\nCREATE OR REPLACE VIEW v_e_order_amounts AS\nSELECT o.e_sorder_id, o.e_sorder_number, o.generation_id, o.status, o.bill_to_id, o.ship_to_id, o.ship_to_name,\n  o.outside_salesperson, o.writer, o.price_branch, o.ship_branch, o.customer_type,\n  o.order_date, o.ship_date, o.gl_date, o.invoice_number, o.full_invoice_id,\n  o.sales_total, o.cogs_total,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket <> 'non_revenue'), 0) AS revenue_total,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'parts'), 0)         AS parts,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'equipment'), 0)     AS equipment,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'tanks'), 0)         AS tanks,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'trailers'), 0)      AS trailers,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'other_revenue'), 0) AS other_revenue,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'non_revenue'), 0)   AS non_revenue,\n  coalesce(sum(b.ext_price) FILTER (WHERE b.bucket = 'unknown'), 0)       AS unknown,\n  coalesce(sum(b.ext_cogs) FILTER (WHERE b.bucket <> 'non_revenue'), 0)   AS revenue_cogs,\n  o.last_modified\nFROM e_sorders_v2 o\nLEFT JOIN v_e_lines_bucketed b ON b.e_sorder_id = o.e_sorder_id\nGROUP BY o.e_sorder_id;\n\n-- Check (read-only).\nSELECT\n  (SELECT count(*) FROM e_products) AS e_products,\n  (SELECT json_object_agg(coalesce(gl_type, '(blank)'), n ORDER BY n DESC) FROM (SELECT gl_type, count(*) n FROM e_products GROUP BY gl_type ORDER BY n DESC LIMIT 40) g) AS products_by_gl_type,\n  (SELECT count(*) FROM v_e_lines_bucketed WHERE bucket = 'unknown') AS unknown_lines,\n  (SELECT json_build_object(\n     'orders', count(*), 'sales_total', round(sum(sales_total), 2), 'revenue_total', round(sum(revenue_total), 2),\n     'parts', round(sum(parts), 2), 'equipment', round(sum(equipment), 2), 'tanks', round(sum(tanks), 2),\n     'trailers', round(sum(trailers), 2), 'other_revenue', round(sum(other_revenue), 2),\n     'non_revenue', round(sum(non_revenue), 2), 'unknown', round(sum(unknown), 2))\n   FROM v_e_order_amounts WHERE status = 'Invoice' AND ship_date >= '2026-10-01') AS invoiced_since_oct1,\n  (SELECT json_agg(x) FROM (SELECT e_sorder_id, sales_total, revenue_total, non_revenue FROM v_e_order_amounts\n     WHERE non_revenue <> 0 AND order_date >= '2026-11-01' ORDER BY abs(non_revenue) DESC LIMIT 8) x) AS samples_with_non_revenue;\n",
+        "options": {}
+      },
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "name": "Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        400,
+        600
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1,
+              "triggerAtMinute": 17
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "rename to e_sorders_v2",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        800
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- One-off (2026-11-26, user): rename e_orders to e_sorders_v2. Safe to re-run: does nothing once renamed.\n-- One transaction, so the live trigger on e_sorders never sees a half-renamed state.\nDO $mig$\nBEGIN\n  IF to_regclass('public.e_orders') IS NOT NULL AND to_regclass('public.e_sorders_v2') IS NULL THEN\n    ALTER TABLE e_orders RENAME TO e_sorders_v2;\n    ALTER INDEX IF EXISTS e_orders_pkey RENAME TO e_sorders_v2_pkey;\n    ALTER INDEX IF EXISTS e_orders_bill_to_idx RENAME TO e_sorders_v2_bill_to_idx;\n    ALTER INDEX IF EXISTS e_orders_order_date_idx RENAME TO e_sorders_v2_order_date_idx;\n    ALTER INDEX IF EXISTS e_orders_gl_date_idx RENAME TO e_sorders_v2_gl_date_idx;\n    ALTER INDEX IF EXISTS e_orders_status_idx RENAME TO e_sorders_v2_status_idx;\n    ALTER INDEX IF EXISTS e_orders_outside_idx RENAME TO e_sorders_v2_outside_idx;\n    ALTER TRIGGER trg_e_orders_row_updated_at ON e_sorders_v2 RENAME TO trg_e_sorders_v2_row_updated_at;\n  END IF;\nEND\n$mig$;\n\n-- Rebuild e_sorders_v2 / e_sorder_lines from the latest e_sorders version.\n-- ids NULL = every generation (initial fill); otherwise just those ids.\nCREATE OR REPLACE FUNCTION e_refresh_current(ids TEXT[])\nRETURNS INTEGER AS $$\nDECLARE n INTEGER;\nBEGIN\n  CREATE TEMP TABLE IF NOT EXISTS _e_latest (e_sorder_id TEXT PRIMARY KEY, e_sorder_number TEXT, e_status TEXT,\n    e_print_status TEXT, e_quote_status TEXT, e_writer TEXT, e_outside_salesperson TEXT, e_last_update_user TEXT,\n    e_last_modified_date TIMESTAMPTZ, first_seen TIMESTAMPTZ, e_data JSONB) ON COMMIT DROP;\n  TRUNCATE _e_latest;\n\n  INSERT INTO _e_latest\n  SELECT DISTINCT ON (s.e_sorder_id)\n    s.e_sorder_id, s.e_sorder_number, s.e_status, s.e_print_status, s.e_quote_status, s.e_writer,\n    s.e_outside_salesperson, s.e_last_update_user, s.e_last_modified_date, s.row_created_at, s.e_data\n  FROM e_sorders s\n  WHERE ids IS NULL OR s.e_sorder_id = ANY (ids)\n  ORDER BY s.e_sorder_id, s.e_last_modified_date DESC;\n\n  INSERT INTO e_sorders_v2 AS o (\n    e_sorder_id, e_sorder_number, generation_id, status, print_status, quote_status, bill_to_id, ship_to_id,\n    ship_to_name, price_branch, ship_branch, writer, outside_salesperson, inside_salesperson, po_number, ship_via,\n    price_class, terms_code, customer_type, invoice_number, full_invoice_id, order_date, ship_date, required_date,\n    gl_date, process_date, sales_total, cogs_total, cost_total, tax_total, freight_out, total, balance_due,\n    ship_city, ship_state, last_update_user, last_modified, first_seen)\n  SELECT\n    l.e_sorder_id, l.e_sorder_number, (g->>'generationId')::int, l.e_status, l.e_print_status, l.e_quote_status,\n    NULLIF(g->>'billToId', ''), NULLIF(g->>'shipToId', ''), g->>'shipToName', g->>'priceBranch', g->>'shipBranch',\n    l.e_writer, NULLIF(l.e_outside_salesperson, ''), NULLIF(g->>'insideSalesperson', ''), g->>'poNumber',\n    g->>'shipVia', g->>'priceClass', g->>'termsCode',\n    NULLIF(array_to_string(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(g->'customerType') = 'array' THEN g->'customerType' ELSE '[]'::jsonb END)), ';'), ''),\n    (g->>'invoiceNumber')::int, g->>'fullInvoiceID',\n    NULLIF(g->>'orderDate', '')::date, NULLIF(g->>'shipDate', '')::date, NULLIF(g->>'requiredDate', '')::date,\n    NULLIF(g->>'glDate', '')::date, NULLIF(g->>'processDate', '')::date,\n    (g->'salesTotal'->>'value')::numeric, (g->'cogsTotal'->>'value')::numeric, (g->'costTotal'->>'value')::numeric,\n    (g->'taxTotal'->>'value')::numeric, (g->'freightOutBillable'->>'value')::numeric, (g->'total'->>'value')::numeric,\n    (g->'balanceDue'->>'value')::numeric, g->>'shippingCity', g->>'shippingState',\n    l.e_last_update_user, l.e_last_modified_date, l.first_seen\n  FROM _e_latest l\n  CROSS JOIN LATERAL (SELECT l.e_data->'generations'->0 AS g) x\n  ON CONFLICT (e_sorder_id) DO UPDATE SET\n    e_sorder_number = EXCLUDED.e_sorder_number, generation_id = EXCLUDED.generation_id, status = EXCLUDED.status,\n    print_status = EXCLUDED.print_status, quote_status = EXCLUDED.quote_status, bill_to_id = EXCLUDED.bill_to_id,\n    ship_to_id = EXCLUDED.ship_to_id, ship_to_name = EXCLUDED.ship_to_name, price_branch = EXCLUDED.price_branch,\n    ship_branch = EXCLUDED.ship_branch, writer = EXCLUDED.writer, outside_salesperson = EXCLUDED.outside_salesperson,\n    inside_salesperson = EXCLUDED.inside_salesperson, po_number = EXCLUDED.po_number, ship_via = EXCLUDED.ship_via,\n    price_class = EXCLUDED.price_class, terms_code = EXCLUDED.terms_code, customer_type = EXCLUDED.customer_type,\n    invoice_number = EXCLUDED.invoice_number, full_invoice_id = EXCLUDED.full_invoice_id,\n    order_date = EXCLUDED.order_date, ship_date = EXCLUDED.ship_date, required_date = EXCLUDED.required_date,\n    gl_date = EXCLUDED.gl_date, process_date = EXCLUDED.process_date, sales_total = EXCLUDED.sales_total,\n    cogs_total = EXCLUDED.cogs_total, cost_total = EXCLUDED.cost_total, tax_total = EXCLUDED.tax_total,\n    freight_out = EXCLUDED.freight_out, total = EXCLUDED.total, balance_due = EXCLUDED.balance_due,\n    ship_city = EXCLUDED.ship_city, ship_state = EXCLUDED.ship_state, last_update_user = EXCLUDED.last_update_user,\n    last_modified = EXCLUDED.last_modified, first_seen = EXCLUDED.first_seen;\n  GET DIAGNOSTICS n = ROW_COUNT;\n\n  DELETE FROM e_sorder_lines d USING _e_latest l WHERE d.e_sorder_id = l.e_sorder_id;\n\n  INSERT INTO e_sorder_lines (e_sorder_id, line_id, product_id, description, line_status, order_qty, stock_qty,\n    nonstock_qty, uom, price, original_price, cost, cogs, ext_price, ext_cogs)\n  SELECT DISTINCT ON (l.e_sorder_id, (ln->>'lineId')::int)\n    l.e_sorder_id, (ln->>'lineId')::int, NULLIF(ln->>'productId', '')::bigint, ln->>'productDecription',\n    ln->>'status', (ln->>'orderQty')::numeric, (lg->>'stockQty')::numeric, (lg->>'nonstockQty')::numeric,\n    ln->>'displayUom', (lg->'price'->>'value')::numeric, (lg->'originalPrice'->>'value')::numeric,\n    (lg->'cost'->>'value')::numeric, (lg->'cogs'->>'value')::numeric,\n    round((lg->'price'->>'value')::numeric * (coalesce((lg->>'stockQty')::numeric, 0) + coalesce((lg->>'nonstockQty')::numeric, 0)), 2),\n    round((lg->'cogs'->>'value')::numeric * (coalesce((lg->>'stockQty')::numeric, 0) + coalesce((lg->>'nonstockQty')::numeric, 0)), 2)\n  FROM _e_latest l\n  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.e_data->'lines') = 'array' THEN l.e_data->'lines' ELSE '[]'::jsonb END) ln\n  CROSS JOIN LATERAL (SELECT ln->'generations'->0 AS lg) y\n  WHERE ln ? 'lineId';\n\n  RETURN n;\nEND;\n$$ LANGUAGE plpgsql;\n\n\nSELECT\n  to_regclass('public.e_orders') AS old_name_exists,\n  to_regclass('public.e_sorders_v2') AS new_table,\n  (SELECT count(*) FROM e_sorders_v2) AS rows,\n  (SELECT string_agg(indexname, ', ' ORDER BY indexname) FROM pg_indexes WHERE tablename = 'e_sorders_v2') AS indexes,\n  (SELECT string_agg(tgname, ', ') FROM pg_trigger WHERE tgrelid = 'e_sorders_v2'::regclass AND NOT tgisinternal) AS triggers,\n  position('e_sorders_v2' in pg_get_functiondef('e_refresh_current(text[])'::regprocedure)) > 0 AS function_uses_new_name,\n  position('v2' in pg_get_viewdef('v_e_order_amounts')) > 0 AS view_follows;\n",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run": {
+      "main": [
+        [
+          {
+            "node": "Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "inspect e_sorders",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Eclipse: get invoiced order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "setup tables",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "enable live trigger",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "missing product ids",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "rename to e_sorders_v2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "missing product ids": {
+      "main": [
+        [
+          {
+            "node": "any missing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "any missing?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get products": {
+      "main": [
+        [
+          {
+            "node": "products to rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "products to rows": {
+      "main": [
+        [
+          {
+            "node": "upsert e_products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "upsert e_products": {
+      "main": [
+        [
+          {
+            "node": "views and check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hourly": {
+      "main": [
+        [
+          {
+            "node": "missing product ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "46Nq6SF5h75qB1RN"
+  }
+}

@@ -19,9 +19,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=Lexend+Deca:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="../styles.css">
+  <script src="../rail.js"></script>
+  <script src="../dropdown.js"></script>
   <script src="../app.js" defer></script>
 </head>
 <body>
+  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). -->
+  <script>window.FbRail && FbRail.mount({ current: "new-customer", base: "../" });</script>
   <!--
     New customer (bill-to, ship-to or both) or a new ship-to on an existing
     bill-to (?e_bill_to_id=60622). Same app.js as order placement; it boots

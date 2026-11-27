@@ -1,0 +1,396 @@
+{
+  "name": "e-order-placement: admin user update",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "e-order-placement/admin/user-update",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "authentication": "jwtAuth"
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "984937ec-0278-509f-9057-4250f64e05a3",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      },
+      "id": "27532f1c-ce5f-59c4-b7c2-daf60716a624"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Admins who may read and change HubSpot user settings (Eclipse user ids,\n// upper case). Keep in step with ADMIN_USERS in docs/order-placement/app.js.\nconst ADMINS = ['BECCHR'];\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst h = item.headers || {};\nconst m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);\nif (!m) return [{ json: { ok: false, statusCode: 401, body: { error: 'No session token.' } } }];\nreturn [{ json: { ok: true, token: m[1], ADMINS, HUB_ID, query: item.query || {}, reqBody: item.body || {} } }];\n"
+      },
+      "name": "Read token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "247444fc-597b-5812-b313-502ac3d61e0d"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "95444be2-3e59-5abf-a076-201eb0153dcc",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has token?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "4cef0787-2ba7-5879-9a0f-f614c4a3481b"
+    },
+    {
+      "parameters": {
+        "operation": "verify",
+        "token": "={{ $json.token }}",
+        "options": {
+          "algorithm": "HS256"
+        }
+      },
+      "name": "Verify session",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "df275d1b-1373-5576-bda3-d130a874f62a"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The JWT node checked the signature and expiry with the session secret.\nconst cfg = $('Read token').first().json;\nconst r = $input.first().json;\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nif (r.error) return deny(401, 'Session is not valid. Sign in again.');\nconst c = r.payload || r;\nif (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nconst me = String(c.e_user_id || '').trim().toUpperCase();\nif (!cfg.ADMINS.includes(me)) return deny(403, 'Only admins can manage users.');\nreturn [{ json: { ok: true, admin: me } }];\n"
+      },
+      "name": "Check admin",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "1c3701c3-e795-548b-9ba8-aff414b5e1cf"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "aee1cd39-c786-573b-a582-750a95f71839",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Admin?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "8d5d724a-b270-55f1-b18f-759268d046e9"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Body: { hs_user_id, properties: { <name>: <value>, ... } }. Only the\n// properties below can be written; e_user_all_territories may be an array\n// (joined with ';'). Values are trimmed; '' clears the property. The\n// Eclipse ID (e_user_id) is read-only (2026-11-26, on request): it is what\n// sign-in matches a rep on, so it is refused here.\nconst PROPS = [\"e_user_default_sales_source_id\", \"e_user_default_territory\", \"e_user_all_territories\", \"e_user_default_branch\", \"maximum_price_decrease\", \"branch_region\"];\nconst b = $('Read token').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst id = String(b.hs_user_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_user_id.');\nconst inProps = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst out = {};\nfor (const k of Object.keys(inProps)) {\n  if (!PROPS.includes(k)) return bad('Property ' + k + ' cannot be changed here.');\n  let v = inProps[k];\n  if (Array.isArray(v)) v = v.map((x) => String(x).trim()).filter((x, i, a) => x && a.indexOf(x) === i).join(';');\n  v = v == null ? '' : String(v).trim();\n  if (v.length > 500) return bad('Value for ' + k + ' is too long.');\n  out[k] = v;\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, update: JSON.stringify(out), changed: Object.keys(out) } }];\n"
+      },
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -200
+      ],
+      "id": "02ad7705-b013-5dcd-9fa6-cafd531bfdf3"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "99d94edd-4a43-515b-8d2b-b3de1f7aa853",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -200
+      ],
+      "id": "ce007b12-2eda-5829-a76a-93cbd1832795"
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "users",
+        "operation": "update",
+        "idProperty": "userId",
+        "objectId": "={{ $json.id }}",
+        "updateInputMode": "json",
+        "updateJson": "={{ $json.update }}"
+      },
+      "name": "HubSpot: update user",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        -300
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "3c73a4a7-9bd8-58b5-88bc-4036b5da7cc1"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot did not save the user: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst user = { hs_user_id: s(r.id || v.id) };\nfor (const k of v.changed) {\n  user[k] = k === 'e_user_all_territories'\n    ? s(p[k]).split(';').map((x) => x.trim()).filter(Boolean)\n    : s(p[k]).trim();\n}\nreturn [{ json: { statusCode: 200, body: { success: true, user } } }];\n"
+      },
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -300
+      ],
+      "id": "146836a5-5b81-59d3-97c5-8a881eb0faaa"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "4cb4fe57-3f3c-53d3-aff6-e13b5fea67dc"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Read token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read token": {
+      "main": [
+        [
+          {
+            "node": "Has token?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has token?": {
+      "main": [
+        [
+          {
+            "node": "Verify session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify session": {
+      "main": [
+        [
+          {
+            "node": "Check admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check admin": {
+      "main": [
+        [
+          {
+            "node": "Admin?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Admin?": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: update user",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: update user": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": false
+}

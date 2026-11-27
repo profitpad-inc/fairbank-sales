@@ -2,240 +2,68 @@
    Fairbank: Outlook Sync
    Styles for index.html. Rules are scoped to
    .fairbank-outlook-module (the page wrapper) with fom- classes.
+   Look and feel shared with order placement (2026-11-26, on request):
+   ../order-placement/styles.css loads first and gives the colour tokens
+   (dark navy / gold and the light HubSpot look, html[data-theme]), the
+   left rail, .fop-btn / .fop-tab / .fop-kicker / .fop-h1 and Lexend
+   Deca in sentence case (the wrapper is also .fop-app). The rules below
+   only use those tokens, so every colour follows the theme.
    ============================================================ */
 
-/* ── Page ── */
-body {
-  margin: 0;
-  background: linear-gradient(to bottom right, #081529, #003057);
-  min-height: 100vh;
-}
-
-/* ── Page header (same bar as order placement) ──
-   #333 bar built by initHeader() in index.js: Fairbank mark left, the
-   user menu (name; opens email, Eclipse ID and Sign out) right. Sticky;
-   on phones index.js adds --hidden while scrolling down and drops it on
-   any scroll up. It replaces auth.js's sign-in chip on this page. */
-#fb-user-chip { display: none !important; }
-.fom-header,
-.fom-header * {
-  box-sizing: border-box;
-  font-family: 'Lexend Deca', sans-serif;
-}
-.fom-header {
-  position: sticky; top: 0; z-index: 60;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  height: 40px; padding: 0 20px;
-  font-size: 15px; font-weight: 500; color: #f2f2f2; background: #333333;
-  transition: transform .2s ease;
-}
-.fom-header__logo { display: flex; align-items: center; flex: none; }
-.fom-header__logo img { display: block; height: 24px; width: auto; }
-.fom-umenu { position: relative; min-width: 0; }
-.fom-umenu__btn {
-  display: flex; align-items: center; gap: 8px; max-width: 100%; height: 30px; padding: 0 12px 0 14px;
-  font: inherit; color: #ffffff; background: rgba(255, 255, 255, .1); border: 0; border-radius: 999px; cursor: pointer;
-}
-.fom-umenu__btn:hover, .fom-umenu__btn[aria-expanded="true"] { background: rgba(255, 255, 255, .18); }
-.fom-umenu__name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fom-umenu__caret { flex: none; width: 10px; height: 6px; }
-.fom-umenu__name--first { display: none; }
-.fom-umenu__panel {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 70; width: max-content; min-width: 140px;
-  color: #f2f2f2; background: #333333; border: 1px solid #555555; border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .35); overflow: hidden;
-}
-.fom-umenu__panel[hidden] { display: none; }
-.fom-umenu__row { padding: 12px 16px; white-space: nowrap; border-bottom: 1px solid #555555; }
-.fom-umenu__lbl { display: block; margin-bottom: 2px; font-size: 13px; color: #b5b5b5; }
-.fom-umenu__out {
-  display: block; width: 100%; padding: 12px 16px; text-align: left;
-  font: inherit; color: #ffffff; background: none; border: 0; cursor: pointer;
-}
-.fom-umenu__out:hover,
-.fom-umenu__link:hover { background: rgba(255, 255, 255, .08); }
-/* Feedback row (opens the n8n form in a new tab), above Sign out. */
-.fom-umenu__link {
-  display: block; padding: 12px 16px; color: #ffffff; text-decoration: none; border-bottom: 1px solid #555555;
-}
-.fom-header :focus-visible { outline: 2px solid #ffffff; outline-offset: 3px; border-radius: 3px; }
-@media (max-width: 767px) {
-  .fom-header { padding: 0 12px; gap: 10px; font-size: 14px; }
-  .fom-header--hidden { transform: translateY(-100%); }
-  /* Narrow screens: first name only, still shortened with an ellipsis. */
-  .fom-umenu__btn { padding: 0 10px 0 12px; gap: 6px; }
-  .fom-umenu__name--full { display: none; }
-  .fom-umenu__name--first { display: inline; }
-}
-
-/* ── CSS custom properties (scoped, cascade to all descendants) ── */
+/* ── Tokens: aliases onto order placement's ── */
 .fairbank-outlook-module {
-  --navy:      #0e2245;
-  --navy-mid:  #162f5e;
-  --navy-dark: #091529;
-  --gold:      #c8962a;
-  --gold-lt:   #e0aa38;
-  --gold-dim:  #a87a1e;
-  --white:     #ffffff;
-  --off-white: #f0f4fa;
-  --muted:     #8fa4c2;
-  --border:    rgba(200, 150, 42, 0.25);
-  --card-bg:   rgba(22, 47, 94, 0.55);
-  --row-even:  rgba(255, 255, 255, 0.04);
-  --row-hover: rgba(200, 150, 42, 0.08);
-  --success:   #3ecf8e;
-  --error:     #ff5f5f;
+  --off-white:   var(--text);
+  --gold-dim:    var(--gold);
+  --row-even:    var(--alt-row);
+  --series-sent: #4a8ad8;   /* validated pair vs card surface (dark) */
+  --series-recv: #bc8a1f;
+}
+html[data-theme="light"] .fairbank-outlook-module {
+  --series-sent: #2f6fb5;
+  --series-recv: #b07d12;
 }
 
-/* ── Box-sizing reset scoped to module ── */
-.fairbank-outlook-module *,
-.fairbank-outlook-module *::before,
-.fairbank-outlook-module *::after {
+/* ── Reset scoped to module, zero specificity (:where) so the shared
+   .fop-btn / .fop-tab / .fop-h1 padding and margins still apply ── */
+:where(.fairbank-outlook-module) *,
+:where(.fairbank-outlook-module) *::before,
+:where(.fairbank-outlook-module) *::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
 }
 
-/* ── Module wrapper: full-height sidebar + main ── */
-.fairbank-outlook-module {
-  position: relative;
-  font-family: 'Lexend Deca', sans-serif;
-  color: var(--white);
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  min-height: calc(100vh - 40px);
+/* ── Module wrapper ── */
+.fairbank-outlook-module.fop-app {
+  padding: 0;
+  color: var(--text);
 }
 
-/* ── Sidebar ── */
-.fairbank-outlook-module .fom-sidebar {
-  position: sticky;
-  top: 40px;
-  align-self: start;
-  height: calc(100vh - 40px);
-  display: flex;
-  flex-direction: column;
-  padding: 22px 14px;
-  background: rgba(6, 17, 31, 0.85);
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-/* Brand block: logo mark + two-line name */
-.fairbank-outlook-module .fom-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 8px 26px;
-}
-
-.fairbank-outlook-module .fom-logo {
-  width: 38px;
-  height: 38px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--gold) 0%, var(--gold-lt) 100%);
-  color: var(--navy-dark);
-  box-shadow: 0 4px 14px rgba(200, 150, 42, 0.25);
-}
-
-.fairbank-outlook-module .fom-logo svg {
-  width: 20px;
-  height: 20px;
-}
-
-.fairbank-outlook-module .fom-brand-text {
+/* ── Main area: order placement's page width and padding ── */
+.fairbank-outlook-module .fom-main {
   min-width: 0;
-}
-
-.fairbank-outlook-module .fom-brand-name {
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--white);
-}
-
-.fairbank-outlook-module .fom-brand-sub {
-  font-size: 15px;
-  line-height: 1.3;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Nav */
-.fairbank-outlook-module .fom-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.fairbank-outlook-module .fom-nav-btn {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 9px 12px;
-  background: none;
-  border: none;
-  border-radius: 8px;
-  color: rgba(240, 244, 250, 0.82);
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 16px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
   position: relative;
-  overflow: hidden;
-  transition: background 0.15s, color 0.15s;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 16px 96px;
 }
 
-.fairbank-outlook-module .fom-nav-btn svg {
-  width: 19px;
-  height: 19px;
-  flex-shrink: 0;
-  color: var(--muted);
-  transition: color 0.15s;
+/* Page title and tab strip (order placement's .fop-top / .fop-switch). */
+.fairbank-outlook-module .fom-top { margin-bottom: 14px; }
+.fairbank-outlook-module .fom-switch { margin-bottom: 20px; }
+.fairbank-outlook-module .fom-switch .fop-tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-bottom: -1px; border-radius: 6px 6px 0 0;
 }
-
-.fairbank-outlook-module .fom-nav-btn:hover {
-  color: var(--white);
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.fairbank-outlook-module .fom-nav-btn:hover svg {
-  color: var(--off-white);
-}
-
-.fairbank-outlook-module .fom-nav-btn.active {
-  color: var(--white);
-  background: var(--navy-mid);
-}
-
-.fairbank-outlook-module .fom-nav-btn.active svg {
-  color: var(--gold-lt);
-}
-
-/* Accent bar on the left edge of the active pill */
-.fairbank-outlook-module .fom-nav-btn.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--gold);
-}
-
-.fairbank-outlook-module .fom-nav-btn:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px rgba(200, 150, 42, 0.5);
-}
+/* Phones: order placement hides the strip's right end (its order pages
+   repeat those buttons elsewhere); here it holds Refresh / Reload, so keep it. */
+.fairbank-outlook-module .fom-switch > .fop-switch__end { display: flex; }
+.fairbank-outlook-module .fom-ghost-btn svg { width: 15px; height: 15px; flex: none; }
+.fairbank-outlook-module .fom-ghost-btn.spinning svg { animation: fbi-spin 0.8s linear infinite; }
+/* Only the open tab's Refresh / Reload (setTab() sets data-tab). */
+.fairbank-outlook-module .fom-main[data-tab="settings"] .fom-refresh-dashboard,
+.fairbank-outlook-module .fom-main[data-tab="dashboard"] .fom-refresh-settings { display: none; }
 
 .fairbank-outlook-module .fom-dirty-dot {
   display: none;
@@ -243,21 +71,11 @@ body {
   height: 8px;
   border-radius: 50%;
   background: var(--gold);
-  margin-left: auto;
   box-shadow: 0 0 0 3px rgba(200, 150, 42, 0.2);
 }
 
 .fairbank-outlook-module .fom-dirty-dot.show {
-  display: block;
-}
-
-/* ── Main area ── */
-.fairbank-outlook-module .fom-main {
-  min-width: 0;
-  position: relative;
-  width: 100%;
-  max-width: 1040px;
-  padding: 36px 40px 60px;
+  display: inline-block;
 }
 
 .fairbank-outlook-module .fom-panel {
@@ -269,29 +87,12 @@ body {
   animation: fbi-fade-up 0.3s ease both;
 }
 
-.fairbank-outlook-module .fom-panel-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 28px;
-}
-
-/* ── Page title / H1 ── */
-.fairbank-outlook-module .page-title {
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--gold);
-  margin-bottom: 8px;
-}
-
-.fairbank-outlook-module h1 {
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--white);
+/* Raw JSON and the note's code keep a monospace font (the shared type
+   rule sets Lexend Deca on everything inside .fop-app). */
+html .fairbank-outlook-module .fom-code,
+html .fairbank-outlook-module .fom-code *,
+html .fairbank-outlook-module .fom-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
 }
 
 /* ── Cards ── */
@@ -300,12 +101,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0 0 20px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow:
-    0 4px 32px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   overflow: hidden;
 }
 
@@ -315,15 +111,15 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 20px;
-  background: rgba(200, 150, 42, 0.1);
-  border-bottom: 1px solid var(--border);
+  background: var(--surface-head);
+  border-bottom: 1px solid var(--line);
 }
 
 .fairbank-outlook-module .fom-card-head > span:first-child {
   font-family: 'Lexend Deca', sans-serif;
   font-size: 18px;
   font-weight: 600;
-  color: var(--gold-lt);
+  color: var(--white);
 }
 
 .fairbank-outlook-module .fom-card-meta {
@@ -337,8 +133,9 @@ body {
   font-family: 'Lexend Deca', sans-serif;
   font-size: 13px;
   font-weight: 600;
-  color: var(--navy-dark);
-  background: var(--gold);
+  color: var(--text);
+  background: rgba(143, 164, 194, 0.12);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 1px 8px;
   min-width: 26px;
@@ -363,7 +160,7 @@ body {
   font-family: 'Lexend Deca', sans-serif;
   font-size: 14px;
   font-weight: 600;
-  color: var(--gold-lt);
+  color: var(--white);
   margin: 10px 0 6px;
 }
 
@@ -395,7 +192,7 @@ body {
 .fairbank-outlook-module .fom-code {
   margin: 0;
   padding: 18px 20px;
-  background: rgba(6, 17, 31, 0.6);
+  background: var(--surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13.5px;
   line-height: 1.6;
@@ -411,7 +208,7 @@ body {
 .fairbank-outlook-module .fom-code::-webkit-scrollbar-track  { background: transparent; }
 .fairbank-outlook-module .fom-code::-webkit-scrollbar-corner { background: transparent; }
 .fairbank-outlook-module .fom-code::-webkit-scrollbar-thumb {
-  background: rgba(200, 150, 42, 0.3);
+  background: var(--steel);
   border-radius: 4px;
 }
 
@@ -466,7 +263,6 @@ body {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px 20px;
-  box-shadow: 0 4px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .fairbank-outlook-module .fom-tile-label {
@@ -550,9 +346,9 @@ body {
 .fairbank-outlook-module .fom-select-wrap select {
   appearance: none;
   -webkit-appearance: none;
-  background: rgba(6, 17, 31, 0.7) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none'%3E%3Cpath d='M3.5 5.25L7 8.75l3.5-3.5' stroke='%238fa4c2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px;
-  border: 1px solid rgba(200, 150, 42, 0.3);
-  border-radius: 6px;
+  background: var(--input-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none'%3E%3Cpath d='M3.5 5.25L7 8.75l3.5-3.5' stroke='%238fa4c2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
   padding: 6px 30px 6px 12px;
   font-family: 'Lexend Deca', sans-serif;
   font-size: 15px;
@@ -563,18 +359,18 @@ body {
 
 .fairbank-outlook-module .fom-select-wrap select:focus {
   border-color: var(--gold);
-  box-shadow: 0 0 0 3px rgba(200, 150, 42, 0.18);
+  box-shadow: 0 0 0 2px rgba(200, 150, 42, .25);
 }
 
 .fairbank-outlook-module .fom-select-wrap option {
-  background: var(--navy-dark);
+  color: #000;
 }
 
 .fairbank-outlook-module .fom-segmented {
   display: inline-flex;
   padding: 2px;
-  background: rgba(6, 17, 31, 0.7);
-  border: 1px solid rgba(200, 150, 42, 0.3);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
   border-radius: 7px;
 }
 
@@ -592,7 +388,7 @@ body {
 }
 
 .fairbank-outlook-module .fom-segmented button:hover  { color: var(--off-white); }
-.fairbank-outlook-module .fom-segmented button.active { background: var(--navy-mid); color: var(--white); }
+.fairbank-outlook-module .fom-segmented button.active { background: var(--card-bg); color: var(--white); box-shadow: inset 0 0 0 1px var(--steel); }
 
 /* ── Dashboard: bar chart ── */
 .fairbank-outlook-module .fom-chart-card {
@@ -635,7 +431,7 @@ body {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--line);
 }
 
 .fairbank-outlook-module .fom-gridline.is-zero {
@@ -660,11 +456,11 @@ body {
 
 .fairbank-outlook-module .fom-bar-row.hover,
 .fairbank-outlook-module .fom-bar-row:focus-visible {
-  background: rgba(200, 150, 42, 0.08);
+  background: var(--row-hover);
 }
 
 .fairbank-outlook-module .fom-bar-row:focus-visible {
-  box-shadow: inset 0 0 0 1px rgba(200, 150, 42, 0.5);
+  box-shadow: inset 0 0 0 1px var(--gold);
 }
 
 .fairbank-outlook-module .fom-bar-label {
@@ -741,10 +537,10 @@ body {
   z-index: 30;
   width: 270px;
   padding: 14px 16px;
-  background: rgba(9, 21, 41, 0.97);
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 12px 40px var(--shadow);
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
@@ -763,7 +559,7 @@ body {
   gap: 6px;
   padding-bottom: 10px;
   margin-bottom: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--line);
 }
 
 .fairbank-outlook-module .fom-tip-email {
@@ -807,7 +603,7 @@ body {
 
 .fairbank-outlook-module .fom-tip-total {
   padding-top: 6px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+  border-top: 1px dashed var(--line);
 }
 
 .fairbank-outlook-module .fom-tip-total > span {
@@ -820,7 +616,7 @@ body {
   justify-content: space-between;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
   font-family: 'Lexend Deca', sans-serif;
   font-size: 13px;
   font-weight: 600;
@@ -859,14 +655,14 @@ body {
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
 .fairbank-outlook-module .fom-chart-table td {
   padding: 8px 12px;
   color: var(--off-white);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
@@ -880,10 +676,10 @@ body {
 
 /* ── Inputs ── */
 .fairbank-outlook-module input {
-  background: rgba(6, 17, 31, 0.7);
-  border: 1px solid rgba(200, 150, 42, 0.3);
-  border-radius: 6px;
-  padding: 10px 14px;
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 8px 10px;
   font-family: 'Lexend Deca', sans-serif;
   font-size: 16px;
   color: var(--white);
@@ -894,13 +690,14 @@ body {
 }
 
 .fairbank-outlook-module input::placeholder {
-  color: rgba(143, 164, 194, 0.45);
+  color: var(--muted);
+  opacity: .6;
   font-size: 15px;
 }
 
 .fairbank-outlook-module input:focus {
   border-color: var(--gold);
-  box-shadow: 0 0 0 3px rgba(200, 150, 42, 0.18);
+  box-shadow: 0 0 0 2px rgba(200, 150, 42, .25);
 }
 
 .fairbank-outlook-module input.invalid {
@@ -912,7 +709,7 @@ body {
 .fairbank-outlook-module .fom-card-toggle {
   width: 100%;
   border: none;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -920,12 +717,12 @@ body {
 }
 
 .fairbank-outlook-module .fom-card-toggle:hover {
-  background: rgba(200, 150, 42, 0.16);
+  background: var(--row-hover);
 }
 
 .fairbank-outlook-module .fom-card-toggle:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px rgba(200, 150, 42, 0.5);
+  box-shadow: inset 0 0 0 2px var(--gold);
 }
 
 .fairbank-outlook-module .fom-card-head-right {
@@ -937,7 +734,7 @@ body {
 .fairbank-outlook-module .fom-chevron {
   width: 14px;
   height: 14px;
-  color: var(--gold-lt);
+  color: var(--muted);
   transition: transform 0.2s;
 }
 
@@ -973,7 +770,7 @@ body {
   align-items: baseline;
   gap: 6px;
   padding: 4px 10px;
-  background: rgba(6, 17, 31, 0.6);
+  background: var(--chip-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 14px;
@@ -1053,7 +850,7 @@ body {
 .fairbank-outlook-module .fom-table-scroll::-webkit-scrollbar       { width: 6px; }
 .fairbank-outlook-module .fom-table-scroll::-webkit-scrollbar-track { background: transparent; }
 .fairbank-outlook-module .fom-table-scroll::-webkit-scrollbar-thumb {
-  background: rgba(200, 150, 42, 0.3);
+  background: var(--steel);
   border-radius: 3px;
 }
 
@@ -1067,7 +864,7 @@ body {
 
 .fairbank-outlook-module .fom-table {
   margin: 10px 20px 0;
-  background: rgba(6, 17, 31, 0.5);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
@@ -1075,7 +872,8 @@ body {
 
 .fairbank-outlook-module .fom-table-head {
   padding: 9px 16px;
-  border-bottom: 1px solid var(--border);
+  background: var(--surface-head);
+  border-bottom: 1px solid var(--line);
 }
 
 .fairbank-outlook-module .fom-table-head span {
@@ -1087,7 +885,7 @@ body {
 
 .fairbank-outlook-module .fom-user-row {
   padding: 10px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid var(--line);
   transition: background 0.15s;
 }
 
@@ -1112,10 +910,11 @@ body {
   font-family: 'Lexend Deca', sans-serif;
   font-size: 12px;
   font-weight: 600;
-  color: var(--navy-dark);
-  background: var(--gold);
+  color: var(--text);
+  background: rgba(143, 164, 194, 0.12);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 2px 8px;
+  padding: 1px 7px;
   justify-self: start;
   max-width: 100%;
   overflow: hidden;
@@ -1185,7 +984,8 @@ body {
 
 .fairbank-outlook-module .fom-field-label em {
   font-style: normal;
-  color: rgba(143, 164, 194, 0.6);
+  color: var(--muted);
+  opacity: .75;
   margin-left: 4px;
 }
 
@@ -1201,32 +1001,13 @@ body {
 }
 
 .fairbank-outlook-module .fom-add-btn {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 42px;
-  padding: 0 16px;
-  background: rgba(200, 150, 42, 0.12);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--gold-lt);
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s;
 }
 
 .fairbank-outlook-module .fom-add-btn svg {
   width: 12px;
   height: 12px;
-}
-
-.fairbank-outlook-module .fom-add-btn:hover {
-  background: rgba(200, 150, 42, 0.22);
-  border-color: var(--gold);
 }
 
 .fairbank-outlook-module .fom-field-error {
@@ -1257,7 +1038,7 @@ body {
   align-items: center;
   gap: 4px;
   padding: 4px 4px 4px 12px;
-  background: rgba(6, 17, 31, 0.6);
+  background: var(--chip-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 14px;
@@ -1283,80 +1064,13 @@ body {
   padding: 6px 0 0;
 }
 
-/* ── Ghost button ── */
-.fairbank-outlook-module .fom-ghost-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--muted);
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-}
-
-.fairbank-outlook-module .fom-ghost-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.fairbank-outlook-module .fom-ghost-btn:hover {
-  color: var(--off-white);
-  border-color: var(--gold);
-  background: var(--row-hover);
-}
-
-.fairbank-outlook-module .fom-ghost-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.fairbank-outlook-module .fom-ghost-btn.spinning svg {
-  animation: fbi-spin 0.8s linear infinite;
-}
-
-/* ── Primary (gold) button ── */
-.fairbank-outlook-module .search-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 10px 28px;
-  background: linear-gradient(135deg, var(--gold) 0%, var(--gold-lt) 100%);
-  color: var(--navy-dark);
-  border: none;
-  border-radius: 6px;
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 16px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.15s, transform 0.12s;
-  position: relative;
-  overflow: hidden;
-}
-
-.fairbank-outlook-module .search-btn::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, transparent 40%, rgba(255, 255, 255, 0.2) 100%);
-  pointer-events: none;
-}
-
-.fairbank-outlook-module .search-btn:hover    { opacity: 0.92; transform: translateY(-1px); }
-.fairbank-outlook-module .search-btn:active   { transform: translateY(0); opacity: 1; }
-.fairbank-outlook-module .search-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-
+/* ── Save button spinner (Save is .fop-btn; the colour follows its text) ── */
+.fairbank-outlook-module .fom-save-btn { justify-content: center; }
 .fairbank-outlook-module .spinner {
   width: 16px;
   height: 16px;
-  border: 2px solid rgba(9, 21, 41, 0.3);
-  border-top-color: var(--navy-dark);
+  border: 2px solid currentColor;
+  border-top-color: transparent;
   border-radius: 50%;
   animation: fbi-spin 0.7s linear infinite;
   display: none;
@@ -1383,14 +1097,10 @@ body {
   gap: 16px;
   margin-top: 8px;
   padding: 12px 14px 12px 20px;
-  background: rgba(9, 21, 41, 0.92);
+  background: var(--panel);
   border: 1px solid var(--gold);
   border-radius: 10px;
-  box-shadow:
-    0 10px 40px rgba(0, 0, 0, 0.55),
-    0 0 0 3px rgba(200, 150, 42, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 40px var(--shadow);
   opacity: 0;
   transform: translateY(16px);
   pointer-events: none;
@@ -1410,7 +1120,7 @@ body {
   font-family: 'Lexend Deca', sans-serif;
   font-size: 15px;
   font-weight: 600;
-  color: var(--gold-lt);
+  color: var(--white);
 }
 
 .fairbank-outlook-module .fom-savebar-msg.error {
@@ -1432,13 +1142,13 @@ body {
   bottom: 24px;
   z-index: 50;
   padding: 12px 18px;
-  background: rgba(9, 21, 41, 0.95);
+  background: var(--panel);
   border: 1px solid rgba(62, 207, 142, 0.45);
   border-radius: 8px;
-  color: var(--success);
+  color: var(--ok-text);
   font-size: 15px;
   font-weight: 500;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 32px var(--shadow);
   opacity: 0;
   transform: translateY(10px);
   pointer-events: none;
@@ -1453,12 +1163,12 @@ body {
 /* ── Error state box ── */
 .fairbank-outlook-module .state-box {
   display: none;
-  background: var(--card-bg);
-  border: 1px solid rgba(255, 95, 95, 0.3);
+  background: rgba(255, 95, 95, .12);
+  border: 1px solid rgba(255, 95, 95, .45);
   border-radius: 8px;
-  padding: 16px 20px;
-  margin-bottom: 20px;
-  color: var(--error);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  color: var(--err-text);
   font-size: 15px;
   font-weight: 500;
   align-items: center;
@@ -1484,56 +1194,8 @@ body {
 }
 
 /* ── Responsive ── */
-@media (max-width: 860px) {
-  .fairbank-outlook-module {
-    grid-template-columns: 1fr;
-    min-height: 0;
-  }
-
-  .fairbank-outlook-module .fom-sidebar {
-    position: static;
-    height: auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 16px;
-    padding: 12px 16px;
-    border-right: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .fairbank-outlook-module .fom-brand {
-    padding: 0;
-  }
-
-  .fairbank-outlook-module .fom-nav {
-    flex-direction: row;
-    margin-left: auto;
-  }
-
-  .fairbank-outlook-module .fom-main {
-    padding: 24px 16px 48px;
-  }
-
-  .fairbank-outlook-module .fom-nav-btn {
-    width: auto;
-    padding: 9px 18px 9px 12px;
-  }
-
-  .fairbank-outlook-module .fom-nav-btn.active::before {
-    top: auto;
-    right: 0;
-    width: auto;
-    height: 3px;
-  }
-}
-
 @media (max-width: 640px) {
-  .fairbank-outlook-module h1 { font-size: 26px; }
-
-  .fairbank-outlook-module .fom-sidebar { flex-direction: column; align-items: stretch; }
-  .fairbank-outlook-module .fom-nav     { margin-left: 0; }
-  .fairbank-outlook-module .fom-nav-btn { justify-content: center; }
-  .fairbank-outlook-module .fom-brand-sub { white-space: normal; }
+  .fairbank-outlook-module .fom-main { padding: 12px 12px 96px; }
 
   .fairbank-outlook-module .fom-table-head { display: none; }
 
@@ -1561,3 +1223,21 @@ body {
 @media (max-width: 767px) {
   .fairbank-outlook-module .fom-select-wrap select { font-size: 16px; }
 }
+
+/* ── Light theme (order placement's HubSpot look) ──
+   White cards and tiles with a thin gray border, 12px corners and a faint
+   shadow, like .fop-card; JSON colours readable on white. */
+html[data-theme="light"] .fairbank-outlook-module .fom-card,
+html[data-theme="light"] .fairbank-outlook-module .fom-tile {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(45, 62, 80, .06);
+}
+html[data-theme="light"] .fairbank-outlook-module .fom-chart-card > .fom-card-head { border-radius: 12px 12px 0 0; }
+html[data-theme="light"] .fairbank-outlook-module .fom-count,
+html[data-theme="light"] .fairbank-outlook-module .fom-user-id { background: #eaf0f6; border-color: var(--steel); }
+html[data-theme="light"] .fairbank-outlook-module .fom-segmented button.active { background: #eaf0f6; box-shadow: none; }
+html[data-theme="light"] .fairbank-outlook-module .tok-str  { color: #2f5f9e; }
+html[data-theme="light"] .fairbank-outlook-module .tok-num  { color: #00806e; }
+html[data-theme="light"] .fairbank-outlook-module .tok-bool { color: #a3306a; }
+html[data-theme="light"] .fairbank-outlook-module .state-box { background: #fdecec; }
+html[data-theme="light"] .fairbank-outlook-module .fom-toast { border-color: rgba(0, 163, 141, .45); }

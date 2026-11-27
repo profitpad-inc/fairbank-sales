@@ -1,0 +1,167 @@
+{
+  "name": "eclipse orders backfill week",
+  "id": "5dVbVO7LMjnHp7Bo",
+  "nodes": [
+    {
+      "name": "Week",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "from"
+            },
+            {
+              "name": "to"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Eclipse: invoiced orders",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "eclipse"
+        }
+      },
+      "parameters": {
+        "resource": "salesOrder",
+        "operation": "getMany",
+        "returnAll": true,
+        "returnAllMode": "eachPage",
+        "pageSize": 100,
+        "fieldsFilterMode": "selected",
+        "fieldsToInclude": "lastUpdateUser,lastUpdateDateTime,eclipseOid,generations.billToId,generations.priceBranch,generations.shipBranch,generations.shipToId,generations.shipToName,generations.orderDate,generations.shipDate,generations.requiredDate,generations.poNumber,generations.discountAmount.value,generations.salesTotal.value,generations.priceTotal.value,generations.cogsTotal.value,generations.costTotal.value,generations.depositAmount.value,generations.freightInBillable.value,generations.freightOutBillable.value,generations.taxTotal.value,generations.total.value,generations.balanceDue.value,generations.termsCode,generations.priceExpireDate,generations.priceClass,generations.isDepositAmountOverriden,generations.orderedByName,generations.shipVia,generations.phoneNumber,generations.insideSalesperson,generations.outsideSalesperson,generations.writer,generations.shippingInstructions,generations.postalCode,generations.shippingAddressLine1,generations.shippingAddressLine2,generations.shippingCity,generations.shippingState,generations.customerType,generations.status,generations.quoteStatus,generations.printStatus,generations.eclipseOid,generations.generationId,generations.invoiceNumber,generations.internalNotes,generations.emailAddress,generations.glDate,generations.processDate,generations.fullInvoiceID,lines.lineId,lines.productId,lines.productDecription,lines.orderQty,lines.displayUom,lines.displayUomQty,lines.status,lines.comments,lines.generations.stockQty,lines.generations.nonstockQty,lines.generations.originalPrice.value,lines.generations.cogs.value,lines.generations.cost.value,lines.generations.price.value",
+        "dateFilterOptions": {
+          "shipDateStart": "={{ $json.from }}",
+          "shipDateEnd": "={{ $json.to }}"
+        },
+        "additionalOptions": {
+          "orderStatus": [
+            "Invoice",
+            "Payment"
+          ],
+          "sort": "+shipDate"
+        }
+      }
+    },
+    {
+      "name": "page to rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// One Eclipse page -> e_sorders rows, same mapping as upsert_rows in Update HS Deal from Eclipse.\nconst results = Array.isArray($json.results) ? $json.results : [];\nconst rows = [];\nfor (const o of results) {\n  const g = (o.generations || [])[0] || {};\n  if (!o.id || !o.lastUpdateDateTime) continue;\n  rows.push({\n    e_sorder_id: o.id,\n    e_last_modified_date: o.lastUpdateDateTime,\n    e_sorder_number: o.eclipseOid ?? null,\n    e_status: g.status ?? null,\n    e_bill_to_id: g.billToId == null ? null : String(g.billToId),\n    e_ship_to_id: g.shipToId == null ? null : String(g.shipToId),\n    e_writer: g.writer ?? null,\n    e_outside_salesperson: g.outsideSalesperson ?? null,\n    e_last_update_user: o.lastUpdateUser ?? null,\n    e_quote_status: g.quoteStatus ?? null,\n    e_print_status: g.printStatus ?? null,\n    e_data: o,\n  });\n}\nconst json = JSON.stringify(rows);\nif (json.includes('$e_rows$')) throw new Error('order text contains the SQL quote tag');\nreturn {\n  \"count\": rows.length,\n  \"rows\": json\n};"
+      }
+    },
+    {
+      "name": "upsert e_sorders",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=-- Same rows the live sync writes. Existing versions get the newer e_data (adds glDate etc.).\n-- The e_sorders trigger refreshes e_orders / e_sorder_lines for each row.\nWITH r AS (\n  SELECT * FROM jsonb_to_recordset($e_rows${{ $json.rows }}$e_rows$::jsonb) AS x(\n    e_sorder_id TEXT, e_last_modified_date TIMESTAMPTZ, e_sorder_number TEXT, e_status TEXT,\n    e_bill_to_id TEXT, e_ship_to_id TEXT, e_writer TEXT, e_outside_salesperson TEXT,\n    e_last_update_user TEXT, e_quote_status TEXT, e_print_status TEXT, e_data JSONB)\n), ins AS (\n  INSERT INTO e_sorders AS s (e_sorder_id, e_last_modified_date, e_sorder_number, e_status, e_bill_to_id,\n    e_ship_to_id, e_writer, e_outside_salesperson, e_last_update_user, e_quote_status, e_print_status, e_data)\n  SELECT e_sorder_id, e_last_modified_date, e_sorder_number, e_status, e_bill_to_id, e_ship_to_id, e_writer,\n    e_outside_salesperson, e_last_update_user, e_quote_status, e_print_status, e_data FROM r\n  ON CONFLICT (e_sorder_id, e_last_modified_date) DO UPDATE SET\n    e_data = EXCLUDED.e_data, e_status = EXCLUDED.e_status, e_print_status = EXCLUDED.e_print_status\n  RETURNING 1\n)\nSELECT count(*)::int AS upserted FROM ins;",
+        "options": {}
+      }
+    },
+    {
+      "name": "week summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const upserted = $input.all().reduce((n, i) => n + Number(i.json.upserted || 0), 0);\nconst pages = $('Eclipse: invoiced orders').all();\nconst total = pages.length ? Number((pages[0].json.metadata || {}).totalItems || 0) : 0;\nreturn {\n  \"from\": $('Week').first().json.from,\n  \"to\": $('Week').first().json.to,\n  \"pages\": pages.length,\n  \"eclipse_total\": total,\n  \"upserted\": upserted\n};"
+      }
+    }
+  ],
+  "connections": {
+    "Week": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: invoiced orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: invoiced orders": {
+      "main": [
+        [
+          {
+            "node": "page to rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "page to rows": {
+      "main": [
+        [
+          {
+            "node": "upsert e_sorders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "upsert e_sorders": {
+      "main": [
+        [
+          {
+            "node": "week summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "46Nq6SF5h75qB1RN",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "active": true
+}

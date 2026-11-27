@@ -1,0 +1,71 @@
+{
+  "id": "ixOFpVuAuDTGi3fB",
+  "name": "hs bill/ship flag from eclipse",
+  "active": false,
+  "settings": { "executionOrder": "v1", "availableInMCP": true },
+  "nodes": [
+    { "id": "fa27ca90-68dc-42b2-bd7d-25ed71aebaba", "name": "Start", "type": "n8n-nodes-base.manualTrigger", "typeVersion": 1, "position": [0, 0], "parameters": {} },
+    {
+      "id": "bc3f3900-a4bd-4ed8-9ba2-8aefd1cc8a95", "name": "HubSpot: missing flag", "type": "CUSTOM.hubspotApi", "typeVersion": 1, "position": [220, 0],
+      "parameters": {
+        "objectType": "0-2", "operation": "search", "searchInputMode": "json",
+        "filterJson": "{\"filterGroups\":[{\"filters\":[{\"propertyName\":\"billto_shipto_flag\",\"operator\":\"NOT_HAS_PROPERTY\"},{\"propertyName\":\"e_customer_id\",\"operator\":\"HAS_PROPERTY\"}]}]}",
+        "properties": ["name", "e_customer_id", "hubspot_owner_id", "billto_shipto_flag"],
+        "returnAll": true, "returnAllMode": "allInOne", "maxPages": 20, "searchOptions": {}
+      },
+      "credentials": { "hubspotApi": { "id": "sVf2mkwjVlflhBbV", "name": "Fairbank Webtool" } }
+    },
+    {
+      "id": "6a94fca3-45da-464f-a9f4-7d5f9730805c", "name": "Chunk ids", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [440, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The Eclipse customer ids of the HubSpot companies with no Bill To / Ship To,\n// 100 per item (Eclipse's id filter goes in the query string).\nconst rows = $input.all().flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json.id ? [i.json] : []));\nconst ids = [...new Set(rows\n  .map((r) => String(((r.properties || {}).e_customer_id) || '').trim())\n  .filter((id) => /^\\d+$/.test(id)))];\nconst chunks = [];\nfor (let i = 0; i < ids.length; i += 100) chunks.push({ \"ids\": ids.slice(i, i + 100).join(',') });\nreturn chunks;\n"
+      }
+    },
+    {
+      "id": "39ef5c9a-8131-45af-99e6-a5916ea03006", "name": "Eclipse: customers", "type": "CUSTOM.eclipseApi", "typeVersion": 1, "position": [660, 0],
+      "parameters": {
+        "resource": "customer", "operation": "getMany", "returnAll": true, "returnAllMode": "allInOne", "pageSize": 100,
+        "fieldsFilterMode": "selected", "fieldsToInclude": "name,isBillTo,isShipTo,billToId",
+        "additionalOptions": { "id": "={{ $json.ids }}" }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": { "eclipseApi": { "id": "PVIgwtzRL74PSVft", "name": "eclipse" } }
+    },
+    {
+      "id": "d0055d9b-cf0e-4b29-870c-ca7df86726f5", "name": "Compare", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [880, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One item per HubSpot company: what Eclipse says (isBillTo / isShipTo) next to\n// what the company's composite name says (\"- Bill -\", \"- Ship -\", \"- Bill/Ship -\").\n// eclipse_flag is the HubSpot billto_shipto_flag value to write (\"\" = nothing to write).\nconst s = (v) => (v == null ? '' : (typeof v === 'object' ? String(v.id || v.code || v.name || '') : String(v)).trim());\nconst eclipse = {};\nconst errors = [];\nfor (const it of $input.all()) {\n  const r = it.json || {};\n  if (r.error) { errors.push(String(r.error.message || r.error)); continue; }\n  for (const c of (Array.isArray(r.results) ? r.results : [])) eclipse[s(c.id)] = c;\n}\nconst companies = $('HubSpot: missing flag').all()\n  .flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json.id ? [i.json] : []));\nconst NAME = { 'Bill/Ship': 'bill_to;ship_to', 'Bill': 'bill_to', 'Ship': 'ship_to' };\nconst out = companies.map((row) => {\n  const p = row.properties || {};\n  const id = String(p.e_customer_id || '').trim();\n  const c = eclipse[id];\n  const m = String(p.name || '').match(/\\s-\\s(Bill\\/Ship|Bill|Ship)\\s-\\s/);\n  const nameSays = m ? NAME[m[1]] : '';\n  const flag = c ? [c.isBillTo === true ? 'bill_to' : '', c.isShipTo === true ? 'ship_to' : ''].filter(Boolean).join(';') : '';\n  let status;\n  if (!c) status = 'not in Eclipse';\n  else if (!flag) status = 'Eclipse has neither';\n  else if (!nameSays) status = 'name says nothing';\n  else status = flag === nameSays ? 'matches name' : 'differs from name';\n  return {\n    \"hs_id\": String(row.id || p.hs_object_id || ''),\n    \"e_customer_id\": id,\n    \"name\": p.name || '',\n    \"owner_id\": p.hubspot_owner_id || '',\n    \"eclipse_name\": c ? s(c.name) : '',\n    \"is_bill_to\": c ? c.isBillTo === true : null,\n    \"is_ship_to\": c ? c.isShipTo === true : null,\n    \"bill_to_id\": c ? s(c.billToId) : '',\n    \"eclipse_flag\": flag,\n    \"name_says\": nameSays,\n    \"status\": status,\n    \"eclipse_errors\": errors.length ? errors.join(' | ') : ''\n  };\n});\nout.sort((a, b) => Number(a.e_customer_id) - Number(b.e_customer_id));\nreturn out;\n"
+      }
+    },
+    {
+      "id": "b2764790-77d3-44dc-a6d9-ec96b3d6a820", "name": "Batch body", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1100, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// HubSpot batch update bodies (100 per call): billto_shipto_flag from Eclipse,\n// only for companies Eclipse knows and marks as a bill-to and / or ship-to.\nconst inputs = $input.all()\n  .map((i) => i.json)\n  .filter((r) => r.hs_id && r.eclipse_flag)\n  .map((r) => ({ id: r.hs_id, properties: { billto_shipto_flag: r.eclipse_flag } }));\nconst out = [];\nfor (let i = 0; i < inputs.length; i += 100) out.push({ \"count\": inputs.slice(i, i + 100).length, \"body\": { inputs: inputs.slice(i, i + 100) } });\nreturn out;\n"
+      }
+    },
+    {
+      "id": "b11bef5a-2d02-4aa7-8a79-409c3a133c02", "name": "HubSpot: set flag", "type": "CUSTOM.hubspotApi", "typeVersion": 1, "position": [1320, 0],
+      "parameters": { "objectType": "0-2", "operation": "batchUpdate", "batchUpdateBody": "={{ JSON.stringify($json.body) }}" },
+      "disabled": true,
+      "credentials": { "hubspotApi": { "id": "sVf2mkwjVlflhBbV", "name": "Fairbank Webtool" } }
+    },
+    {
+      "id": "8ec4354a-e534-4110-b7f2-6a2a7e9b3a7a", "name": "Sticky Note 68f4855f", "type": "n8n-nodes-base.stickyNote", "typeVersion": 1, "position": [170, -50],
+      "parameters": {
+        "content": "Read-only until \"HubSpot: set flag\" is enabled. Finds HubSpot companies with an Eclipse id but no billto_shipto_flag, reads isBillTo / isShipTo from Eclipse, and compares with the composite name. Check Compare before enabling the write. Repo: n8n-flows/hs-billto-shipto-from-eclipse.json",
+        "color": 4, "width": 1400, "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Start": { "main": [[{ "node": "HubSpot: missing flag", "type": "main", "index": 0 }]] },
+    "HubSpot: missing flag": { "main": [[{ "node": "Chunk ids", "type": "main", "index": 0 }]] },
+    "Chunk ids": { "main": [[{ "node": "Eclipse: customers", "type": "main", "index": 0 }]] },
+    "Eclipse: customers": { "main": [[{ "node": "Compare", "type": "main", "index": 0 }]] },
+    "Compare": { "main": [[{ "node": "Batch body", "type": "main", "index": 0 }]] },
+    "Batch body": { "main": [[{ "node": "HubSpot: set flag", "type": "main", "index": 0 }]] }
+  }
+}

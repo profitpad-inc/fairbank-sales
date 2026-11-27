@@ -1,0 +1,405 @@
+{
+  "name": "e-order-placement: admin users list",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "e-order-placement/admin/users",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "authentication": "jwtAuth"
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b6b92502-c3d3-52ef-ad63-44c550baceca",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      },
+      "id": "3a04427c-ffb3-5c01-9479-19920ec2d519"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Admins who may read and change HubSpot user settings (Eclipse user ids,\n// upper case). Keep in step with ADMIN_USERS in docs/order-placement/app.js.\nconst ADMINS = ['BECCHR'];\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst h = item.headers || {};\nconst m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);\nif (!m) return [{ json: { ok: false, statusCode: 401, body: { error: 'No session token.' } } }];\nreturn [{ json: { ok: true, token: m[1], ADMINS, HUB_ID, query: item.query || {}, reqBody: item.body || {} } }];\n"
+      },
+      "name": "Read token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "7d0dba50-4aed-50f8-b0a1-2826b9746ccf"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "ce698390-f335-590a-890c-8ef6ddf8e64b",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has token?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "3e7676ab-1ce1-58db-8052-ae70b8543da9"
+    },
+    {
+      "parameters": {
+        "operation": "verify",
+        "token": "={{ $json.token }}",
+        "options": {
+          "algorithm": "HS256"
+        }
+      },
+      "name": "Verify session",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "f8113ed9-30cb-597e-b2b1-df85a05038c4"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The JWT node checked the signature and expiry with the session secret.\nconst cfg = $('Read token').first().json;\nconst r = $input.first().json;\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nif (r.error) return deny(401, 'Session is not valid. Sign in again.');\nconst c = r.payload || r;\nif (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nconst me = String(c.e_user_id || '').trim().toUpperCase();\nif (!cfg.ADMINS.includes(me)) return deny(403, 'Only admins can manage users.');\nreturn [{ json: { ok: true, admin: me } }];\n"
+      },
+      "name": "Check admin",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "id": "73dfa1cd-e5a1-533d-9330-85267b5cd43d"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "8df93b23-3551-5aa9-a30b-a209a94d6023",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Admin?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "id": "2b611e2e-c7df-5452-b744-36713c398def"
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "users",
+        "operation": "list",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "maxPages": 20,
+        "listOptions": {
+          "properties": [
+            "e_user_id",
+            "e_user_default_sales_source_id",
+            "e_user_default_territory",
+            "e_user_all_territories",
+            "e_user_default_branch",
+            "maximum_price_decrease",
+            "branch_region",
+            "hs_deactivated"
+          ]
+        }
+      },
+      "name": "HubSpot: users",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        -200
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "fca61c16-383f-5b9e-8293-a70d3185996d"
+    },
+    {
+      "parameters": {
+        "resource": "properties",
+        "objectType": "0-115",
+        "operation": "listProperties"
+      },
+      "name": "HubSpot: user properties",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        -200
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "fa503fd7-bcc6-5db5-9fa3-fd065986208f"
+    },
+    {
+      "parameters": {
+        "resource": "owners",
+        "objectType": "owners",
+        "operation": "list",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "maxPages": 10
+      },
+      "name": "HubSpot: owners",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        -200
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "753946da-a91b-5f6f-8321-351056d89563"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, users: [...], properties: { name: { label, type, fieldType, options } }, warnings }.\nconst PROPS = [\"e_user_id\", \"e_user_default_sales_source_id\", \"e_user_default_territory\", \"e_user_all_territories\", \"e_user_default_branch\", \"maximum_price_decrease\", \"branch_region\"];\nconst warnings = [];\nconst s = (x) => (x == null ? '' : String(x));\nconst userItems = $('HubSpot: users').all();\nconst bad = userItems.find((i) => i.json && i.json.error);\nif (bad) return [{ json: { statusCode: 502, body: { error: 'HubSpot users could not be read: ' + s(bad.json.error.message || bad.json.error).slice(0, 300) } } }];\nconst records = userItems.flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json && i.json.id ? [i.json] : []));\n// HubSpot's own service accounts are not people: app users (\"App 542084\n// (Shopify) for Portal ...\", email on appserviceaccount.na1.hubspot.com) and\n// bots (aichatbot.na1.hubspot.com). Every one has an email on a\n// *.hubspot.com subdomain (seen in the first live run, 2026-11-26).\nconst isServiceAccount = (u) => {\n  const p = u.properties || {};\n  const domain = s(p.hs_email).toLowerCase().split('@')[1] || '';\n  return /\\.hubspot\\.com$/.test(domain) || /^App \\d+ \\(/.test(s(p.hs_searchable_calculated_name || p.hs_given_name));\n};\n// The users list does not carry the linked owner, so owners are read\n// separately and matched on owner userId = user hs_internal_user_id.\nconst ownerByUser = {};\nconst ownerItems = $('HubSpot: owners').all();\nif (ownerItems.some((i) => i.json && i.json.error)) warnings.push('HubSpot owners could not be read, so HS owner ID is blank.');\nfor (const it of ownerItems) {\n  for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json && it.json.id ? [it.json] : []))) {\n    if (o.userId != null) ownerByUser[String(o.userId)] = String(o.id);\n  }\n}\n// Deactivated (HubSpot hs_deactivated) or archived users are left out\n// (2026-11-26, on request: \"only show users that are not archived\").\nconst isInactive = (u) => u.archived === true || s((u.properties || {}).hs_deactivated).toLowerCase() === 'true';\nconst users = records.filter((u) => !isServiceAccount(u) && !isInactive(u)).map((u) => {\n  const p = u.properties || {};\n  const owner = u.owner || { id: ownerByUser[s(p.hs_internal_user_id)] };\n  const name = [p.hs_given_name, p.hs_family_name].filter(Boolean).join(' ') || s(p.hs_searchable_calculated_name);\n  return {\n    hs_user_id: s(u.id),\n    hs_internal_user_id: s(p.hs_internal_user_id),\n    hs_owner_id: s(owner.id),\n    name,\n    email: s(p.hs_email),\n    e_user_id: s(p.e_user_id).trim(),\n    e_user_default_sales_source_id: s(p.e_user_default_sales_source_id).trim(),\n    e_user_default_territory: s(p.e_user_default_territory).trim(),\n    e_user_all_territories: s(p.e_user_all_territories).split(';').map((x) => x.trim()).filter((x, i, a) => x && a.indexOf(x) === i),\n    e_user_default_branch: s(p.e_user_default_branch).trim(),\n    maximum_price_decrease: s(p.maximum_price_decrease).trim(),\n    branch_region: s(p.branch_region).trim(),\n  };\n});\nusers.sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));\n\n// Property definitions, for dropdowns on the page. The node may answer one\n// item with results, or one item per property.\nconst properties = {};\nconst propItems = $('HubSpot: user properties').all();\nif (propItems.some((i) => i.json && i.json.error)) warnings.push('HubSpot property definitions could not be read, so every field is a text box.');\nconst defs = propItems.flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json && i.json.name ? [i.json] : []));\nfor (const d of defs) {\n  if (!PROPS.includes(d.name)) continue;\n  properties[d.name] = {\n    label: s(d.label),\n    type: s(d.type),\n    fieldType: s(d.fieldType),\n    options: (d.options || []).filter((o) => !o.hidden).map((o) => ({ value: s(o.value), label: s(o.label || o.value) })),\n  };\n}\nreturn [{ json: { statusCode: 200, body: { success: true, users, properties, warnings } } }];\n"
+      },
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -200
+      ],
+      "id": "444c4c03-585d-5934-b01a-d7f697d09ab0"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "e9cf22c3-2f12-5e50-b86f-47f2b8ec354e"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Read token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read token": {
+      "main": [
+        [
+          {
+            "node": "Has token?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has token?": {
+      "main": [
+        [
+          {
+            "node": "Verify session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify session": {
+      "main": [
+        [
+          {
+            "node": "Check admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check admin": {
+      "main": [
+        [
+          {
+            "node": "Admin?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Admin?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: users",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: users": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: user properties",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: user properties": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: owners",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: owners": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": false
+}

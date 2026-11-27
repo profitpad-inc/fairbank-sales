@@ -21,9 +21,13 @@
   <link rel="stylesheet" href="vendor/flatpickr.min.css">
   <link rel="stylesheet" href="styles.css">
   <script src="vendor/flatpickr.min.js" defer></script>
+  <script src="rail.js"></script>
+  <script src="dropdown.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
+  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). -->
+  <script>window.FbRail && FbRail.mount({ current: "order-placement", base: "" });</script>
   <!--
     Keyboard-first order entry. Open with ?e_customer_id=<Eclipse customer id>
     (the HubSpot customer card link), or without it to search for a customer.

@@ -1,0 +1,167 @@
+{
+  "name": "hs owners cache",
+  "nodes": [
+    {
+      "name": "Every 15 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "HubSpot: owners",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "owners",
+        "objectType": "owners",
+        "operation": "list",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "maxPages": 10
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      }
+    },
+    {
+      "name": "HubSpot: users",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "resource": "owners",
+        "objectType": "users",
+        "operation": "list",
+        "returnAll": true,
+        "returnAllMode": "allInOne",
+        "maxPages": 20,
+        "listOptions": {
+          "properties": [
+            "e_user_id"
+          ]
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      }
+    },
+    {
+      "name": "cache rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// HubSpot owners and users for the hs_owners / hs_users cache (see HANDOFF \"Warehouse performance\").\n// An empty list (HubSpot error) makes hs_cache_load() keep the table as it was.\nconst flat = (name) => $(name).all()\n  .flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json.id ? [i.json] : []));\nconst owners = flat('HubSpot: owners').map((o) => ({\n  id: String(o.id), userId: o.userId == null ? '' : String(o.userId),\n  firstName: o.firstName || '', lastName: o.lastName || '', email: o.email || '', archived: !!o.archived,\n}));\nconst users = flat('HubSpot: users').map((u) => {\n  const p = u.properties || {};\n  return { id: String(u.id), properties: { e_user_id: p.e_user_id || '', hs_internal_user_id: String(p.hs_internal_user_id || '') } };\n});\nreturn {\n  \"owners\": JSON.stringify(owners),\n  \"users\": JSON.stringify(users),\n  \"n_owners\": owners.length,\n  \"n_users\": users.length\n};\n"
+      }
+    },
+    {
+      "name": "load hs cache",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=SELECT hs_cache_load($o${{ $json.owners }}$o$::jsonb, $u${{ $json.users }}$u$::jsonb) AS loaded,\n  (SELECT count(*) FROM hs_owners) AS hs_owners, (SELECT count(*) FROM hs_users) AS hs_users,\n  (SELECT count(*) FROM hs_users WHERE e_user_id IS NOT NULL) AS users_with_e_user_id;",
+        "options": {}
+      },
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 15 min": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: owners",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: owners": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: users",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: users": {
+      "main": [
+        [
+          {
+            "node": "cache rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cache rows": {
+      "main": [
+        [
+          {
+            "node": "load hs cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "note": "Live workflow u5SVRjv80Z53Lkl4, active version f7900c05-b49e-4cf2-a109-fbf66714ac74 (2026-11-27)"
+  }
+}

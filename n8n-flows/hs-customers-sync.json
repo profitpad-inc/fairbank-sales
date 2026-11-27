@@ -1,0 +1,877 @@
+{
+  "id": "cqgb1t1fk4tKso0K",
+  "name": "hs customers sync",
+  "description": "HubSpot companies into the fairbank warehouse table hs_customers: full load through the HubSpot export API, then changes every 15 minutes. Read-only on HubSpot. Repo: n8n-flows/hs-customers-sync.json",
+  "nodes": [
+    {
+      "name": "Run full load",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "setup hs_customers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        240,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- hs_customers: one row per HubSpot company (0-2), for reporting next to e_sorders_v2.\n-- Safe to re-run. Revenue is not kept here: it comes from e_sorders_v2 (sales orders).\nCREATE OR REPLACE FUNCTION set_row_updated_at()\nRETURNS TRIGGER AS $$\nBEGIN\n  NEW.row_updated_at = now();\n  RETURN NEW;\nEND;\n$$ LANGUAGE plpgsql;\n\n-- Lenient casts: a bad value becomes NULL instead of failing the whole page.\nCREATE OR REPLACE FUNCTION hs_num(t TEXT) RETURNS NUMERIC LANGUAGE plpgsql IMMUTABLE AS $$\nBEGIN\n  RETURN NULLIF(btrim(t), '')::numeric;\nEXCEPTION WHEN OTHERS THEN\n  RETURN NULL;\nEND;\n$$;\nCREATE OR REPLACE FUNCTION hs_ts(t TEXT) RETURNS TIMESTAMPTZ LANGUAGE plpgsql STABLE AS $$\nBEGIN\n  IF btrim(coalesce(t, '')) = '' THEN RETURN NULL; END IF;\n  IF t ~ '^\\d+$' THEN RETURN to_timestamp(t::numeric / 1000); END IF;\n  RETURN t::timestamptz;\nEXCEPTION WHEN OTHERS THEN\n  RETURN NULL;\nEND;\n$$;\n\nCREATE TABLE IF NOT EXISTS hs_customers (\n  hs_id                      TEXT PRIMARY KEY,\n  e_customer_id              TEXT,\n  e_bill_to_id               TEXT,\n  e_ship_to_ids              TEXT,\n  billto_shipto_flag         TEXT,\n  name                       TEXT,\n  owner_id                   TEXT,\n  address                    TEXT,\n  address2                   TEXT,\n  city                       TEXT,\n  state                      TEXT,\n  state_2char                TEXT,\n  zip                        TEXT,\n  home_branch                TEXT,\n  price_class                TEXT,\n  domain                     TEXT,\n  phone                      TEXT,\n  industry                   TEXT,\n  -- Project Harvest (HubSpot-only fields)\n  ph_exclude                 BOOLEAN,\n  ph_type                    TEXT,\n  open_to_team_selling       BOOLEAN,\n  ph_notes                   TEXT,\n  ph_notes_parts             TEXT,\n  ph_notes_equipment         TEXT,\n  scale_total                NUMERIC,\n  scale_parts                NUMERIC,\n  scale_equipment            NUMERIC,\n  target_total               NUMERIC,\n  target_ytd_total           NUMERIC,\n  target_parts               NUMERIC,\n  target_ytd_parts           NUMERIC,\n  target_equipment           NUMERIC,\n  target_ytd_equipment       NUMERIC,\n  hs_created_at              TIMESTAMPTZ,\n  hs_modified_at             TIMESTAMPTZ,\n  archived                   BOOLEAN NOT NULL DEFAULT false,\n  props                      JSONB,\n  last_seen_at               TIMESTAMPTZ NOT NULL DEFAULT now(),\n  row_created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),\n  row_updated_at             TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n-- 2026-11-26: HubSpot's imported revenue columns are gone (amounts come from sales orders\n-- in e_sorders_v2), and hs_id is TEXT. Both steps are no-ops once done.\nALTER TABLE hs_customers\n  DROP COLUMN IF EXISTS ly_revenue,\n  DROP COLUMN IF EXISTS ly_revenue_ytd,\n  DROP COLUMN IF EXISTS ly_revenue_parts,\n  DROP COLUMN IF EXISTS ly_revenue_ytd_parts,\n  DROP COLUMN IF EXISTS ly_revenue_equipment,\n  DROP COLUMN IF EXISTS ly_revenue_ytd_equipment,\n  DROP COLUMN IF EXISTS ty_revenue_ytd,\n  DROP COLUMN IF EXISTS ty_revenue_ytd_parts,\n  DROP COLUMN IF EXISTS ty_revenue_ytd_equipment;\n-- Views on hs_customers (v_ph_customers, v_ph_new_customers from \"eclipse orders db\") block a type\n-- change, so they are saved, dropped and recreated unchanged around it, in the same transaction.\nDO $$\nDECLARE v RECORD;\nBEGIN\n  IF (SELECT data_type FROM information_schema.columns\n      WHERE table_schema = current_schema() AND table_name = 'hs_customers' AND column_name = 'hs_id') <> 'text' THEN\n    CREATE TEMP TABLE hs_dep_views ON COMMIT DROP AS\n      SELECT DISTINCT c.oid::regclass::text AS name, pg_get_viewdef(c.oid) AS def\n      FROM pg_depend d\n      JOIN pg_rewrite rw ON rw.oid = d.objid\n      JOIN pg_class c ON c.oid = rw.ev_class\n      WHERE d.refobjid = 'hs_customers'::regclass AND c.relkind = 'v';\n    FOR v IN SELECT * FROM hs_dep_views LOOP\n      EXECUTE format('DROP VIEW %s', v.name);\n    END LOOP;\n    ALTER TABLE hs_customers ALTER COLUMN hs_id TYPE TEXT USING hs_id::text;\n    FOR v IN SELECT * FROM hs_dep_views LOOP\n      EXECUTE format('CREATE VIEW %s AS %s', v.name, v.def);\n    END LOOP;\n  END IF;\nEND $$;\nUPDATE hs_customers SET props = props - ARRAY['last_year__x27_s_revenue', 'last_year_s_revenue___ytd', 'last_year_s_revenue_parts', 'last_year_s_ytd_revenue_parts', 'last_year_s_revenue_equipment', 'last_year_s_revenue_ytd_equipment', 'this_year_s_revenue', 'this_year_s_ytd_revenue_parts', 'this_year_s_ytd_revenue_equipment']\nWHERE props ?| ARRAY['last_year__x27_s_revenue', 'last_year_s_revenue___ytd', 'last_year_s_revenue_parts', 'last_year_s_ytd_revenue_parts', 'last_year_s_revenue_equipment', 'last_year_s_revenue_ytd_equipment', 'this_year_s_revenue', 'this_year_s_ytd_revenue_parts', 'this_year_s_ytd_revenue_equipment'];\nDROP TRIGGER IF EXISTS trg_hs_customers_row_updated_at ON hs_customers;\nCREATE TRIGGER trg_hs_customers_row_updated_at BEFORE UPDATE ON hs_customers\nFOR EACH ROW EXECUTE FUNCTION set_row_updated_at();\nCREATE INDEX IF NOT EXISTS hs_customers_e_customer_idx ON hs_customers (e_customer_id);\nCREATE INDEX IF NOT EXISTS hs_customers_e_bill_to_idx ON hs_customers (e_bill_to_id);\nCREATE INDEX IF NOT EXISTS hs_customers_owner_idx ON hs_customers (owner_id);\nCREATE INDEX IF NOT EXISTS hs_customers_modified_idx ON hs_customers (hs_modified_at);\n\n-- Upsert one page of HubSpot company records ([{id, properties: {...}}, ...]). Returns rows written.\nCREATE OR REPLACE FUNCTION hs_customers_upsert(results JSONB)\nRETURNS INTEGER AS $$\nDECLARE n INTEGER;\nBEGIN\n  INSERT INTO hs_customers AS c (\n    hs_id, e_customer_id, e_bill_to_id, e_ship_to_ids, billto_shipto_flag, name, owner_id,\n    address, address2, city, state, state_2char, zip, home_branch, price_class, domain, phone, industry,\n    ph_exclude, ph_type, open_to_team_selling, ph_notes, ph_notes_parts, ph_notes_equipment,\n    scale_total, scale_parts, scale_equipment,\n    target_total, target_ytd_total, target_parts, target_ytd_parts, target_equipment, target_ytd_equipment,\n    hs_created_at, hs_modified_at, archived, props, last_seen_at)\n  SELECT DISTINCT ON (r->>'id')\n    r->>'id',\n    NULLIF(btrim(p->>'e_customer_id'), ''), NULLIF(btrim(p->>'e_bill_to_id'), ''), NULLIF(btrim(p->>'e_ship_to_ids'), ''),\n    NULLIF(p->>'billto_shipto_flag', ''), p->>'name', NULLIF(p->>'hubspot_owner_id', ''),\n    p->>'address', p->>'address2', p->>'city', NULLIF(p->>'state', ''), NULLIF(p->>'state_2_char_drop_down', ''),\n    p->>'zip', NULLIF(p->>'e_home_branch', ''), NULLIF(p->>'e_default_price_class', ''), p->>'domain', p->>'phone',\n    NULLIF(p->>'industry', ''),\n    CASE p->>'project_harvest' WHEN 'true' THEN true WHEN 'false' THEN false END,\n    NULLIF(p->>'project_harvest___new_prospect', ''),\n    CASE p->>'open_to_team_selling' WHEN 'true' THEN true WHEN 'false' THEN false END,\n    p->>'ph_notes', p->>'ph_prospect_notes___parts', p->>'ph_prospect_notes___equipment',\n    hs_num(p->>'scale_of_customer___total'), hs_num(p->>'purchasing_power'), hs_num(p->>'scale_of_customer___equipment'),\n    hs_num(p->>'this_year_s_target___total'), hs_num(p->>'this_year_s_target_ytd___total'),\n    hs_num(p->>'this_year_s_budget'), hs_num(p->>'this_year_s_budget_ytd'),\n    hs_num(p->>'this_year_s_target___equipment'), hs_num(p->>'this_year_s_target_ytd___equipment'),\n    hs_ts(p->>'createdate'), hs_ts(coalesce(p->>'hs_lastmodifieddate', r->>'updatedAt')),\n    coalesce((r->>'archived')::boolean, false), p, now()\n  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(results) = 'array' THEN results ELSE '[]'::jsonb END) r\n  CROSS JOIN LATERAL (SELECT coalesce(r->'properties', '{}'::jsonb) AS p) x\n  WHERE r ? 'id'\n  ORDER BY r->>'id'\n  ON CONFLICT (hs_id) DO UPDATE SET\n    e_customer_id = EXCLUDED.e_customer_id, e_bill_to_id = EXCLUDED.e_bill_to_id, e_ship_to_ids = EXCLUDED.e_ship_to_ids,\n    billto_shipto_flag = EXCLUDED.billto_shipto_flag, name = EXCLUDED.name, owner_id = EXCLUDED.owner_id,\n    address = EXCLUDED.address, address2 = EXCLUDED.address2, city = EXCLUDED.city, state = EXCLUDED.state,\n    state_2char = EXCLUDED.state_2char, zip = EXCLUDED.zip, home_branch = EXCLUDED.home_branch,\n    price_class = EXCLUDED.price_class, domain = EXCLUDED.domain, phone = EXCLUDED.phone, industry = EXCLUDED.industry,\n    ph_exclude = EXCLUDED.ph_exclude, ph_type = EXCLUDED.ph_type, open_to_team_selling = EXCLUDED.open_to_team_selling,\n    ph_notes = EXCLUDED.ph_notes, ph_notes_parts = EXCLUDED.ph_notes_parts, ph_notes_equipment = EXCLUDED.ph_notes_equipment,\n    scale_total = EXCLUDED.scale_total, scale_parts = EXCLUDED.scale_parts, scale_equipment = EXCLUDED.scale_equipment,\n    target_total = EXCLUDED.target_total, target_ytd_total = EXCLUDED.target_ytd_total,\n    target_parts = EXCLUDED.target_parts, target_ytd_parts = EXCLUDED.target_ytd_parts,\n    target_equipment = EXCLUDED.target_equipment, target_ytd_equipment = EXCLUDED.target_ytd_equipment,\n    hs_created_at = EXCLUDED.hs_created_at, hs_modified_at = EXCLUDED.hs_modified_at,\n    archived = EXCLUDED.archived, props = EXCLUDED.props, last_seen_at = EXCLUDED.last_seen_at;\n  GET DIAGNOSTICS n = ROW_COUNT;\n  RETURN n;\nEND;\n$$ LANGUAGE plpgsql;\n\nSELECT (SELECT count(*) FROM hs_customers) AS hs_customers, now() AS run_started;\n",
+        "options": {}
+      }
+    },
+    {
+      "name": "HubSpot: start export",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/exports/export/async",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"e_ship_to_ids\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"e_home_branch\", \"e_default_price_class\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"industry\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"purchasing_power\", \"scale_of_customer___total\", \"scale_of_customer___equipment\", \"this_year_s_budget\", \"this_year_s_budget_ytd\", \"this_year_s_target___total\", \"this_year_s_target_ytd___total\", \"this_year_s_target___equipment\", \"this_year_s_target_ytd___equipment\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "export task",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "t1",
+              "name": "task_id",
+              "value": "={{ $json.body.id }}",
+              "type": "string"
+            },
+            {
+              "id": "t2",
+              "name": "start_status",
+              "value": "={{ $json.statusCode }}",
+              "type": "number"
+            },
+            {
+              "id": "t3",
+              "name": "start_error",
+              "value": "={{ $json.body.message || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "export started?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.task_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Wait 15s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1160,
+        -100
+      ],
+      "webhookId": "7d1e4f0e-3a51-4c58-9a0e-hs-cust-wait1",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 15,
+        "unit": "seconds"
+      }
+    },
+    {
+      "name": "HubSpot: export status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1380,
+        -100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v3/exports/export/async/tasks/{{ $('export task').first().json.task_id }}/status",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "options": {}
+      }
+    },
+    {
+      "name": "complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "COMPLETE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "keep waiting?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1820,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ['PENDING','PROCESSING'].includes($json.status) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "leftValue": "={{ $runIndex }}",
+              "rightValue": 80,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Stop: export failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2040,
+        200
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'HubSpot export did not complete: ' + JSON.stringify($json).slice(0, 500) }}"
+      }
+    },
+    {
+      "name": "Stop: export not started",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1380,
+        200
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'HubSpot refused the export (' + $json.start_status + '): ' + $json.start_error }}"
+      }
+    },
+    {
+      "name": "download export",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1820,
+        -200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.result }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "zip?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2040,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ (($binary.data && $binary.data.fileExtension) || '').toLowerCase() === 'zip' || (($binary.data && $binary.data.mimeType) || '').includes('zip') }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "unzip",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1.1,
+      "position": [
+        2260,
+        -300
+      ],
+      "parameters": {
+        "operation": "decompress",
+        "outputPrefix": "file_"
+      }
+    },
+    {
+      "name": "read CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        2480,
+        -200
+      ],
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "={{ Object.keys($binary)[0] }}",
+        "options": {
+          "enableBOM": true,
+          "relaxQuotes": true
+        }
+      }
+    },
+    {
+      "name": "rows to pages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        -200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// CSV rows from the HubSpot export -> pages of 1,000 in HubSpot's own shape [{ id, properties }],\n// so the same hs_customers_upsert() serves the export and the 15-minute search.\nconst rows = $input.all().map(i => i.json);\nconst pages = [];\nlet page = [];\nlet skipped = 0;\nfor (const r of rows) {\n  const id = String(r.hs_object_id ?? r['Record ID'] ?? r['Company ID'] ?? '').trim();\n  if (!/^\\d+$/.test(id)) { skipped++; continue; }\n  page.push({ id, properties: r });\n  if (page.length === 1000) { pages.push(page); page = []; }\n}\nif (page.length) pages.push(page);\nif (!pages.length) throw new Error('Export had no rows with a company id. Columns: ' + Object.keys(rows[0] || {}).join(', '));\nreturn pages.map((p, n) => ({ page: n + 1, pages: pages.length, rows: p.length, skipped, results: p }));"
+      }
+    },
+    {
+      "name": "upsert hs_customers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2920,
+        -200
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=-- One page of export rows. Dollar-quoted JSON (tag $hsrows$).\nSELECT {{ $json.page }} AS page, hs_customers_upsert($hsrows${{ JSON.stringify($json.results) }}$hsrows$::jsonb) AS rows_written;",
+        "options": {}
+      }
+    },
+    {
+      "name": "mark archived and check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        3140,
+        -200
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=-- Companies not in this export are gone from HubSpot (deleted or merged): mark them archived.\nUPDATE hs_customers SET archived = true\nWHERE last_seen_at < '{{ $('setup hs_customers').first().json.run_started }}'::timestamptz AND NOT archived;\n\nSELECT\n  count(*) AS hs_customers,\n  count(*) FILTER (WHERE archived) AS archived,\n  count(*) FILTER (WHERE e_customer_id IS NOT NULL) AS with_e_customer_id,\n  count(DISTINCT e_customer_id) AS distinct_e_customer_id,\n  count(*) FILTER (WHERE billto_shipto_flag = 'bill_to') AS bill_tos,\n  count(*) FILTER (WHERE billto_shipto_flag = 'ship_to') AS ship_tos,\n  count(*) FILTER (WHERE owner_id IS NOT NULL) AS with_owner,\n  (SELECT json_object_agg(coalesce(ph_type, '(none)'), n) FROM (SELECT ph_type, count(*) n FROM hs_customers GROUP BY ph_type) t) AS ph_types,\n  count(*) FILTER (WHERE ph_exclude) AS ph_excluded,\n  max(hs_modified_at) AS newest_change\nFROM hs_customers;",
+        "options": {}
+      }
+    },
+    {
+      "name": "another export running?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1160,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.start_status }}",
+              "rightValue": 409,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "leftValue": "={{ $runIndex }}",
+              "rightValue": 20,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Wait 60s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        400
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 60,
+        "unit": "seconds"
+      }
+    },
+    {
+      "name": "Every 15 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        500
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "since",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        240,
+        500
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Changes since the newest company we have, minus 30 minutes of overlap (upserts are idempotent).\nSELECT (extract(epoch FROM coalesce(max(hs_modified_at), now() - interval '1 day') - interval '30 minutes') * 1000)::bigint AS since_ms,\n  count(*) AS hs_customers\nFROM hs_customers;",
+        "options": {}
+      }
+    },
+    {
+      "name": "HubSpot: changed companies",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        480,
+        500
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "parameters": {
+        "objectType": "0-2",
+        "operation": "search",
+        "searchInputMode": "json",
+        "filterJson": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'hs_lastmodifieddate', operator: 'GTE', value: String($json.since_ms) }] }], sorts: [{ propertyName: 'hs_lastmodifieddate', direction: 'ASCENDING' }] }) }}",
+        "properties": [
+          "name",
+          "e_customer_id",
+          "e_bill_to_id",
+          "e_ship_to_ids",
+          "billto_shipto_flag",
+          "hubspot_owner_id",
+          "address",
+          "address2",
+          "city",
+          "state",
+          "zip",
+          "state_2_char_drop_down",
+          "e_home_branch",
+          "e_default_price_class",
+          "createdate",
+          "hs_lastmodifieddate",
+          "domain",
+          "phone",
+          "industry",
+          "project_harvest",
+          "project_harvest___new_prospect",
+          "open_to_team_selling",
+          "ph_notes",
+          "ph_prospect_notes___parts",
+          "ph_prospect_notes___equipment",
+          "purchasing_power",
+          "scale_of_customer___total",
+          "scale_of_customer___equipment",
+          "this_year_s_budget",
+          "this_year_s_budget_ytd",
+          "this_year_s_target___total",
+          "this_year_s_target_ytd___total",
+          "this_year_s_target___equipment",
+          "this_year_s_target_ytd___equipment"
+        ],
+        "returnAll": true,
+        "returnAllMode": "eachPage",
+        "maxPages": 50
+      }
+    },
+    {
+      "name": "changes to pages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        500
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// HubSpot search output (one item per page, or one per record) -> pages of [{ id, properties }].\nconst recs = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (Array.isArray(j.results)) recs.push(...j.results);\n  else if (j.id && j.properties) recs.push(j);\n}\nconst pages = [];\nfor (let i = 0; i < recs.length; i += 1000) pages.push(recs.slice(i, i + 1000));\nreturn pages.map((p, n) => ({ page: n + 1, pages: pages.length, rows: p.length, results: p }));"
+      }
+    },
+    {
+      "name": "upsert changes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        960,
+        500
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=-- One page of changed companies (dollar-quoted JSON, tag $hsrows$).\nSELECT {{ $json.page }} AS page, hs_customers_upsert($hsrows${{ JSON.stringify($json.results) }}$hsrows$::jsonb) AS rows_written;",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Run full load": {
+      "main": [
+        [
+          {
+            "node": "setup hs_customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "setup hs_customers": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: start export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: start export": {
+      "main": [
+        [
+          {
+            "node": "export task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "export task": {
+      "main": [
+        [
+          {
+            "node": "export started?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "export started?": {
+      "main": [
+        [
+          {
+            "node": "Wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "another export running?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 15s": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: export status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: export status": {
+      "main": [
+        [
+          {
+            "node": "complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "complete?": {
+      "main": [
+        [
+          {
+            "node": "download export",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "keep waiting?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "keep waiting?": {
+      "main": [
+        [
+          {
+            "node": "Wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop: export failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "download export": {
+      "main": [
+        [
+          {
+            "node": "zip?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "zip?": {
+      "main": [
+        [
+          {
+            "node": "unzip",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "read CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "unzip": {
+      "main": [
+        [
+          {
+            "node": "read CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "read CSV": {
+      "main": [
+        [
+          {
+            "node": "rows to pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "rows to pages": {
+      "main": [
+        [
+          {
+            "node": "upsert hs_customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "upsert hs_customers": {
+      "main": [
+        [
+          {
+            "node": "mark archived and check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "another export running?": {
+      "main": [
+        [
+          {
+            "node": "Wait 60s",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop: export not started",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 60s": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: start export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 min": {
+      "main": [
+        [
+          {
+            "node": "since",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "since": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: changed companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: changed companies": {
+      "main": [
+        [
+          {
+            "node": "changes to pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "changes to pages": {
+      "main": [
+        [
+          {
+            "node": "upsert changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "46Nq6SF5h75qB1RN"
+  }
+}

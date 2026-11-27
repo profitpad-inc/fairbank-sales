@@ -69,7 +69,7 @@
   }
 
 
-  // Feedback form, the user menu row above Sign out: like order
+  // Feedback form, the Settings panel row above Sign out: like order
   // placement's feedbackUrl(), with the rep's Eclipse id only.
   var FEEDBACK_URL = 'https://n8n.profitpad.com/form/fairbank-feedback';
 
@@ -78,67 +78,19 @@
     return FEEDBACK_URL + (userId ? '?e_user_id=' + encodeURIComponent(userId) : '');
   }
 
-  // ── Page header ──────────────────────────────────────────────
-  // Same #333 bar as order placement (initHeader() in its app.js): the
-  // Fairbank mark left, a user menu right (the rep's name with a caret;
-  // it opens their email, Eclipse user id and Sign out). It replaces
-  // auth.js's sign-in chip (hidden in styles.css). Sticky; on phones it
-  // slides away while scrolling down and comes back on any scroll up.
+  // ── Left rail (shared with order placement) ──────────────────
+  // The same sidebar as order placement (2026-11-26, on request: "make the
+  // outlook integration page and the main share the same sidebar"): built
+  // by ../order-placement/rail.js (FbRail.build(), loaded before this
+  // script in index.html), with Outlook Sync marked current. Rail on
+  // desktop, bottom bar on phones; styles in ../order-placement/styles.css.
   function initHeader(user) {
-    var name = user.name || user.e_user_id || '';
-    var header = document.createElement('header');
-    header.className = 'fom-header';
-    header.innerHTML =
-      '<div class="fom-header__logo">' +
-        '<img src="fairbank-mark.png" alt="Fairbank" width="32" height="24">' +
-      '</div>' +
-      '<div class="fom-umenu">' +
-        '<button type="button" class="fom-umenu__btn" aria-haspopup="true" aria-expanded="false">' +
-          // Phones show the first name only (CSS swaps the two spans).
-          '<span class="fom-umenu__name fom-umenu__name--full">' + escHtml(name) + '</span>' +
-          '<span class="fom-umenu__name fom-umenu__name--first">' + escHtml(name.split(/\s+/)[0]) + '</span>' +
-          '<svg class="fom-umenu__caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z" fill="currentColor"/></svg>' +
-        '</button>' +
-        '<div class="fom-umenu__panel" hidden>' +
-          (user.email ? '<div class="fom-umenu__row"><span class="fom-umenu__lbl">Email</span>' + escHtml(user.email) + '</div>' : '') +
-          '<div class="fom-umenu__row"><span class="fom-umenu__lbl">Eclipse ID</span>' + escHtml(user.e_user_id || '') + '</div>' +
-          '<a class="fom-umenu__link" target="_blank" rel="noopener" href="' + escHtml(feedbackUrl(user)) + '">Feedback</a>' +
-          '<button type="button" class="fom-umenu__out">Sign out</button>' +
-        '</div>' +
-      '</div>';
-    document.body.insertBefore(header, document.body.firstChild);
-    header.querySelector('.fom-umenu__out').addEventListener('click', function () {
-      if (window.fbSignOut) window.fbSignOut();
+    window.FbRail.build({
+      user: user,
+      current: 'outlook',
+      base: '../order-placement/',
+      feedbackUrl: feedbackUrl(user),
     });
-
-    // User menu: the name button toggles it; a click outside or Escape
-    // closes it (Escape puts focus back on the button).
-    var menuBtn = header.querySelector('.fom-umenu__btn');
-    var menu = header.querySelector('.fom-umenu__panel');
-    function setMenu(open) {
-      menu.hidden = !open;
-      menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    }
-    menuBtn.addEventListener('click', function () { setMenu(menu.hidden); });
-    document.addEventListener('click', function (e) {
-      if (!menu.hidden && !header.querySelector('.fom-umenu').contains(e.target)) setMenu(false);
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !menu.hidden) { setMenu(false); menuBtn.focus(); }
-    });
-
-    // Phones only (the class does nothing on desktop, see styles.css):
-    // hide on a scroll down past the header, show again on a scroll up.
-    // Moves under 4px are ignored so a resting finger does not flicker it.
-    var lastY = window.scrollY;
-    window.addEventListener('scroll', function () {
-      var y = window.scrollY;
-      if (y <= header.offsetHeight) header.classList.remove('fom-header--hidden');
-      else if (y - lastY > 4) header.classList.add('fom-header--hidden');
-      else if (lastY - y > 4) header.classList.remove('fom-header--hidden');
-      else return;
-      lastY = y;
-    }, { passive: true });
   }
 
 
@@ -149,8 +101,11 @@
     navBtns.forEach(function (btn) {
       var on = btn.dataset.tab === name;
       btn.classList.toggle('active', on);
+      btn.classList.toggle('fop-tab--active', on);
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    // Shows the open tab's Refresh / Reload button (styles.css).
+    document.querySelector('.fairbank-outlook-module .fom-main').setAttribute('data-tab', name);
     document.querySelectorAll('.fairbank-outlook-module .fom-panel').forEach(function (p) {
       p.classList.toggle('active', p.id === 'fom-panel-' + name);
     });
@@ -306,8 +261,21 @@
     renderChartTable();
   }
 
+  // The dashboard's Sort and Chart / Table picks live in the URL (?sort=,
+  // ?view=; 2026-11-26, on request: a refresh keeps them). null or the
+  // default removes the param. The tab stays in the hash (setTab).
+  function setUrlParam(key, value) {
+    try {
+      var p = new URLSearchParams(location.search);
+      if (value == null) p.delete(key); else p.set(key, value);
+      var q = p.toString();
+      history.replaceState(history.state, '', location.pathname + (q ? '?' + q : '') + location.hash);
+    } catch (_) {}
+  }
+
   function setChartView(view) {
     chartView = view;
+    setUrlParam('view', view === 'table' ? 'table' : null);
     $('fom-chart-card').classList.toggle('show-table', view === 'table');
     document.querySelectorAll('#fom-chart-card .fom-segmented button').forEach(function (b) {
       b.classList.toggle('active', b.dataset.view === view);
@@ -391,6 +359,7 @@
 
   $('fom-chart-sort').addEventListener('change', function () {
     chartSort = this.value;
+    setUrlParam('sort', chartSort === 'sent' ? null : chartSort);
     hideTip();
     if (infoUsers.length) { renderChart(); renderChartTable(); }
   });
@@ -853,7 +822,29 @@
   // auth.js sets FB_USER once the rep is signed in (the page stays
   // hidden behind its sign-in gate until then).
   if (window.FB_USER) initHeader(window.FB_USER);
+  // Admins only (2026-11-26, on request: "only becchr should be able to
+  // see ... the outlook integration"), the same list and check as the
+  // Users page (FbRail.isAdmin(), rail.js). Signed out, auth.js's gate
+  // hides the page and sign-in reloads it, so nothing loads until then.
+  // This only hides the page: the outlook-dash webhook itself is not
+  // protected by a session token.
+  if (!window.FB_USER || !window.FbRail.isAdmin(window.FB_USER)) {
+    if (window.FB_USER) {
+      document.querySelector('.fairbank-outlook-module').innerHTML =
+        '<div class="fcu"><div class="fcu-empty-state"><strong>Only admins can open this page.</strong>' +
+        '<a class="fop-btn fop-btn--ghost fop-btn--sm" href="../order-placement/">Back to order placement</a></div></div>';
+    }
+    return;
+  }
   setTab(location.hash === '#dashboard' ? 'dashboard' : 'settings');
+  // ?sort= / ?view= from a refresh (setUrlParam)
+  var startParams = new URLSearchParams(location.search);
+  var startSort = startParams.get('sort');
+  if (startSort && CHART_SORTS[startSort] && $('fom-chart-sort').querySelector('option[value="' + startSort + '"]')) {
+    chartSort = startSort;
+    $('fom-chart-sort').value = startSort;
+  }
+  if (startParams.get('view') === 'table') setChartView('table');
   loadInfo();
   loadSettings();
 

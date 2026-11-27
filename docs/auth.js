@@ -412,3 +412,84 @@
     document.body.appendChild(chip);
   }
 })();
+
+/* ============================================================
+   No autofill suggestions (same approach as the ProfitPad CRM's
+   web/src/lib/no-autofill.ts)
+   ------------------------------------------------------------
+   Every box on these pages holds a customer's or a rep's data, never
+   the signed-in rep's own, so suggestions from the browser or a
+   password manager (1Password, LastPass, Bitwarden, Dashlane) are
+   never wanted. Instead of tagging inputs by hand, this watches each
+   page and tags every text box and textarea as it appears. A box that
+   already sets its own autocomplete value keeps it.
+
+   Email boxes: browsers turn off macOS Text Replacement (typing "pma"
+   to get an address) and autocorrect inside type=email, so any
+   type=email box becomes type=text with inputmode=email (the email
+   keyboard on phones) and autocapitalize=off. Pages do their own
+   email format checks, so nothing relied on the browser's check.
+   ============================================================ */
+(function () {
+  'use strict';
+  if (window.__fbNoAutofill) return;
+  window.__fbNoAutofill = true;
+
+  var SKIP_TYPES = { hidden: 1, checkbox: 1, radio: 1, button: 1, submit: 1, reset: 1, file: 1, range: 1, color: 1, image: 1 };
+  var IGNORE_ATTRS = [
+    ['data-1p-ignore', ''],       // 1Password
+    ['data-lpignore', 'true'],    // LastPass
+    ['data-bwignore', ''],        // Bitwarden
+    ['data-form-type', 'other'],  // Dashlane
+  ];
+
+  function tag(el) {
+    if (el instanceof HTMLInputElement) {
+      var type = (el.getAttribute('type') || 'text').toLowerCase();
+      if (SKIP_TYPES[type]) return;
+      if (type === 'email') {
+        el.setAttribute('type', 'text');
+        if (!el.hasAttribute('inputmode')) el.setAttribute('inputmode', 'email');
+        if (!el.hasAttribute('autocapitalize')) el.setAttribute('autocapitalize', 'off');
+      }
+    } else if (!(el instanceof HTMLTextAreaElement)) {
+      return;
+    }
+    if (el.hasAttribute('data-1p-ignore')) return;
+    for (var i = 0; i < IGNORE_ATTRS.length; i++) {
+      if (!el.hasAttribute(IGNORE_ATTRS[i][0])) el.setAttribute(IGNORE_ATTRS[i][0], IGNORE_ATTRS[i][1]);
+    }
+    if (!el.hasAttribute('autocomplete')) el.setAttribute('autocomplete', 'off');
+  }
+
+  function tagTree(root) {
+    tag(root);
+    if (root.querySelectorAll) Array.prototype.forEach.call(root.querySelectorAll('input, textarea'), tag);
+  }
+
+  // The observer runs a beat after a box is inserted, but password managers
+  // decide what to offer on the first focus, and pages focus boxes right
+  // after rendering. So also tag a box just before it can take focus.
+  [HTMLInputElement.prototype, HTMLTextAreaElement.prototype].forEach(function (proto) {
+    var focus = proto.focus;
+    proto.focus = function (options) {
+      tag(this);
+      return focus.call(this, options);
+    };
+  });
+  window.addEventListener('focusin', function (e) {
+    if (e.target instanceof Element) tag(e.target);
+  }, true);
+
+  function start() {
+    tagTree(document.body);
+    new MutationObserver(function (records) {
+      records.forEach(function (r) {
+        if (r.type === 'attributes') { tag(r.target); return; } // a box whose type changed
+        r.addedNodes.forEach(function (n) { if (n instanceof Element) tagTree(n); });
+      });
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
+  }
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+})();

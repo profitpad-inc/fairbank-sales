@@ -1,0 +1,418 @@
+/* ============================================================
+   Fairbank: shared sidebar (2026-11-26, on request: "make the outlook
+   integration page and the main share the same sidebar")
+
+   One builder for the left rail, its Settings panel and the phone bottom
+   bar, loaded before the page script on every page that has the rail:
+   order placement (index, side, details), new-customer/, customers/,
+   users/ (all through app.js's initHeader()), ../outlook-integration/
+   (index.js) and ../product-lookup/ (app.js). Styles are in order-placement/styles.css (.fop-rail*,
+   .fop-tabbar*, .fop-sheet-backdrop), which all of those pages load.
+
+   FbRail.build({ user, current, base, feedbackUrl }):
+     user         window.FB_USER (auth.js)
+     current      the page: "order-placement", "new-customer", "customers",
+                  "users", "outlook" or "product-lookup"; marks its item
+                  (aria-current)
+     base         the path from this page to order-placement/ ("" there,
+                  "../" one folder down, "../order-placement/" from
+                  outlook-integration/)
+     feedbackUrl  the Feedback row's link
+   Returns { rail, tabbar, panel }. Built once per page: FbRail.mount()
+   builds it right after <body> (an inline script on each page, so it is
+   there from the first paint), and the page script's build() call then
+   gets the same elements back with the user rows redrawn and the Feedback
+   link set. So rail.js loads without defer. The rail's mark and Search carry
+   data-side="home" / "search" so order placement can open
+   its customer search in place (initApp()); elsewhere they are plain links.
+   The rail's empty [data-cell="hdr-links"] is filled by order placement
+   with HS Deal / HS Customer (FbRail.item()).
+
+   Layout (in the format of the ProfitPad CRM's Sidebar.tsx and, on phones,
+   its BottomBar in MobileNav.tsx):
+   - Desktop: the Fairbank mark and Search (current on order placement);
+     a divider; Customers, then Users and Outlook Sync, each only on its
+     own page and only for ADMIN_USERS (the Settings panel links to both,
+     also for ADMIN_USERS only); at the bottom
+     Expand / Collapse (saved per browser, SIDE_KEY) and Settings, whose
+     panel opens beside the rail.
+   - Phones (<768px, CSS): the rail is hidden and the bottom bar shows
+     Customers, Search and Settings; Settings opens the same panel as a
+     sheet over a dimmed page.
+   ============================================================ */
+(function () {
+  "use strict";
+
+  var SIDE_KEY = "fop-rail-expanded";
+  var THEME_KEY = "fop-theme";
+
+  // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
+  // request: "for now just becchr"). Matched against the page's user, so an
+  // admin acting as another rep (?e_user_id=) sees the pages as that rep
+  // does, without Users or Outlook integration (2026-11-26, on request: "if
+  // becchr is acting as coxdav, he shouldn't be able to see the outlook and
+  // users menus"). auth.js sets FB_USER.e_user_id to the rep acted as from
+  // the start, so the early mount() already gets it right. app.js uses this
+  // check too (FbRail.isAdmin); the flows check the same list on the
+  // session token, which stays the admin's own (ADMINS in
+  // n8n-flows/admin-users-list.json and admin-user-update.json).
+  var ADMIN_USERS = ["BECCHR"];
+
+  function isAdmin(user) {
+    var id = String(user.e_user_id || "").toUpperCase();
+    return ADMIN_USERS.indexOf(id) !== -1;
+  }
+
+  // Who sees the Executive Dash (2026-11-27, on request: "the exec dash
+  // should only be visible to these users"). Login emails (lower case),
+  // checked against HubSpot users, because seven of the ten have no
+  // e_user_id in HubSpot yet (Lon Jennings, Darrin Cox, Holli McCormick,
+  // Blaine Hutson, Vitaly Kan, Joshua Koh, Mia Shappee), so an Eclipse id
+  // list could not name them. Matched against the page's user like
+  // isAdmin(), so an exec acting as another rep sees what that rep sees.
+  // The webhook checks the same list on the session token's email (EXEC
+  // in the Validate node of n8n-flows/executive.json); keep both in step.
+  var EXEC_EMAILS = [
+    "lonj@fairbankequipment.com",       // Lon Jennings
+    "darrinc@fairbankequipment.com",    // Darrin Cox
+    "hollim@fairbankequipment.com",     // Holli McCormick
+    "brians@fairbankequipment.com",     // Brian Snyder (SNYBRI)
+    "blaineh@fairbankequipment.com",    // Blaine Hutson
+    "chris.becher@profitpad.com",       // Chris Becher (BECCHR)
+    "ali.ismail@profitpad.com",         // Ali Ismail (ISMALI)
+    "vitaly@profitpad.com",             // Vitaly Kan
+    "josh.koh@profitpad.com",           // Joshua Koh
+    "mshappee@bigwsales.com",           // Mia Shappee
+  ];
+
+  function isExec(user) {
+    var email = String(user.email || "").trim().toLowerCase();
+    return !!email && EXEC_EMAILS.indexOf(email) !== -1;
+  }
+
+  // Lucide icons (lucide.dev, ISC licence), the paths of lucide-react 1.74
+  // as the CRM uses them, drawn at 20px with a 1.75 stroke like its sidebar.
+  var LUCIDE = {
+    search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+    settings: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+    panelLeftOpen: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/>',
+    panelLeftClose: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/>',
+    handshake: '<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2"/><path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3"/><path d="M3 4h8"/>',
+    building2: '<path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
+    userCog: '<path d="M10 15H6a4 4 0 0 0-4 4v2"/><path d="m14.305 16.53.923-.382"/><path d="m15.228 13.852-.923-.383"/><path d="m16.852 12.228-.383-.923"/><path d="m16.852 17.772-.383.924"/><path d="m19.148 12.228.383-.923"/><path d="m19.53 18.696-.382-.924"/><path d="m20.772 13.852.924-.383"/><path d="m20.772 16.148.924.383"/><circle cx="18" cy="15" r="3"/><circle cx="9" cy="7" r="4"/>',
+    packageSearch: '<path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/><circle cx="18.5" cy="15.5" r="2.5"/><path d="M20.27 17.27 22 19"/>',
+    mail: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
+    chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+    trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  };
+
+  // The theme row's icons (shows the theme a click switches to).
+  var SUN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>';
+  var MOON_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function icon(name) {
+    return '<svg class="fop-rail__icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"' +
+      ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + LUCIDE[name] + "</svg>";
+  }
+
+  // One rail entry: an icon and its label (the label shows only expanded;
+  // collapsed, the title is the tooltip). attrs: extra attributes as text.
+  function item(tag, iconName, label, attrs) {
+    return "<" + tag + ' class="fop-rail__item" ' + (attrs || "") + ' title="' + esc(label) + '">' +
+      icon(iconName) + '<span class="fop-rail__label">' + esc(label) + "</span></" + tag + ">";
+  }
+
+  function currentAttr(on) { return on ? ' aria-current="page"' : ""; }
+
+  function currentTheme() {
+    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  }
+
+  function bindThemeBtn(btn) {
+    function paint() {
+      var light = currentTheme() === "light";
+      btn.innerHTML = (light ? MOON_ICON : SUN_ICON) + "<span>" + (light ? "Dark mode" : "Light mode") + "</span>";
+    }
+    paint();
+    btn.addEventListener("click", function () {
+      var next = currentTheme() === "light" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode: not saved */ }
+      paint();
+    });
+  }
+
+  // The Settings menu: either button (rail or phone bar) toggles the panel;
+  // a click outside it (the phone backdrop included) or Escape closes it
+  // (Escape puts focus back on the button that opened it).
+  function bindMenu(btns, panel, backdrop) {
+    var opener = btns[0];
+    function setOpen(open) {
+      panel.hidden = !open;
+      backdrop.hidden = !open;
+      btns.forEach(function (b) { b.setAttribute("aria-expanded", open && b === opener ? "true" : "false"); });
+    }
+    btns.forEach(function (b) {
+      b.addEventListener("click", function () { opener = b; setOpen(panel.hidden); });
+    });
+    document.addEventListener("click", function (e) {
+      if (panel.hidden || panel.contains(e.target)) return;
+      if (btns.some(function (b) { return b.contains(e.target); })) return;
+      setOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !panel.hidden) { setOpen(false); opener.focus(); }
+    });
+  }
+
+  // The Settings panel's user rows. Redrawn when build() runs again (the
+  // rep acted as is looked up after the early mount(), auth.js).
+  function userRowsHtml(user) {
+    var name = user.name || user.e_user_id || "";
+    return '<div class="fop-umenu__row">' +
+      '<span class="fop-umenu__lbl">' + (user.acting_for ? "Acting as" : "Signed in") + "</span>" + esc(name) + "</div>" +
+      // Acting as another rep (?e_user_id=): who is really signed in.
+      (user.acting_for ? '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Signed in as</span>' +
+        esc(user.acting_for.name || user.acting_for.e_user_id) + "</div>" : "") +
+      (user.email ? '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Email</span>' + esc(user.email) + "</div>" : "") +
+      '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Eclipse ID</span>' + esc(user.e_user_id || "") + "</div>";
+  }
+
+  // True when this page is framed inside an orders panel: Customers, Orders,
+  // or Project Harvest (reports, added 2026-11-26: it reuses the Customers
+  // panel, so order placement there drew a second rail)
+  // (the same check as fopEmbedded() in app.js).
+  function embedded() {
+    try {
+      return window.parent !== window && !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"]');
+    } catch (e) { return false; }
+  }
+
+  // Early mount (2026-11-26, on request: "the sidebar shouldn't disappear
+  // when i switch between users and companies"). Called by an inline
+  // script right after <body> on every page with the rail, so the rail is
+  // there from the first paint instead of only once the page script has
+  // loaded (and, acting as a rep, their lookup has answered). The page
+  // script's own build() call then reuses it and sets the Feedback link.
+  // Signed out (auth.js's gate) it does nothing, and the page builds the
+  // rail after sign-in as before. opts: { current, base } as for build().
+  function mount(opts) {
+    if (!window.FB_USER || !document.body) return;
+    if (opts.current !== "customers" && opts.current !== "deals" && opts.current !== "reports" && embedded()) document.documentElement.classList.add("fop-embed");
+    build({ user: window.FB_USER, current: opts.current, base: opts.base });
+  }
+
+  var built = null;
+
+  function build(opts) {
+    var user = opts.user || {};
+    // Already built (mount()): redraw what may have changed since, the
+    // user rows and the Feedback link, and hand back the same elements.
+    if (built) {
+      built.panel.querySelector('[data-cell="user-rows"]').innerHTML = userRowsHtml(user);
+      var execItem = built.rail.querySelector('[data-cell="exec-item"]');
+      if (execItem) execItem.hidden = !isExec(user);
+      if (opts.feedbackUrl) built.panel.querySelector('[data-cell="hdr-feedback"]').href = opts.feedbackUrl;
+      return built;
+    }
+    var current = opts.current || "order-placement";
+    var base = opts.base || "";
+    // Keep ?e_user_id= (acting as another rep, auth.js) on every link.
+    var actAs = new URLSearchParams(window.location.search).get("e_user_id");
+    function link(path) { return (path || "./") + (actAs ? "?e_user_id=" + encodeURIComponent(actAs) : ""); }
+    var home = link(base);                                       // order placement's customer search
+    var customers = link(base + "customers/");
+    var deals = link(base + "orders/");
+    var users = link(base + "users/");
+    var reports = link(base + "reports/");
+    var executive = link(base + "executive/");
+    var outlook = link(base + "../outlook-integration/");
+    var productLookup = link(base + "../product-lookup/");
+    var opPage = current === "order-placement" || current === "new-customer";
+    var admin = isAdmin(user);
+
+    var rail = document.createElement("nav");
+    rail.className = "fop-rail";
+    rail.setAttribute("aria-label", "Main");
+    rail.innerHTML =
+      '<div class="fop-rail__top">' +
+      '<a class="fop-rail__logo" href="' + esc(home) + '" data-side="home" title="Order placement" aria-label="Fairbank order placement">' +
+      '<img src="' + esc(base) + 'fairbank-mark.png" alt="" width="32" height="24"></a>' +
+      // Search is order placement's customer search, so it is the current
+      // item there (and on New customer, part of order placement). There is
+      // no separate Order placement item (removed 2026-11-26, on request: it
+      // went to the same place).
+      item("a", "search", "Search", 'href="' + esc(home) + '" data-side="search"' + currentAttr(opPage)) +
+      // Product Lookup, right under Search on every page, for everyone
+      // (2026-11-26, on request: "show this icon permanently, just below
+      // the search icon. don't show it on mobile"). Not on the phone
+      // bottom bar (the rail itself is hidden under 768px).
+      item("a", "packageSearch", "Product Lookup", 'href="' + esc(productLookup) + '"' + currentAttr(current === "product-lookup")) +
+      "</div>" +
+      '<div class="fop-rail__items">' +
+      '<div class="fop-rail__divider"></div>' +
+      item("a", "building2", "Customers", 'href="' + esc(customers) + '"' + currentAttr(current === "customers")) +
+      // Orders table (HubSpot deals; 2026-11-26, on request, renamed from
+      // "Deals" the same day), under Customers.
+      item("a", "handshake", "Orders", 'href="' + esc(deals) + '"' + currentAttr(current === "deals")) +
+      // Reports (Project Harvest, 2026-11-26), under Orders, for everyone.
+      item("a", "chartColumn", "Reports", 'href="' + esc(reports) + '"' + currentAttr(current === "reports")) +
+      // Executive Dash (HubSpot dashboard 21234379 in SQL, 2026-11-26), under
+      // Reports, for EXEC_EMAILS only (hidden otherwise; build() re-checks it
+      // once the rep acted as is looked up).
+      item("a", "trendingUp", "Executive", 'href="' + esc(executive) + '" data-cell="exec-item"' +
+        (isExec(user) ? "" : " hidden") + currentAttr(current === "executive")) +
+      // Users and Outlook Sync: admins only (2026-11-26, on request: "only
+      // becchr should be able to see the users menu and the outlook
+      // integration"), and each shows in the rail only on its own page
+      // ("only show the users icon in the left sidebar when it's open, like
+      // the outlook integration"); elsewhere the Settings panel's links are
+      // the way there. "Outlook Sync" (the page's title): "Outlook
+      // integration" is cut off in the 200px expanded rail.
+      (admin && current === "users" ? item("a", "userCog", "Users", 'href="' + esc(users) + '"' + currentAttr(true)) : "") +
+      (admin && current === "outlook" ? item("a", "mail", "Outlook Sync", 'href="' + esc(outlook) + '"' + currentAttr(true)) : "") +
+      '<div class="fop-rail__links" data-cell="hdr-links"></div>' +
+      "</div>" +
+      '<div class="fop-rail__bottom">' +
+      item("button", "panelLeftOpen", "Expand", 'type="button" data-side="toggle"') +
+      item("button", "settings", "Settings", 'type="button" data-side="settings" aria-haspopup="true" aria-expanded="false"') +
+      "</div>";
+
+    var panel = document.createElement("div");
+    panel.className = "fop-rail__panel";
+    panel.hidden = true;
+    panel.innerHTML =
+      '<div data-cell="user-rows">' + userRowsHtml(user) + "</div>" +
+      '<button type="button" class="fop-umenu__theme"></button>' +
+      // Admin pages, above Feedback: Users and the Outlook Sync settings
+      // page (2026-11-26, on request), for ADMIN_USERS only.
+      (admin ? '<a class="fop-umenu__link" href="' + esc(users) + '">Users</a>' +
+        '<a class="fop-umenu__link" href="' + esc(outlook) + '">Outlook integration</a>' : "") +
+      '<a class="fop-umenu__link" data-cell="hdr-feedback" target="_blank" rel="noopener" href="' + esc(opts.feedbackUrl || "") + '">Feedback</a>' +
+      '<button type="button" class="fop-umenu__out">Sign out</button>';
+
+    var tabbar = document.createElement("nav");
+    tabbar.className = "fop-tabbar";
+    tabbar.setAttribute("aria-label", "Main");
+    tabbar.innerHTML =
+      '<a class="fop-tabbar__item" href="' + esc(customers) + '"' + currentAttr(current === "customers") + ">" +
+        icon("building2") + "<span>Customers</span></a>" +
+      '<a class="fop-tabbar__item" href="' + esc(home) + '" data-side="search"' + currentAttr(opPage) + ">" +
+        icon("search") + "<span>Search</span></a>" +
+      '<button type="button" class="fop-tabbar__item" data-side="settings" aria-haspopup="true" aria-expanded="false">' +
+        icon("settings") + "<span>Settings</span></button>";
+
+    var backdrop = document.createElement("div");
+    backdrop.className = "fop-sheet-backdrop";
+    backdrop.hidden = true;
+
+    document.body.insertBefore(rail, document.body.firstChild);
+    document.body.appendChild(tabbar);
+    document.body.appendChild(backdrop);
+    document.body.appendChild(panel);
+    document.body.classList.add("fop-has-rail");
+
+    bindThemeBtn(panel.querySelector(".fop-umenu__theme"));
+    panel.querySelector(".fop-umenu__out").addEventListener("click", function () {
+      if (window.fbSignOut) window.fbSignOut();
+    });
+    bindMenu([rail.querySelector('[data-side="settings"]'), tabbar.querySelector('[data-side="settings"]')], panel, backdrop);
+
+    // Expand / Collapse: the label says what a click does; the icon is the
+    // CRM's (PanelLeftOpen collapsed, PanelLeftClose expanded).
+    var toggle = rail.querySelector('[data-side="toggle"]');
+    function setExpanded(on) {
+      document.documentElement.classList.toggle("fop-rail-x", on);
+      var label = on ? "Collapse" : "Expand";
+      toggle.title = label;
+      toggle.innerHTML = icon(on ? "panelLeftClose" : "panelLeftOpen") + '<span class="fop-rail__label">' + label + "</span>";
+      try { localStorage.setItem(SIDE_KEY, on ? "1" : "0"); } catch (e) { /* private mode: not saved */ }
+    }
+    var saved = false;
+    try { saved = localStorage.getItem(SIDE_KEY) === "1"; } catch (e) { /* private mode */ }
+    setExpanded(saved);
+    toggle.addEventListener("click", function () { setExpanded(!document.documentElement.classList.contains("fop-rail-x")); });
+
+    built = { rail: rail, tabbar: tabbar, panel: panel, current: current,
+      links: { customers: customers, deals: deals, "order-placement": home } };
+    focusOnArrival(current);
+    return built;
+  }
+
+  // ── Page shortcuts (2026-11-26, on request: "ctrl/alt c for customers,
+  // ctrl/alt o for orders, ctrl/alt s for search") ──
+  // Control on a Mac, Alt elsewhere (app.js's isShortcutMod(); Control+C /
+  // Control+O / Control+N are the browser's own on Windows):
+  //   C  Customers, its search box focused
+  //   O  Orders, its search box focused
+  //   S  Search (order placement's customer search, box focused)
+  // On the page already, only the box is focused (Search on order placement
+  // goes through the rail's Search link, so leaving an unsaved order asks
+  // first). Elsewhere the page opens and the box is focused once it is drawn
+  // (FOCUS_KEY in sessionStorage, read by focusOnArrival()).
+  // Page shortcuts win: the listener is on window, so it runs after the
+  // page's own (on #app and document) and skips a key they took
+  // (defaultPrevented). That keeps order placement's Alt+O / Alt+S (new
+  // order, new ship-to, place order, stock), and the Customers panel's
+  // Alt+O / Alt+N (initCustomers()).
+  // In a page framed in a Customers or Orders panel, a key the frame did not
+  // take goes up to the parent page, as if pressed there.
+  var isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  function isShortcutMod(e) { return isMac ? e.ctrlKey && !e.altKey && !e.metaKey : e.altKey && !e.ctrlKey && !e.metaKey; }
+  var FOCUS_KEY = "fop-focus-search";
+  var SHORTCUT_PAGE = { KeyC: "customers", KeyO: "deals", KeyS: "order-placement" };
+  var SEARCH_BOX = { customers: "#fcu-q", deals: "#fdl-q", "order-placement": "#fop-customer-search" };
+
+  // Focus the box once it is there (app.js draws the page after load).
+  function focusBox(sel) {
+    var tries = 0;
+    (function look() {
+      var el = document.querySelector(sel);
+      if (el && !el.disabled && !el.closest("[hidden]")) { el.focus(); if (el.select) el.select(); return; }
+      if (++tries < 100) setTimeout(look, 50);
+    })();
+  }
+
+  function focusOnArrival(current) {
+    var want = null;
+    try { want = sessionStorage.getItem(FOCUS_KEY); sessionStorage.removeItem(FOCUS_KEY); } catch (e) { /* private mode */ }
+    if (want && want === current && SEARCH_BOX[want] && !embedded()) focusBox(SEARCH_BOX[want]);
+  }
+
+  function runShortcut(page) {
+    if (!built) return;
+    if (page === "order-placement" && built.current === "order-placement") {
+      built.rail.querySelector('[data-side="search"]').click();
+      return;
+    }
+    if (page === built.current) { focusBox(SEARCH_BOX[page]); return; }
+    try { sessionStorage.setItem(FOCUS_KEY, page); } catch (e) { /* private mode: page opens, box not focused */ }
+    window.location.href = built.links[page];
+  }
+
+  window.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || !isShortcutMod(e) || e.shiftKey) return;
+    var page = SHORTCUT_PAGE[e.code];
+    if (!page) return;
+    e.preventDefault();
+    if (embedded()) {
+      try {
+        var P = window.parent;
+        P.document.dispatchEvent(new P.KeyboardEvent("keydown", {
+          key: e.key, code: e.code, ctrlKey: e.ctrlKey, altKey: e.altKey, bubbles: true, cancelable: true,
+        }));
+      } catch (err) { /* parent gone */ }
+      return;
+    }
+    runShortcut(page);
+  });
+
+  window.FbRail = { build: build, mount: mount, item: item, icon: icon, isAdmin: isAdmin, ADMIN_USERS: ADMIN_USERS, isExec: isExec, EXEC_EMAILS: EXEC_EMAILS };
+})();

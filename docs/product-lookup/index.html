@@ -22,9 +22,13 @@
        tiles), so both pages look the same; styles.css adds this page's bits. -->
   <link rel="stylesheet" href="../order-placement/styles.css">
   <link rel="stylesheet" href="styles.css">
+  <!-- The shared sidebar (FbRail), the same as order placement's. -->
+  <script src="../order-placement/rail.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
+  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). -->
+  <script>window.FbRail && FbRail.mount({ current: "product-lookup", base: "../order-placement/" });</script>
   <!--
     Product lookup: search a product, then see every order with a line for
     it (or the customers on those orders). ?e_product_id=106331 opens a
