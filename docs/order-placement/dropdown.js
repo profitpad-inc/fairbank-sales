@@ -32,6 +32,13 @@
   // the one open list: { select, pop, search, options, shown, active, searchable, openedAt }
   var cur = null;
 
+  // On a touch screen nothing is focused from code (2026-11-27, iOS Chrome:
+  // the Executive Dash and Harvest owner pickers would not open). Focusing
+  // the select there brings up iOS's own picker, and focusing the search box
+  // brings up the keyboard; the two fought and the list closed again. The
+  // search box is still there to tap.
+  function focusSel(el) { if (!touch && el && el.isConnected) el.focus({ preventScroll: true }); }
+
   function managed(t) {
     return t && t.tagName === "SELECT" && !t.multiple && !(t.size > 1) && !t.hasAttribute("data-native-select");
   }
@@ -144,9 +151,9 @@
     if (row) row.scrollIntoView({ block: "nearest" });
     if (cur.search) {
       cur.search.addEventListener("input", function () { cur.active = 0; draw(); });
-      cur.search.focus({ preventScroll: true });
+      focusSel(cur.search);
     } else if (document.activeElement !== select) {
-      select.focus({ preventScroll: true });
+      focusSel(select);
     }
     pop.addEventListener("mousedown", function (e) {
       // clicks in the list keep focus on the select or the search box, and
@@ -172,7 +179,7 @@
     if (c.pop.parentNode) c.pop.parentNode.removeChild(c.pop);
     c.select.classList.remove("fdd-open");
     c.select.setAttribute("aria-expanded", "false");
-    if (refocus && c.select.isConnected) c.select.focus({ preventScroll: true });
+    if (refocus) focusSel(c.select);
   }
 
   function pick(o) {
@@ -210,9 +217,13 @@
       if (Date.now() - cur.openedAt > 400) close(true);
       return;
     }
-    t.focus({ preventScroll: true });
     open(t);
   }, { capture: true, passive: false });
+  // If the phone focuses the select anyway (its own picker on the way), take
+  // the focus back off it while our list is open for it.
+  document.addEventListener("focusin", function (e) {
+    if (touch && cur && e.target === cur.select) e.target.blur();
+  }, true);
   document.addEventListener("touchstart", function (e) {
     var p = e.touches && e.touches[0];
     touchFrom = p ? { x: p.clientX, y: p.clientY } : null;
