@@ -37,7 +37,8 @@
      Expand / Collapse (saved per browser, SIDE_KEY) and Settings, whose
      panel opens beside the rail.
    - Phones (<768px, CSS): the rail is hidden and the bottom bar shows
-     Customers, Search and Settings; Settings opens the same panel as a
+     Harvest (reports/), Customers, Search and Settings, or for
+     ADMIN_USERS Executive, Harvest, Orders and Settings; Settings opens the same panel as a
      sheet over a dimmed page.
    ============================================================ */
 (function () {
@@ -220,6 +221,8 @@
       var execItem = built.rail.querySelector('[data-cell="exec-item"]');
       if (execItem) execItem.hidden = !isExec(user);
       if (opts.feedbackUrl) built.panel.querySelector('[data-cell="hdr-feedback"]').href = opts.feedbackUrl;
+      Array.prototype.forEach.call(built.tabbar.querySelectorAll("a.fop-tabbar__item"), function (a) { a.remove(); });
+      built.tabbar.insertAdjacentHTML("afterbegin", built.tabLinksHtml(user));
       return built;
     }
     var current = opts.current || "order-placement";
@@ -301,11 +304,26 @@
     var tabbar = document.createElement("nav");
     tabbar.className = "fop-tabbar";
     tabbar.setAttribute("aria-label", "Main");
-    tabbar.innerHTML =
-      '<a class="fop-tabbar__item" href="' + esc(customers) + '"' + currentAttr(current === "customers") + ">" +
-        icon("building2") + "<span>Customers</span></a>" +
-      '<a class="fop-tabbar__item" href="' + esc(home) + '" data-side="search"' + currentAttr(opPage) + ">" +
-        icon("search") + "<span>Search</span></a>" +
+    // Phone bottom bar (2026-11-27, on request): Harvest, Customers, Search,
+    // Settings; for ADMIN_USERS: Executive, Harvest, Orders, Settings
+    // ("for admins it'll be executive dash, then harvest, then deals, then
+    // settings"; the deals table is labelled Orders, as in the rail). Harvest
+    // is the Project Harvest reports page. The links are redrawn by build()
+    // when the rep acted as is known; Settings stays put (bindMenu()).
+    function tab(href, iconName, label, on, extra) {
+      return '<a class="fop-tabbar__item" href="' + esc(href) + '"' + (extra || "") + currentAttr(on) + ">" +
+        icon(iconName) + "<span>" + esc(label) + "</span></a>";
+    }
+    function tabLinksHtml(u) {
+      var harvest = tab(reports, "chartColumn", "Harvest", current === "reports");
+      if (isAdmin(u)) {
+        return tab(executive, "trendingUp", "Executive", current === "executive") + harvest +
+          tab(deals, "handshake", "Orders", current === "deals");
+      }
+      return harvest + tab(customers, "building2", "Customers", current === "customers") +
+        tab(home, "search", "Search", opPage, ' data-side="search"');
+    }
+    tabbar.innerHTML = tabLinksHtml(user) +
       '<button type="button" class="fop-tabbar__item" data-side="settings" aria-haspopup="true" aria-expanded="false">' +
         icon("settings") + "<span>Settings</span></button>";
 
@@ -340,7 +358,7 @@
     setExpanded(saved);
     toggle.addEventListener("click", function () { setExpanded(!document.documentElement.classList.contains("fop-rail-x")); });
 
-    built = { rail: rail, tabbar: tabbar, panel: panel, current: current,
+    built = { rail: rail, tabbar: tabbar, panel: panel, current: current, tabLinksHtml: tabLinksHtml,
       links: { customers: customers, deals: deals, "order-placement": home } };
     focusOnArrival(current);
     return built;

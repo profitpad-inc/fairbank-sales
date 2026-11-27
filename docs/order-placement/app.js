@@ -9433,6 +9433,7 @@
       edit.orig = editSnap(edit);
       if (key === "phones") setPhoneRegions();
       paintEdit(key, key === "phones" ? '[data-ed="number"]' : '[data-ed="value"]');
+      openEditList(key);
       // The parser loads in the background; the pickers show when it is in.
       if (key === "phones" && !cuPhoneRegionList) {
         cuLoadPhoneLib().then(function (lib) {
@@ -9442,11 +9443,20 @@
       }
       if (key === "industry" && !cuIndustries) {
         cuLoadIndustries().then(function () {
-          if (edit && edit.key === "industry") paintEdit("industry", '[data-ed="value"]');
+          if (edit && edit.key === "industry") { paintEdit("industry", '[data-ed="value"]'); openEditList("industry"); }
         }).catch(function (err) {
           if (edit && edit.key === "industry") { edit.optsError = "Could not load the industry list: " + err.message; paintEdit("industry"); }
         });
       }
+    }
+    // Industry and Project Harvest customer type: starting the edit (pencil
+    // or row click) opens the dropdown's list at once, no second click
+    // (2026-11-27, on request). dropdown.js draws it; without that file the
+    // select just stays focused.
+    function openEditList(key) {
+      if (key !== "industry" && key !== "ph_type") return;
+      var s = panel.querySelector('[data-edit="' + key + '"] select[data-ed="value"]');
+      if (s && !s.disabled && window.FbDropdown) window.FbDropdown.open(s);
     }
     function cancelEdit() {
       if (!edit || edit.saving) return;
@@ -9627,7 +9637,7 @@
         propHtml("Owner", r.owner_name || (r.owner_id ? "Owner " + r.owner_id : "")) +
         propHtml("Address", cuAddress(r)) +
         // Editable (2026-11-27, on request): Phones, Industry, Description
-        // here and Project Harvest customer type below # Orders; see
+        // here and Project Harvest customer type below Price class; see
         // editPropHtml(). A record with no HubSpot id shows them read-only.
         // Home branch above Phones (2026-11-27, on request).
         propHtml("Home branch", cuBranch(r.home_branch)) +
@@ -9644,12 +9654,6 @@
             '<div class="fcu-pc__pop" role="tooltip">To change this customer\'s price class, submit the ' +
             '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(priceClassUrl(r)) + '">Price class change form' + EXT_ICON + "</a>.</div></div>"
           : propHtml("Price class", r.price_class)) +
-        // # Orders opens the orders panel like the Orders button (2026-11-26,
-        // on request: "make clicking #orders open the orders thing"); same
-        // data-action, so the panel's click handler covers it.
-        propHtml("# Orders", String(r.deals || 0), hasId
-          ? '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs("../", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>"
-          : "") +
         // Project Harvest customer type (2026-11-27, on request): HubSpot's
         // project_harvest___new_prospect, sent as ph_type by the customers
         // list flow. Editable since 2026-11-27.
@@ -9661,6 +9665,13 @@
         // "only show those if they're populated").
         (r.ph_notes_equipment ? propHtml("PH prospect notes - equipment", "", '<span class="fcu-prop__notes">' + esc(r.ph_notes_equipment) + "</span>") : "") +
         (r.ph_notes_parts ? propHtml("PH prospect notes - parts", "", '<span class="fcu-prop__notes">' + esc(r.ph_notes_parts) + "</span>") : "") +
+        // # Orders right above Ship-tos / Bill to (2026-11-27, on request).
+        // It opens the orders panel like the Orders button (2026-11-26, on
+        // request: "make clicking #orders open the orders thing"); same
+        // data-action, so the panel's click handler covers it.
+        propHtml("# Orders", String(r.deals || 0), hasId
+          ? '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs("../", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>"
+          : "") +
         '<div data-cell="family"></div>' +
         "</div>" +
         '<div class="fcu-panel__links">' +
@@ -10855,12 +10866,15 @@
   // URL drops ?report= when the start report is picked.
   var RP_START = "leaky";
   var RP_REPORTS = [
-    { key: "new", label: "New Customers", desc: "Customers created this year with $0 revenue so far. Only customers with an Eclipse ID." },
-    { key: "leaky", label: "Leaky Bucket", desc: "Customers who have spent less with us this year to date than at the same point last year, biggest drop first. The 25 largest." },
-    { key: "equipment", label: "Equipment Prospects", desc: "Project Harvest type \"Equipment Prospect\" (set in HubSpot), by last year's revenue to date." },
-    { key: "parts", label: "Parts Prospects", desc: "Project Harvest type \"Parts Prospect\" (set in HubSpot), by last year's revenue to date." },
-    { key: "top", label: "Top Customers", desc: "Customers by this year's revenue." },
+    { key: "new", label: "New Customers", short: "New", desc: "Customers created this year with $0 revenue so far. Only customers with an Eclipse ID." },
+    { key: "leaky", label: "Leaky Bucket", short: "Leaky", desc: "Customers who have spent less with us this year to date than at the same point last year, biggest drop first. The 25 largest." },
+    { key: "equipment", label: "Equipment Prospects", short: "Equipment", desc: "Project Harvest type \"Equipment Prospect\" (set in HubSpot), by last year's revenue to date." },
+    { key: "parts", label: "Parts Prospects", short: "Parts", desc: "Project Harvest type \"Parts Prospect\" (set in HubSpot), by last year's revenue to date." },
+    { key: "top", label: "Top Customers", short: "Top", desc: "Customers by this year's revenue." },
   ];
+  // short: the button's label on phones (2026-11-27, on request: "on mobile
+  // it should be New, Leaky, Equipment, Parts, Top"), so all five fit
+  // without scrolling sideways (.frp-reports__full / __short in styles.css).
   // Columns, in the order of the HubSpot Project Harvest reports (2026-11-26,
   // on request: "the ph reports are missing some columns, and some are in the
   // wrong order"), except: City and State are one column, and Owner shows on
@@ -11046,7 +11060,8 @@
       "</header>" +
       '<div class="fcu-toolbar">' +
       '<div class="fcu-toggle frp-reports" role="group" aria-label="Report">' +
-      RP_REPORTS.map(function (x) { return '<button type="button" data-report="' + x.key + '">' + esc(x.label) + "</button>"; }).join("") +
+      RP_REPORTS.map(function (x) { return '<button type="button" data-report="' + x.key + '" aria-label="' + esc(x.label) + '">' +
+        '<span class="frp-reports__full">' + esc(x.label) + '</span><span class="frp-reports__short">' + esc(x.short) + "</span></button>"; }).join("") +
       "</div></div>" +
       '<div class="fcu-toolbar">' +
       '<label class="fcu-search">' + lucideIcon("search") +

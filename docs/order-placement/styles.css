@@ -1971,8 +1971,7 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
 @keyframes fop-sheet-up { from { transform: translateY(100%); } }
 @keyframes fop-fade-in { from { opacity: 0; } }
 @media (max-width: 767px) {
-  body.fop-has-rail { padding-left: 0; padding-bottom: var(--fop-tabbar-h); }
-  .fop-rail { display: none; }
+  body.fop-has-rail { padding-left: 0; padding-bottom: var(--fop-tabbar-h); }  .fop-rail { display: none; }
   .fop-tabbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 71;
     display: flex; padding-bottom: env(safe-area-inset-bottom);
@@ -2496,12 +2495,13 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 
 /* ── Editable properties (2026-11-27): Phones, Industry, Description,
    Project Harvest customer type. A pencil shows on hover / focus; the row
-   is clickable. ── */
+   is clickable. The pencil sits at the right end of the label line on all
+   widths (2026-11-27, on request). ── */
 .fcu-prop--edit { cursor: pointer; }
 .fcu-prop--edit:has(.fcu-ed) { cursor: auto; }
 .fcu-prop--edit .fcu-prop__lbl { display: flex; align-items: center; gap: 6px; }
 .fcu-prop__pen {
-  display: grid; place-items: center; width: 22px; height: 22px; padding: 0; margin: -4px 0;
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 0; margin: -4px 0 -4px auto;
   border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; opacity: 0;
 }
 .fcu-prop__pen svg { width: 14px; height: 14px; }
@@ -2963,6 +2963,7 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
 
 /* ── Reports: Project Harvest (reports/, initReports() in app.js, 2026-11-26) ── */
 .frp-reports { flex-wrap: wrap; }
+.frp-reports__short { display: none; }
 .frp-desc { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 /* Column header tooltip (app.js, initReports): fixed on <body> so the
    scrolling table frame does not clip it; sits just above the header. */
@@ -3007,8 +3008,15 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
    into 2 + 2 + 1 buttons and four tiles with a lone fifth. */
 @media (max-width: 767px) {
   .frp-reports { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .frp-reports button { flex: 1 0 auto; padding: 0 12px; }
-  .frp-totals { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
+  .frp-reports button { flex: 1 0 auto; padding: 0 8px; }
+  /* Short labels (2026-11-27, on request): New, Leaky, Equipment, Parts,
+     Top, so the five fit across a phone; the row still scrolls if not. */
+  .frp-reports__full { display: none; }
+  .frp-reports__short { display: inline; }
+  /* Bleeds to the screen's right edge: -12px, #app's phone side padding
+     (was -16px, which stuck out 4px and let the whole page, bottom bar
+     included, pan sideways; 2026-11-27, "the bottom bar seems to scroll"). */
+  .frp-totals { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -12px; padding-right: 12px; }
   .frp-tile { flex: 0 0 auto; min-width: 120px; }
 }
 .fcu-grid .fop-num { font-variant-numeric: tabular-nums; }
