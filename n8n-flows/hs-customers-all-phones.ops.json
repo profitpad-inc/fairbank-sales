@@ -1,0 +1,55 @@
+{
+  "_about": "hs customers sync (2026-11-30): also read all_phones (stored in hs_customers.props, no table change) for Outlook phone matching. Before: active b48613ad-6a5b-4885-a0e1-b60d29084fb1.",
+  "workflowId": "cqgb1t1fk4tKso0K",
+  "versionName": "Also read all_phones (into props)",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: start export",
+      "path": "/jsonBody",
+      "value": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"e_ship_to_ids\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"e_home_branch\", \"e_default_price_class\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"all_phones\", \"industry\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"purchasing_power\", \"scale_of_customer___total\", \"scale_of_customer___equipment\", \"this_year_s_budget\", \"this_year_s_budget_ytd\", \"this_year_s_target___total\", \"this_year_s_target_ytd___total\", \"this_year_s_target___equipment\", \"this_year_s_target_ytd___equipment\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: changed companies",
+      "path": "/properties",
+      "value": [
+        "name",
+        "e_customer_id",
+        "e_bill_to_id",
+        "e_ship_to_ids",
+        "billto_shipto_flag",
+        "hubspot_owner_id",
+        "address",
+        "address2",
+        "city",
+        "state",
+        "zip",
+        "state_2_char_drop_down",
+        "e_home_branch",
+        "e_default_price_class",
+        "createdate",
+        "hs_lastmodifieddate",
+        "domain",
+        "phone",
+        "all_phones",
+        "industry",
+        "project_harvest",
+        "project_harvest___new_prospect",
+        "open_to_team_selling",
+        "ph_notes",
+        "ph_prospect_notes___parts",
+        "ph_prospect_notes___equipment",
+        "purchasing_power",
+        "scale_of_customer___total",
+        "scale_of_customer___equipment",
+        "this_year_s_budget",
+        "this_year_s_budget_ytd",
+        "this_year_s_target___total",
+        "this_year_s_target_ytd___total",
+        "this_year_s_target___equipment",
+        "this_year_s_target_ytd___equipment"
+      ]
+    }
+  ]
+}

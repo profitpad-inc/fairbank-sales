@@ -499,9 +499,13 @@
         feedbackUrl(user, pricingCustomerId(), state.existing && state.existing.e_sorder_id);
       // Framed in the Customers orders panel: tell it which view is showing,
       // so an order (new or existing) and its done page get the whole
-      // screen right of the sidebar (2026-11-26, on request).
+      // screen right of the sidebar (2026-11-26, on request). fopModal: a
+      // dialog is open, so the parent dims its drawer × like the rest of the
+      // page (2026-11-30, on request; render() sets fop-modal-open first).
       if (document.documentElement.classList.contains("fop-embed")) {
-        try { window.parent.postMessage({ fopView: state.view }, window.location.origin); } catch (err) { /* parent gone */ }
+        try {
+          window.parent.postMessage({ fopView: state.view, fopModal: document.documentElement.classList.contains("fop-modal-open") }, window.location.origin);
+        } catch (err) { /* parent gone */ }
       }
     }
     // Framed in the Customers orders panel: the parent asks this before Back
@@ -9813,6 +9817,7 @@
       // panel, back to the customer.
       if (e.data.fopClose) { closeOrders(); return; }
       if (typeof e.data.fopView !== "string") return;
+      document.body.classList.toggle("fop-frame-modal", !!e.data.fopModal);
       document.body.classList.toggle("fcu-orders-full", e.data.fopView === "order" || e.data.fopView === "done");
       // the frame's own URL settles after its render: then mirror its order
       setTimeout(syncUrl, 0);
@@ -9820,7 +9825,7 @@
     // noTrim: closePanel() is closing both and trims history once itself.
     function closeOrders(noTrim) {
       if (ordersBox.hidden) return;
-      document.body.classList.remove("fcu-orders-open", "fcu-orders-full");
+      document.body.classList.remove("fcu-orders-open", "fcu-orders-full", "fop-frame-modal");
       ordersBox.hidden = true;
       // A fresh, empty frame in place of the old one: removing a frame also
       // drops its history entries (order placement pushes one per screen),
@@ -10796,8 +10801,12 @@
       if (!e.data || ordersBox.hidden) return;
       if (e.data.fopClose) closeOrders();
       // the frame moved (another generation, the customer's orders list):
-      // once its own URL settles, mirror it
-      else if (typeof e.data.fopView === "string") setTimeout(syncUrl, 0);
+      // once its own URL settles, mirror it. fopModal: a dialog is open in
+      // the frame, so the × is dimmed behind its grey (styles.css).
+      else if (typeof e.data.fopView === "string") {
+        document.body.classList.toggle("fop-frame-modal", !!e.data.fopModal);
+        setTimeout(syncUrl, 0);
+      }
     });
 
     // ── The URL follows the drawer (2026-11-26, on request: "a refresh goes
@@ -10828,7 +10837,7 @@
         try { var w = ordersFrame.contentWindow; if (w && w.fopCanLeave) ok = w.fopCanLeave(); } catch (err) { /* not ready */ }
         if (!ok) return;
       }
-      document.body.classList.remove("fcu-orders-open");
+      document.body.classList.remove("fcu-orders-open", "fop-frame-modal");
       ordersBox.hidden = true;
       // A fresh frame drops the old one's history entries.
       var fresh = ordersFrame.cloneNode(false);
@@ -12267,8 +12276,8 @@
       var booked = exChartSvg({
         title: "Booked " + label + "orders by month", seriesTitle: "# Booked orders", months: months,
         stacks: [
-          { label: "Converted from a bid", cls: "fex-s1", values: byMonth(d.booked || [], gl, "from_bid") },
-          { label: "Was never a bid", cls: "fex-s3", values: byMonth(d.booked || [], gl, "never_bid") },
+          { label: "Converted from a bid", cls: "fex-s3", values: byMonth(d.booked || [], gl, "from_bid") },
+          { label: "Was never a bid", cls: "fex-s1", values: byMonth(d.booked || [], gl, "never_bid") },
         ],
         line: { label: "Amount", values: byMonth(d.booked || [], gl, "amount") },
       });
@@ -12282,7 +12291,7 @@
           bids + exLegendHtml([{ cls: "fex-s1", label: "Converted to an order" }, { cls: "fex-s2", label: "Never converted" }, { cls: "fex-l", label: "Amount" }])) +
         exCardHtml("Booked " + (gl === "ALL" ? "" : gl + " ") + "orders by month",
           "Orders placed each month (anything past bid that isn't cancelled). \"Converted from a bid\" matches \"Converted to an order\" on the left." + glNote,
-          booked + exLegendHtml([{ cls: "fex-s1", label: "Converted from a bid" }, { cls: "fex-s3", label: "Was never a bid" }, { cls: "fex-l", label: "Amount" }])) +
+          booked + exLegendHtml([{ cls: "fex-s3", label: "Converted from a bid" }, { cls: "fex-s1", label: "Was never a bid" }, { cls: "fex-l", label: "Amount" }])) +
         "</div>";
     }
 

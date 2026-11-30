@@ -11,9 +11,10 @@
 --   amount_excl = HubSpot amount_excluding_nonrevenue_gls = line ext_price minus lines whose product GL type
 --     is one of the 30 non-revenue codes (e_gl_bucket() = 'non_revenue').
 --   amount = HubSpot amount = header salesTotal.
---   was_bid: current status Bid always counts (2026-11-27: HubSpot's export had Bids flagged never_a_bid; the
---     `Used to be a Bid` backfill now corrects those in HubSpot too); otherwise exec_bid_flags (HubSpot export, by
---     e_sorder_id) when present; else any stored version of any generation of the order with status Bid. HubSpot's own rule (workflow GqRs1LcV1iVdu1s9):
+--   was_bid: current status Bid always counts; otherwise e_order_bid_flags (2026-11-30, our own copy of HubSpot's
+--     rule, per order, filled by n8n workflow `eclipse order bid flags` es9XmLh3TnSAGjY4); while an order has no
+--     row there yet, exec_bid_flags (the 2026-11-26 HubSpot export, by e_sorder_id); else any stored version of any
+--     generation of the order with status Bid. HubSpot's own rule (workflow GqRs1LcV1iVdu1s9):
 --     status Bid, or the order's Eclipse change log mentions "bid status changed" / "status changed from .. to b"
 --     / "status changed from b to"; set once, never changed.
 --   region = HubSpot branch_region, from the HubSpot formula (given by the user 2026-11-26): ship branch
@@ -43,7 +44,19 @@ INSERT INTO exec_owner_map (outside_salesperson, owner_id) VALUES
   ('WESTUS', '91217120'), ('WILSTE', '659399692')
 ON CONFLICT (outside_salesperson) DO NOTHING;
 
--- Filled from the user's HubSpot export of "used to be a bid" deals (not loaded yet).
+-- "Used to be a bid" per Eclipse order (S1234567), HubSpot's rule computed here. Created and filled by
+-- workflow `eclipse order bid flags` (es9XmLh3TnSAGjY4); how = bid_now | local_history | changelog.
+-- A true flag stays true; a false one is checked again when the order's last_modified moves.
+CREATE TABLE IF NOT EXISTS e_order_bid_flags (
+  order_no TEXT PRIMARY KEY,
+  was_bid BOOLEAN NOT NULL,
+  how TEXT NOT NULL,
+  order_modified TIMESTAMPTZ,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Filled from the user's HubSpot export of "used to be a bid" deals (2026-11-26). Fallback only, for orders
+-- e_order_bid_flags has not checked yet.
 CREATE TABLE IF NOT EXISTS exec_bid_flags (
   e_sorder_id TEXT PRIMARY KEY,
   was_bid BOOLEAN NOT NULL,
@@ -141,7 +154,7 @@ BEGIN
       WHEN btrim(g.ship_branch) IN ('7', '8', '9', '10', '12', '14', '15', '16', '17', '21', '22', '97', '98', 'BIGW') THEN 'west'
     END AS region,
     g.outside_salesperson, m.owner_id,
-    (lower(g.status) = 'bid' OR coalesce(f.was_bid, b.order_no IS NOT NULL)) AS was_bid,
+    (lower(g.status) = 'bid' OR coalesce(ob.was_bid, f.was_bid, b.order_no IS NOT NULL)) AS was_bid,
     coalesce(g.sales_total, 0) AS amount,
     round(coalesce(ln.amount_excl, 0), 2) AS amount_excl,
     coalesce(ln.gl_types, '{}') AS gl_types,
@@ -149,6 +162,7 @@ BEGIN
   FROM g
   LEFT JOIN lines ln ON ln.e_sorder_id = g.e_sorder_id
   LEFT JOIN bid_orders b ON b.order_no = g.order_no
+  LEFT JOIN e_order_bid_flags ob ON ob.order_no = g.order_no
   LEFT JOIN exec_bid_flags f ON f.e_sorder_id = g.e_sorder_id
   LEFT JOIN exec_owner_map m ON m.outside_salesperson = g.outside_salesperson
   WHERE g.stage IS NOT NULL;

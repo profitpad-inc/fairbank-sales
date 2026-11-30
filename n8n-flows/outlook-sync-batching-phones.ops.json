@@ -1,0 +1,186 @@
+{
+  "_about": "Outlook sync (2026-11-30): HubSpot batching (from outlook-sync-batching.ops.json) plus phone matching. The HubSpot branch stays disconnected: nothing feeds chunk_emails. Before: active version f357b271-4b75-4232-af39-2a2aba48f6af.",
+  "workflowId": "HMLo9rwLW11HbiKv",
+  "versionName": "HubSpot branch: batching + phone matching (still disconnected)",
+  "operations": [
+    {
+      "type": "addNode",
+      "node": {
+        "name": "chunk_emails",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1200,
+          -336
+        ],
+        "parameters": {
+          "jsCode": "// chunk_emails: head of the HubSpot branch (left unconnected on purpose).\n// Input: parse_emails items ({ hs_emails, contacts_to_upsert, email_associations, ... }).\n// Output: one item per batch of at most 100 emails, so upsert_emails runs\n// once per batch (HubSpot batch upsert accepts 100 inputs per call).\n// No emails: no items, so the branch stops without calling HubSpot.\nconst BATCH = 100;\nconst emails = $input.all().flatMap(i => i.json.hs_emails || []);\nconst out = [];\nfor (let i = 0; i < emails.length; i += BATCH) {\n  out.push({ json: { hs_emails: emails.slice(i, i + BATCH), chunk: out.length + 1 } });\n}\nreturn out;\n"
+        },
+        "notes": "Head of the HubSpot branch, unconnected on purpose. Batches of 100 emails."
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "chunk_contacts",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1648,
+          -336
+        ],
+        "parameters": {
+          "jsCode": "// chunk_contacts: runs once after every upsert_emails batch has finished.\n// Contacts come from the same input chunk_emails read, de-duplicated by\n// email across mailboxes; one item per batch of at most 100.\nconst BATCH = 100;\nconst seen = new Set();\nconst contacts = [];\nfor (const item of $('parse_emails').all()) {\n  for (const c of item.json.contacts_to_upsert || []) {\n    const key = String(c.id || '').toLowerCase();\n    if (!key || seen.has(key)) continue;\n    seen.add(key);\n    contacts.push(c);\n  }\n}\nconst out = [];\nfor (let i = 0; i < contacts.length; i += BATCH) {\n  out.push({ json: { contacts_to_upsert: contacts.slice(i, i + BATCH), chunk: out.length + 1 } });\n}\nreturn out;\n"
+        },
+        "notes": "Batches of 100 contacts, after all email batches."
+      }
+    },
+    {
+      "type": "updateNodeParameters",
+      "nodeName": "format_associations",
+      "parameters": {
+        "jsCode": "// format_associations: lookups from EVERY upsert_emails / upsert_contacts\n// batch (.all(), not .last()), then email -> contact associations in\n// batches of at most 1,000 (one item each, so associate_emails runs once\n// per batch). Pairs whose email or contact id is missing are left out and\n// counted in skipped_missing_ids.\nconst BATCH = 1000;\nconst resultsOf = (name) => $(name).all().flatMap(i => i.json.results || []);\nconst hsEmails = Object.fromEntries(resultsOf('upsert_emails').map(r => [r.properties.ms_email_id, r.properties.hs_object_id || r.id]));\nconst hsContacts = Object.fromEntries(resultsOf('upsert_contacts').map(r => [String(r.properties.email || '').toLowerCase(), r.properties.hs_object_id || r.id]));\n\nconst seen = new Set();\nconst pairs = [];\nlet skipped = 0;\nfor (const item of $('parse_emails').all()) {\n  for (const a of item.json.email_associations || []) {\n    const from = hsEmails[a.email_id];\n    const to = hsContacts[String(a.contact_email || '').toLowerCase()];\n    if (!from || !to) { skipped++; continue; }\n    const key = from + '>' + to;\n    if (seen.has(key)) continue;\n    seen.add(key);\n    pairs.push({ from: { id: String(from) }, to: { id: String(to) } });\n  }\n}\n\nconst out = [];\nfor (let i = 0; i < pairs.length; i += BATCH) {\n  const batch = pairs.slice(i, i + BATCH);\n  out.push({ json: {\n    associations_to_create: batch,\n    email_ids: [...new Set(batch.map(p => p.from.id))].join(','),\n    chunk: out.length + 1,\n    skipped_missing_ids: skipped,\n  } });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "upsert_contacts",
+      "path": "/batchUpsertBody",
+      "value": "={{\n{\n  \"inputs\": $json.contacts_to_upsert\n}\n}}"
+    },
+    {
+      "type": "removeConnection",
+      "source": "upsert_emails",
+      "target": "upsert_contacts"
+    },
+    {
+      "type": "addConnection",
+      "source": "chunk_emails",
+      "target": "upsert_emails"
+    },
+    {
+      "type": "addConnection",
+      "source": "upsert_emails",
+      "target": "chunk_contacts"
+    },
+    {
+      "type": "addConnection",
+      "source": "chunk_contacts",
+      "target": "upsert_contacts"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "find_phones",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2096,
+          -528
+        ],
+        "parameters": {
+          "jsCode": "// find_phones (2026-11-30, on request: \"look for the phone numbers in the\n// email (do this using regex matching, not ai)\"). Runs once per mailbox,\n// after format_associations. Only emails parse_emails kept (hs_emails),\n// only incoming mail (sender is not the mailbox), only senders that are\n// eligible contacts (contacts_to_upsert), and only the new text above the\n// first quoted reply, so other people's signatures in the thread are not\n// read. Numbers are North American, written with separators:\n// (620) 555-1234, 620-555-1234, 620.555.1234, 620 555 1234, +1 620 555 1234.\n// A bare run of 10 digits (6205551234) is ignored (order, PO and account\n// numbers), unless a phone word comes right before it (2026-11-30, on\n// request): phone, ph, tel, telephone, cell, mobile, mob, office, direct,\n// dir, fax, work, main, or a single letter C / M / O / P / T / F / D\n// followed by a colon, e.g. \"Cell: 6205551234\", \"M: 16205551234\".\n// Output: one item { phones, candidates: [{ contact_email, phones }] }, or\n// nothing when no numbers were found (the phone branch then stops).\nconst SEP = '[ .\\\\-\\\\u00a0]';\nconst PHONE_RE = new RegExp(\n  '(?<![\\\\d\\\\w])(?:\\\\+?1' + SEP + '{0,2})?(?:\\\\(([2-9]\\\\d{2})\\\\)' + SEP + '{0,2}|([2-9]\\\\d{2})' + SEP + '{1,2})([2-9]\\\\d{2})' + SEP + '{1,2}(\\\\d{4})(?!\\\\d)',\n  'g'\n);\nconst LABELED_BARE_RE = new RegExp(\n  '(?:\\\\b(?:phone|ph|tel|telephone|cell|mobile|mob|office|direct|dir|fax|work|main)\\\\b\\\\.?\\\\s*(?:#|no\\\\.?|number)?\\\\s*[:.#-]?|\\\\b[cmoptfd]\\\\s*:)' +\n  '\\\\s*(?:\\\\+?1)?([2-9]\\\\d{2})([2-9]\\\\d{2})(\\\\d{4})(?!\\\\d)',\n  'gi'\n);\nconst QUOTE_MARKERS = [\n  /^\\s*-{2,}\\s*Original Message\\s*-{2,}/im,\n  /^\\s*_{10,}\\s*$/m,\n  /^\\s*From:\\s.+$/im,\n  /^\\s*On .{0,200}wrote:\\s*$/im,\n  /^\\s*>/m,\n];\n\nfunction htmlToText(html) {\n  return String(html || '')\n    .replace(/<(style|script|head)[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<br\\s*\\/?>/gi, '\\n')\n    .replace(/<\\/(p|div|tr|li|h\\d|table)>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ')\n    .replace(/&amp;/gi, '&')\n    .replace(/&lt;/gi, '<')\n    .replace(/&gt;/gi, '>')\n    .replace(/&#(\\d+);/g, (m, n) => String.fromCharCode(Number(n)));\n}\n\nfunction newPart(text) {\n  let cut = text.length;\n  for (const re of QUOTE_MARKERS) {\n    const m = re.exec(text);\n    if (m && m.index < cut) cut = m.index;\n  }\n  return text.slice(0, cut);\n}\n\nfunction findPhones(text) {\n  const found = new Set();\n  PHONE_RE.lastIndex = 0;\n  let m;\n  while ((m = PHONE_RE.exec(text))) found.add((m[1] || m[2]) + m[3] + m[4]);\n  LABELED_BARE_RE.lastIndex = 0;\n  while ((m = LABELED_BARE_RE.exec(text))) found.add(m[1] + m[2] + m[3]);\n  return [...found];\n}\n\nconst parsed = $('parse_emails').all().map(i => i.json);\nconst mailbox = String((parsed[0] || {}).mailbox_email || '').trim().toLowerCase();\nconst synced = new Set(parsed.flatMap(p => (p.hs_emails || []).map(e => e.id)));\nconst eligible = new Set(parsed.flatMap(p => (p.contacts_to_upsert || []).map(c => String(c.id || '').toLowerCase())));\nconst raw = $('list_messages').all().flatMap(i => i.json.value || []);\n\nconst byContact = {};\nfor (const email of raw) {\n  if (!synced.has(email.id)) continue;\n  const from = String((email.from && email.from.emailAddress && email.from.emailAddress.address) || '').trim().toLowerCase();\n  if (!from || from === mailbox || !eligible.has(from)) continue;\n  const body = email.body || {};\n  const text = body.contentType === 'html' ? htmlToText(body.content) : String(body.content || '');\n  const phones = findPhones(newPart(text.replace(/\\r\\n?/g, '\\n')));\n  if (!phones.length) continue;\n  byContact[from] = byContact[from] || new Set();\n  phones.forEach(p => byContact[from].add(p));\n}\n\nconst candidates = Object.keys(byContact).map(email => ({ contact_email: email, phones: [...byContact[email]] }));\nconst phones = [...new Set(candidates.flatMap(c => c.phones))];\nif (!phones.length) return [];\nreturn { phones, candidates };\n"
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "phone_customers",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.7,
+        "position": [
+          2320,
+          -528
+        ],
+        "credentials": {
+          "postgres": {
+            "id": "wiJjdZBJJ71KnbxL",
+            "name": "fairbank warehouse"
+          }
+        },
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "-- Ship-to customers (ship-to, or bill-to + ship-to; never bill-to only) whose\n-- HubSpot \"All Phones\" (props->>'all_phones', kept by hs customers sync) has\n-- one of these 10-digit numbers. $1 = space-separated numbers from find_phones (n8n splits query parameters on commas).\nSELECT c.hs_id, c.e_customer_id, c.name, m.phone\nFROM hs_customers c\nCROSS JOIN LATERAL (\n  SELECT DISTINCT right(regexp_replace(x[1], '\\D', '', 'g'), 10) AS phone\n  FROM regexp_matches(c.props->>'all_phones', '(\\+?1?[ .()-]*[2-9][0-9]{2}[ .()-]*[2-9][0-9]{2}[ .-]*[0-9]{4})(?![0-9])', 'g') AS x\n) m\nWHERE NOT c.archived\n  AND c.props ? 'all_phones'\n  AND ';' || coalesce(c.billto_shipto_flag, '') || ';' LIKE '%;ship_to;%'\n  AND m.phone = ANY (string_to_array($1, ' '));\n",
+          "options": {
+            "queryReplacement": "={{ $json.phones.join(' ') }}"
+          }
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "phone_customers",
+      "settings": {
+        "onError": "continueRegularOutput"
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "phone_associations",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2544,
+          -528
+        ],
+        "parameters": {
+          "jsCode": "// phone_associations (2026-11-30): phone_customers returns one row per\n// (ship-to customer, phone) match from hs_customers (all_phones, ship-to or\n// bill-to + ship-to only, bill-to-only never). A number found on more than\n// MAX_CUSTOMERS customers is too vague and is skipped. Each sender is\n// linked to the matching customers: contact -> company, HUBSPOT_DEFINED 279\n// (unlabeled, never the primary company). Batches of 1,000.\nconst MAX_CUSTOMERS = 5;\nconst found = $('find_phones').first().json;\n\nconst customersByPhone = {};\nfor (const item of $input.all()) {\n  const r = item.json;\n  if (!r.phone || !r.hs_id) continue;\n  (customersByPhone[r.phone] = customersByPhone[r.phone] || new Set()).add(String(r.hs_id));\n}\nconst tooVague = Object.keys(customersByPhone).filter(p => customersByPhone[p].size > MAX_CUSTOMERS);\n\nconst contactId = {};\nfor (const item of $('upsert_contacts').all()) {\n  for (const r of item.json.results || []) {\n    const email = String((r.properties || {}).email || '').trim().toLowerCase();\n    const id = (r.properties || {}).hs_object_id || r.id;\n    if (email && id) contactId[email] = String(id);\n  }\n}\n\nconst seen = new Set();\nconst inputs = [];\nfor (const c of found.candidates || []) {\n  const from = contactId[c.contact_email];\n  if (!from) continue;\n  for (const phone of c.phones) {\n    const set = customersByPhone[phone];\n    if (!set || set.size > MAX_CUSTOMERS) continue;\n    for (const to of set) {\n      if (seen.has(from + '>' + to)) continue;\n      seen.add(from + '>' + to);\n      inputs.push({ from: { id: from }, to: { id: to }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 279 }] });\n    }\n  }\n}\n\nconst out = [];\nfor (let i = 0; i < inputs.length; i += 1000) {\n  out.push({ inputs: inputs.slice(i, i + 1000), too_vague_phones: tooVague });\n}\nreturn out;\n"
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "contact_customer_associations",
+        "type": "CUSTOM.hubspotApi",
+        "typeVersion": 1,
+        "position": [
+          2768,
+          -528
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "cQsqmjITrwSZ4AQr",
+            "name": "fairbank outlook"
+          }
+        },
+        "parameters": {
+          "resource": "associations",
+          "operation": "assocBatchCreateLabeled",
+          "fromObjectType": "0-1",
+          "toObjectType": "0-2",
+          "assocBatchCreateLabeledBody": "={{ { inputs: $json.inputs } }}"
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "contact_customer_associations",
+      "settings": {
+        "onError": "continueRegularOutput"
+      }
+    },
+    {
+      "type": "addConnection",
+      "source": "format_associations",
+      "target": "find_phones"
+    },
+    {
+      "type": "addConnection",
+      "source": "find_phones",
+      "target": "phone_customers"
+    },
+    {
+      "type": "addConnection",
+      "source": "phone_customers",
+      "target": "phone_associations"
+    },
+    {
+      "type": "addConnection",
+      "source": "phone_associations",
+      "target": "contact_customer_associations"
+    }
+  ]
+}

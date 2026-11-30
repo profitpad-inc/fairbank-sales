@@ -110,6 +110,7 @@
       p.classList.toggle('active', p.id === 'fom-panel-' + name);
     });
     $('fom-savebar').classList.toggle('show', name === 'settings' && isDirty());
+    if (name === 'settings') updateChipCards();
     try { history.replaceState(null, '', '#' + name); } catch (_) {}
   }
 
@@ -733,6 +734,7 @@
 
     if (!list.length) {
       wrap.innerHTML = '<div class="fom-empty">' + escHtml(emptyMsg) + '</div>';
+      syncChipCard(wrap);
       return;
     }
 
@@ -755,7 +757,55 @@
       });
       wrap.appendChild(chip);
     });
+    syncChipCard(wrap);
   }
+
+  function syncChipCard(wrap) {
+    var card = wrap.closest('.fom-chip-card');
+    if (card) updateChipCard(card.id);
+  }
+
+  // Domain chip cards show one row of chips until expanded. The caret in
+  // the header and the Show more link both toggle it. Measured from the
+  // laid-out chips, so it reruns on tab switch and window resize.
+  var CHIP_CARDS = ['fom-include-domains-card', 'fom-domains-card'];
+
+  function updateChipCard(cardId) {
+    var card     = $(cardId);
+    var wrap     = card.querySelector('.fom-chips');
+    var more     = card.querySelector('.fom-chips-more');
+    var chips    = wrap.querySelectorAll('.fom-chip');
+    var expanded = card.classList.contains('expanded');
+    var hidden   = 0;
+
+    if (chips.length && chips[0].offsetHeight) {
+      var top = chips[0].offsetTop;
+      chips.forEach(function (c) { if (c.offsetTop > top + 2) hidden++; });
+    }
+
+    wrap.style.maxHeight = (!expanded && hidden)
+      ? Math.ceil(chips[0].offsetTop + chips[0].offsetHeight + 1) + 'px'
+      : '';
+    card.classList.toggle('all-fit', !hidden);
+    more.hidden = !hidden;
+    more.querySelector('button').textContent = expanded ? 'Show less' : 'Show ' + hidden + ' more';
+    card.querySelector('.fom-card-toggle').setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+
+  function updateChipCards() { CHIP_CARDS.forEach(updateChipCard); }
+
+  CHIP_CARDS.forEach(function (cardId) {
+    var card = $(cardId);
+    function toggle() {
+      if (card.classList.contains('all-fit')) return;
+      card.classList.toggle('expanded');
+      updateChipCard(cardId);
+    }
+    card.querySelector('.fom-card-toggle').addEventListener('click', toggle);
+    card.querySelector('.fom-chips-more button').addEventListener('click', toggle);
+  });
+
+  window.addEventListener('resize', updateChipCards);
 
   function renderEmails()  { renderChips('emails_to_exclude',  'fom-emails-chips',  'fom-emails-count',  'No emails are excluded.'); }
   function renderDomains() { renderChips('domains_to_exclude', 'fom-domains-chips', 'fom-domains-count', 'No domains are excluded.', compareDomains); }

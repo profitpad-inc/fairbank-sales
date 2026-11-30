@@ -219,14 +219,21 @@
           </div>
 
           <!-- Domains to include -->
-          <div class="fom-card">
-            <div class="fom-card-head">
+          <div class="fom-card fom-collapsible fom-chip-card" id="fom-include-domains-card">
+            <button type="button" class="fom-card-head fom-card-toggle" aria-expanded="false" aria-controls="fom-include-domains-chips">
               <span>Domains to Include</span>
-              <span class="fom-count" id="fom-include-domains-count">0</span>
-            </div>
+              <span class="fom-card-head-right">
+                <span class="fom-count" id="fom-include-domains-count">0</span>
+                <svg class="fom-chevron" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3.5 5.25L7 8.75l3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </button>
             <div class="fom-card-desc">Messages to or from any address at these domains are included in the sync.</div>
 
+            <!-- First row only until expanded (index.js updateChipCard) -->
             <div class="fom-chips" id="fom-include-domains-chips"></div>
+            <div class="fom-chips-more" hidden>
+              <button type="button" class="fom-link-btn">Show more</button>
+            </div>
 
             <form class="fom-add-inline" id="fom-include-domains-form" autocomplete="off" novalidate>
               <input type="text" name="value" placeholder="example.com, example.org" />
@@ -239,14 +246,21 @@
           </div>
 
           <!-- Domains to exclude -->
-          <div class="fom-card">
-            <div class="fom-card-head">
+          <div class="fom-card fom-collapsible fom-chip-card" id="fom-domains-card">
+            <button type="button" class="fom-card-head fom-card-toggle" aria-expanded="false" aria-controls="fom-domains-chips">
               <span>Domains to Exclude</span>
-              <span class="fom-count" id="fom-domains-count">0</span>
-            </div>
+              <span class="fom-card-head-right">
+                <span class="fom-count" id="fom-domains-count">0</span>
+                <svg class="fom-chevron" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3.5 5.25L7 8.75l3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </button>
             <div class="fom-card-desc">Messages to or from any address at these domains are skipped.</div>
 
+            <!-- First row only until expanded (index.js updateChipCard) -->
             <div class="fom-chips" id="fom-domains-chips"></div>
+            <div class="fom-chips-more" hidden>
+              <button type="button" class="fom-link-btn">Show more</button>
+            </div>
 
             <form class="fom-add-inline" id="fom-domains-form" autocomplete="off" novalidate>
               <input type="text" name="value" placeholder="example.com, example.org" />

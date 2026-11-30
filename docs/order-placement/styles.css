@@ -2954,6 +2954,13 @@ body.fcu-orders-open .fdl-scrim { opacity: 1; pointer-events: auto; }
   background: var(--card-bg); color: var(--muted); cursor: pointer;
 }
 .fdl-drawer__x:hover { color: var(--text); }
+/* A dialog open in the framed order (2026-11-30, on request): the × sits
+   outside the frame, so the frame's grey can't cover it. Lay the same
+   --overlay over it and take its clicks, so it looks behind the grey. */
+body.fop-frame-modal .fdl-drawer__x { pointer-events: none; }
+body.fop-frame-modal .fdl-drawer__x::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; background: var(--overlay);
+}
 .fdl-drawer__x svg { width: 16px; height: 16px; }
 @media (prefers-reduced-motion: reduce) { .fdl-scrim { transition: none; } }
 @media (max-width: 767px) {

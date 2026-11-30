@@ -1,0 +1,108 @@
+{
+  "_about": "Outlook settings move (2026-11-30, prepared, NOT applied). update_workflow operations for the Fairbank n8n connector, one list per workflow. Apply only after running n8n-flows/outlook-settings-move.sql, then publish. See HANDOFF.md 'Outlook settings move'. Rollback: restore the 'before' versions and publish.",
+  "workflows": [
+    {
+      "workflowId": "S8xezHAa0hqBT7M2",
+      "name": "outlook db (webhook outlook-dash)",
+      "before_active_version": "0b3be88f-9cfe-46fc-8957-0bd36b82be31",
+      "versionName": "Outlook settings on fairbank_sales_settings",
+      "operations": [
+        {
+          "type": "setNodeParameter",
+          "nodeName": "retrieve outlook_integration_settings",
+          "path": "/query",
+          "value": "SELECT COALESCE(\n  json_agg(\n    json_build_object(\n      'setting_id', setting_id,\n      'data', data\n    )\n    ORDER BY setting_id\n  ),\n  '[]'::json\n) AS settings\nFROM fairbank_sales_settings\nWHERE setting_id IN ('users_to_sync', 'emails_to_exclude', 'domains_to_exclude', 'domains_to_include');"
+        },
+        {
+          "type": "setNodeParameter",
+          "nodeName": "update_domains_to_include",
+          "path": "/table",
+          "value": {
+            "__rl": true,
+            "value": "fairbank_sales_settings",
+            "mode": "list",
+            "cachedResultName": "fairbank_sales_settings"
+          }
+        },
+        {
+          "type": "setNodeParameter",
+          "nodeName": "update_domains_to_exclude",
+          "path": "/table",
+          "value": {
+            "__rl": true,
+            "value": "fairbank_sales_settings",
+            "mode": "list",
+            "cachedResultName": "fairbank_sales_settings"
+          }
+        },
+        {
+          "type": "setNodeParameter",
+          "nodeName": "update_emails_to_exclude",
+          "path": "/table",
+          "value": {
+            "__rl": true,
+            "value": "fairbank_sales_settings",
+            "mode": "list",
+            "cachedResultName": "fairbank_sales_settings"
+          }
+        },
+        {
+          "type": "setNodeParameter",
+          "nodeName": "update_users_to_sync",
+          "path": "/table",
+          "value": {
+            "__rl": true,
+            "value": "fairbank_sales_settings",
+            "mode": "list",
+            "cachedResultName": "fairbank_sales_settings"
+          }
+        },
+        {
+          "type": "setNodeParameter",
+          "nodeName": "info_query",
+          "path": "/query",
+          "value": "WITH sync_users AS (\n  SELECT DISTINCT ON (lower(trim(u ->> 'email')))\n    lower(trim(u ->> 'email')) AS email_address,\n    NULLIF(u ->> 'e_user_id', '') AS e_user_id,\n    NULLIF(u ->> 'hs_owner_id', '') AS hs_owner_id\n  FROM fairbank_sales_settings s\n  CROSS JOIN LATERAL jsonb_array_elements(s.data::jsonb -> 'users') AS u\n  WHERE s.setting_id = 'users_to_sync'\n    AND NULLIF(trim(u ->> 'email'), '') IS NOT NULL\n),\nsent AS (\n  SELECT\n    lower(e.from_email) AS email_address,\n    count(*) AS emails_sent\n  FROM ms_emails e\n  JOIN sync_users su ON su.email_address = lower(e.from_email)\n  GROUP BY 1\n),\nreceived AS (\n  SELECT\n    lower(r.email) AS email_address,\n    count(DISTINCT e.ms_email_id) AS emails_received\n  FROM ms_emails e\n  CROSS JOIN LATERAL regexp_split_to_table(\n    concat_ws(',', e.to_emails, e.cc_emails, e.bcc_emails),\n    '\\s*,\\s*'\n  ) AS r(email)\n  JOIN sync_users su ON su.email_address = lower(r.email)\n  GROUP BY 1\n),\n-- Everyone a synced user has emailed (to, cc, bcc) or received email from\ncontact_pairs AS (\n  SELECT\n    su.email_address,\n    lower(trim(r.email)) AS contact\n  FROM ms_emails e\n  JOIN sync_users su ON su.email_address = lower(e.from_email)\n  CROSS JOIN LATERAL regexp_split_to_table(\n    concat_ws(',', e.to_emails, e.cc_emails, e.bcc_emails),\n    '\\s*,\\s*'\n  ) AS r(email)\n  UNION\n  SELECT\n    su.email_address,\n    lower(trim(e.from_email)) AS contact\n  FROM ms_emails e\n  CROSS JOIN LATERAL regexp_split_to_table(\n    concat_ws(',', e.to_emails, e.cc_emails, e.bcc_emails),\n    '\\s*,\\s*'\n  ) AS r(email)\n  JOIN sync_users su ON su.email_address = lower(r.email)\n),\ncontacts AS (\n  SELECT\n    email_address,\n    count(DISTINCT contact) AS unique_contacts\n  FROM contact_pairs\n  WHERE NULLIF(contact, '') IS NOT NULL\n    AND contact <> email_address\n  GROUP BY 1\n),\nresult AS (\n  SELECT\n    su.email_address,\n    su.e_user_id,\n    su.hs_owner_id,\n    COALESCE(s.emails_sent, 0) AS emails_sent,\n    COALESCE(r.emails_received, 0) AS emails_received,\n    COALESCE(c.unique_contacts, 0) AS unique_contacts\n  FROM sync_users su\n  LEFT JOIN sent s ON s.email_address = su.email_address\n  LEFT JOIN received r ON r.email_address = su.email_address\n  LEFT JOIN contacts c ON c.email_address = su.email_address\n)\nSELECT COALESCE(\n  json_agg(row_to_json(res) ORDER BY res.emails_sent DESC, res.emails_received DESC),\n  '[]'::json\n) AS users_json\nFROM result res;"
+        },
+        {
+          "type": "setNodeDisabled",
+          "nodeName": "outlook_integration_settings table",
+          "disabled": true
+        },
+        {
+          "type": "setNodeDisabled",
+          "nodeName": "domains_to_exclude",
+          "disabled": true
+        },
+        {
+          "type": "setNodeDisabled",
+          "nodeName": "domains_to_include",
+          "disabled": true
+        },
+        {
+          "type": "setNodeDisabled",
+          "nodeName": "emails_to_exclude",
+          "disabled": true
+        },
+        {
+          "type": "setNodeDisabled",
+          "nodeName": "users_to_sync",
+          "disabled": true
+        }
+      ]
+    },
+    {
+      "workflowId": "HMLo9rwLW11HbiKv",
+      "name": "Outlook emails -> HubSpot (eligibility rules), hourly sync",
+      "before_active_version": "f357b271-4b75-4232-af39-2a2aba48f6af",
+      "versionName": "Read Outlook settings from fairbank_sales_settings",
+      "operations": [
+        {
+          "type": "setNodeParameter",
+          "nodeName": "integration_settings",
+          "path": "/query",
+          "value": "select jsonb_object_agg(setting_id, data) as settings\nfrom fairbank_sales_settings\nwhere setting_id in ('users_to_sync', 'emails_to_exclude', 'domains_to_exclude', 'domains_to_include');"
+        }
+      ]
+    }
+  ]
+}

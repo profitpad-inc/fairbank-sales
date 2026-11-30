@@ -1,0 +1,131 @@
+{
+  "workflowId": "b02ia9oC4TlvRujU",
+  "base_active_version": "3c4809d3-e266-4f5c-a26b-54cc20be71dc",
+  "versionName": "Also associate contact to the deal ship-to",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "deal_email_changed",
+      "path": "/properties",
+      "value": [
+        "email",
+        "pipeline",
+        "num_associated_contacts",
+        "e_sorder_id",
+        "e_status",
+        "data_email_checked_for_contacts",
+        "e_ship_to_id"
+      ]
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "validate_emails",
+      "path": "/pythonCode",
+      "value": "# Cleans and validates email addresses pulled from deal records before syncing to HubSpot contacts.\n#\n# What this does:\n# 1. Splits the raw 'email' field on deals into individual addresses (people sometimes enter\n#    more than one, separated by spaces, commas, or newlines).\n# 2. Strips junk characters and collapses repeated dots/@s from copy-paste mistakes.\n# 3. Auto-corrects common domain typos (e.g. gmail.comn, gmail.co, gmial.com) by comparing\n#    against a list of known providers using Levenshtein distance, then re-validates the\n#    corrected address. This is what stops HubSpot's INVALID_EMAIL errors on near-miss domains\n#    that pass basic regex but aren't real (e.g. \"comn\" looks like a valid TLD shape).\n# 4. Filters out addresses that don't match a valid email format, or whose local part matches\n#    a blocklist pattern (email_not_contains) meant to catch generic/do-not-contact addresses.\n# 5. Builds batched upsert payloads for contacts (deduped by email) and deals (marking each\n#    deal as checked), plus a log of every domain that got auto-corrected for spot-checking.\n# 6. (2026-11-30) Pairs each valid email with the deal's ship-to (e_ship_to_id), so the\n#    contact can also be associated to the ship-to customer (ship_to_associations decides\n#    whether that customer is a ship-to; bill-to-only customers are skipped there).\n#\n# Note: only domain typos are corrected, not local-part typos (e.g. jonh@gmail.com) since\n# fuzzy-matching a local part reliably isn't feasible without false positives.\n\nimport re\n\njunk_to_remove = re.compile(r'[\"\\'<>\\[\\]()]')\n\nCOMMON_DOMAINS = [\n  'gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com'\n]\n\ndef levenshtein(a, b):\n  if len(a) < len(b):\n    return levenshtein(b, a)\n  if len(b) == 0:\n    return len(a)\n  previous_row = range(len(b) + 1)\n  for i, ca in enumerate(a):\n    current_row = [i + 1]\n    for j, cb in enumerate(b):\n      insertions = previous_row[j + 1] + 1\n      deletions = current_row[j] + 1\n      substitutions = previous_row[j] + (ca != cb)\n      current_row.append(min(insertions, deletions, substitutions))\n    previous_row = current_row\n  return previous_row[-1]\n\n\n# Real domains that must never be auto-corrected, and must never be used\n# as a correction target for something else (both are 1 edit away from\n# gmail.com, so without this they'd get silently rewritten to gmail.com).\nVALID_NO_CORRECT_DOMAINS = {'ymail.com', 'mail.com', 'aol.com', 'ail.com'}\n\ndef correct_domain(domain):\n  # returns (corrected_domain, was_corrected)\n  if domain in COMMON_DOMAINS or domain in VALID_NO_CORRECT_DOMAINS:\n    return domain, False\n  best_match = None\n  best_distance = 3  # anything 2 or under qualifies, so start above that\n  for known in COMMON_DOMAINS:\n    if abs(len(domain) - len(known)) > 2:\n      continue\n    dist = levenshtein(domain, known)\n    if dist <= 2 and dist < best_distance:\n      best_distance = dist\n      best_match = known\n  if best_match:\n    return best_match, True\n  return domain, False\n\ndef split_clean_emails(s):\n  s = str(s).replace(' ', ';').replace(',', ';').replace('\\n', ';').strip().lower()  # claude leave this\n  s = re.sub(r'\\.{2,}', '.', s)\n  s = re.sub(r'@{2,}', '@', s)\n  emails = []\n  for raw in s.split(';'):\n    e = junk_to_remove.sub('', raw.strip().lower())\n    emails.append(e)\n  return emails\n\nemail_not_contains = _items[0]['json']['email_not_contains'].replace(';\\n', '|')\npattern = re.compile(email_not_contains)\n\nemail_format = re.compile(r\"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+$\")\n\ndef clean_and_correct_email(email):\n  # returns (final_email, is_valid, was_corrected)\n  if '@' not in email:\n    return email, False, False\n  local_part, domain = email.rsplit('@', 1)\n  corrected_domain, was_corrected = correct_domain(domain)\n  final_email = f'{local_part}@{corrected_domain}'\n  if not email_format.match(final_email):\n    return final_email, False, was_corrected\n  if pattern.search(local_part + '@'):\n    return final_email, False, was_corrected\n  return final_email, True, was_corrected\n\nvalid_emails = set()\ncorrected_log = []\ncontact_associations = []\ndeal_inputs = []\nship_to_pairs = []\nship_to_seen = set()\nfor d in _items[0]['json']['deals']:\n  deal_inputs.append({\n    'id': d['hs_object_id'],\n    'properties': {\n      'data_email_checked_for_contacts': 'true'\n    }\n  })\n\n  ship_to_id = str(d.get('e_ship_to_id') or '').strip()\n\n  for raw_email in split_clean_emails(d['email']):\n    final_email, is_valid, was_corrected = clean_and_correct_email(raw_email)\n    if was_corrected:\n      corrected_log.append({\n        'deal_id': d['hs_object_id'],\n        'original': raw_email,\n        'corrected': final_email\n      })\n    if is_valid:\n      valid_emails.add(final_email)\n      contact_associations.append({\n        'deal_id': d['hs_object_id'],\n        'contact_email': final_email\n      })\n      if ship_to_id and (ship_to_id, final_email) not in ship_to_seen:\n        ship_to_seen.add((ship_to_id, final_email))\n        ship_to_pairs.append({\n          'ship_to_id': ship_to_id,\n          'contact_email': final_email\n        })\n\nvalid_emails = list(valid_emails)\n\ncontact_batches = []\nfor i in range(0, len(valid_emails), 100):\n  contact_batches.append({\n    'contacts': [{\n      'id': email,\n      'idProperty': 'email',\n      'properties': {\n        'email': email\n      }\n    } for email in valid_emails[i:i+100]]\n  })\n\ndeal_batches = []\nfor i in range(0, len(deal_inputs), 100):\n  deal_batches.append({'deals': deal_inputs[i:i+100]})\n\nreturn {\n  'contact_inputs': contact_batches,\n  'deal_inputs': deal_batches,\n  'associations': contact_associations,\n  'corrected_emails': corrected_log,\n  'ship_to_pairs': ship_to_pairs,\n  'ship_to_ids': ','.join(sorted({p['ship_to_id'] for p in ship_to_pairs})),\n}\n"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "read_ship_tos",
+        "type": "CUSTOM.hubspotApi",
+        "typeVersion": 1,
+        "position": [
+          1584,
+          -480
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "4HKK5aFFmTGesa3H",
+            "name": "fairbank"
+          }
+        },
+        "parameters": {
+          "resource": "objects",
+          "objectType": "0-2",
+          "operation": "batchRead",
+          "batchReadInputMode": "ui",
+          "batchReadObjectIds": "={{ $('validate_emails').first().json.ship_to_ids || '0' }}",
+          "batchReadReturnAllMode": "allInOne",
+          "batchReadOptions": {
+            "idProperty": "e_customer_id",
+            "properties": [
+              "e_customer_id",
+              "billto_shipto_flag"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "read_ship_tos",
+      "settings": {
+        "executeOnce": true,
+        "onError": "continueRegularOutput",
+        "alwaysOutputData": true
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "ship_to_associations",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1808,
+          -480
+        ],
+        "parameters": {
+          "jsCode": "// Contact -> the deal's ship-to customer (2026-11-30, on request: \"also\n// associate the contact to the deal's shipto, but not the billto (still do\n// the association if that shipto is also a billto)\").\n// validate_emails pairs each valid email with the deal's e_ship_to_id;\n// read_ship_tos reads those customers by e_customer_id. A customer is used\n// only when billto_shipto_flag includes ship_to (ship-to, or bill-to and\n// ship-to); bill-to-only customers are skipped. The bill-to is never read.\n// Association: contact -> company, HUBSPOT_DEFINED 279 (unlabeled), so it\n// never sets or replaces the contact's primary company (type 1).\nconst v = $('validate_emails').first().json;\nconst pairs = v.ship_to_pairs || [];\n\nconst contactId = {};\nfor (const item of $('set').all()) {\n  for (const c of item.json.contacts || []) {\n    const email = String((c.properties || {}).email || '').trim().toLowerCase();\n    if (email && c.id) contactId[email] = String(c.id);\n  }\n}\n\nconst shipToHsId = {};\nconst billToOnly = [];\nfor (const item of $input.all()) {\n  for (const r of Array.isArray(item.json.results) ? item.json.results : []) {\n    const p = r.properties || {};\n    const eid = String(p.e_customer_id || '').trim();\n    if (!eid || !r.id) continue;\n    const flags = String(p.billto_shipto_flag || '').split(';').map((f) => f.trim().toLowerCase());\n    if (flags.includes('ship_to')) shipToHsId[eid] = String(r.id);\n    else billToOnly.push(eid);\n  }\n}\n\nconst seen = new Set();\nconst inputs = [];\nfor (const pair of pairs) {\n  const from = contactId[pair.contact_email];\n  const to = shipToHsId[pair.ship_to_id];\n  if (!from || !to || seen.has(from + '>' + to)) continue;\n  seen.add(from + '>' + to);\n  inputs.push({ from: { id: from }, to: { id: to }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 279 }] });\n}\n\n// HubSpot takes up to 2,000 per batch create; 1,000 keeps it well inside.\nconst out = [];\nfor (let i = 0; i < inputs.length; i += 1000) {\n  out.push({ inputs: inputs.slice(i, i + 1000), bill_to_only_skipped: billToOnly });\n}\nreturn out;\n"
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "contact_ship_to_associations",
+        "type": "CUSTOM.hubspotApi",
+        "typeVersion": 1,
+        "position": [
+          2032,
+          -480
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "4HKK5aFFmTGesa3H",
+            "name": "fairbank"
+          }
+        },
+        "parameters": {
+          "resource": "associations",
+          "operation": "assocBatchCreateLabeled",
+          "fromObjectType": "0-1",
+          "toObjectType": "0-2",
+          "assocBatchCreateLabeledBody": "={{ { inputs: $json.inputs } }}"
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "contact_ship_to_associations",
+      "settings": {
+        "onError": "continueRegularOutput"
+      }
+    },
+    {
+      "type": "addConnection",
+      "source": "set",
+      "target": "read_ship_tos"
+    },
+    {
+      "type": "addConnection",
+      "source": "read_ship_tos",
+      "target": "ship_to_associations"
+    },
+    {
+      "type": "addConnection",
+      "source": "ship_to_associations",
+      "target": "contact_ship_to_associations"
+    }
+  ]
+}

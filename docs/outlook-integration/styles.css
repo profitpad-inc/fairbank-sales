@@ -1110,6 +1110,35 @@ html .fairbank-outlook-module .fom-note code {
   padding: 6px 0 0;
 }
 
+/* Domain chip cards: first row only until expanded. index.js sets the
+   max-height from the first chip and hides the caret when all chips fit. */
+.fairbank-outlook-module .fom-chip-card .fom-chips {
+  position: relative;
+  box-sizing: border-box;
+}
+
+.fairbank-outlook-module .fom-chip-card:not(.expanded) .fom-chips {
+  overflow: hidden;
+}
+
+.fairbank-outlook-module .fom-chip-card.all-fit .fom-chevron {
+  visibility: hidden;
+}
+
+.fairbank-outlook-module .fom-chip-card.all-fit .fom-card-toggle {
+  cursor: default;
+}
+
+.fairbank-outlook-module .fom-chips-more {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 20px 0;
+}
+
+.fairbank-outlook-module .fom-chips-more[hidden] {
+  display: none;
+}
+
 /* ── Save button spinner (Save is .fop-btn; the colour follows its text) ── */
 .fairbank-outlook-module .fom-save-btn { justify-content: center; }
 .fairbank-outlook-module .spinner {
