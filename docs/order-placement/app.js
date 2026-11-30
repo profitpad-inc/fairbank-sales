@@ -12403,8 +12403,10 @@
   // default for admins, and open to harvest by default for everyone else").
   // Arriving at plain order-placement/ from outside the app (typed or
   // bookmarked URL, home-screen icon, sign-in return, the site root's
-  // redirect) goes to executive/ for FbRail.ADMIN_USERS (who can see it) and
-  // reports/ (Harvest) for everyone else. Not when the URL carries anything
+  // redirect) goes to executive/ for FbRail.ADMIN_USERS (who can see it).
+  // Everyone else stays here on customer search (2026-11-30, on request:
+  // "for non-admin users, have it default to this screen"; was reports/
+  // Harvest). Not when the URL carries anything
   // (?e_customer_id=, ?e_sorder_id=, ...), when framed, or when the visit
   // came from another page of the app (the rail's Search / mark links), so
   // customer search is still one tap away.
@@ -12415,8 +12417,8 @@
     try { ref = document.referrer ? new URL(document.referrer) : null; } catch (e) { ref = null; }
     if (ref && ref.origin === location.origin && !/^\/(index\.html)?$/.test(ref.pathname)) return false;
     var u = window.FB_USER || {};
-    var to = FbRail.isAdmin(u) && FbRail.isExec(u) ? "executive/" : "reports/";
-    location.replace(to);
+    if (!(FbRail.isAdmin(u) && FbRail.isExec(u))) return false;
+    location.replace("executive/");
     return true;
   }
 
