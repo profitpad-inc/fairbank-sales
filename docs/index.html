@@ -4,11 +4,20 @@
     <meta charset="UTF-8">
     <script src="auth.js"></script>
     <title>Redirecting...</title>
-    <!-- The HTML Redirect Tag -->
-    <meta http-equiv="refresh" content="0; url=./order-placement">
+    <!-- Redirect to order-placement/, keeping any ?query and #hash
+         (2026-11-30, on request: "sales.fairbankequipment.com should pass
+         any url parameters when its redirecting"). Runs after auth.js,
+         which has already taken a HubSpot sign-in return off the hash. -->
+    <script>
+      location.replace("./order-placement/" + location.search + location.hash);
+    </script>
+    <noscript><meta http-equiv="refresh" content="0; url=./order-placement/"></noscript>
 </head>
 <body>
     <!-- Fallback link for older browsers or if the redirect fails -->
-    <p>If you are not redirected automatically, follow this <a href="./order-placement">link to the new page</a>.</p>
+    <p>If you are not redirected automatically, follow this <a id="go" href="./order-placement/">link to the new page</a>.</p>
+    <script>
+      document.getElementById("go").href = "./order-placement/" + location.search + location.hash;
+    </script>
 </body>
 </html>
