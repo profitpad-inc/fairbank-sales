@@ -15,8 +15,9 @@
 // ?e_sorder_id=S123.0001 opens an existing order instead. A Bid can have
 // its lines and shipping header changed (Update Bid, Alt+B) and be turned
 // into an order (Convert to Order, Alt+O); customers, PO and release stay
-// locked. Any order that is not invoiced or cancelled can be cancelled,
-// unless its pick or ship ticket has printed (change log).
+// locked. Any order that is not already cancelled can be cancelled; on an
+// invoiced order or a printed ticket the Cancel dialog warns the rep to
+// call the ship branch first (cancelWarning).
 //
 // Each line ships from the branch picked on its inventory tiles (default:
 // the header's ship branch). Lines on several branches are placed as one
@@ -3927,25 +3928,57 @@
       }).join("");
     }
 
-    // Why Cancel is blocked on a cancellable order, or "" (2026-11-06, on
-    // request): a printed pick or ship ticket (the same entries as the
-    // printed ticket tiles) means it can't be cancelled. While the change
-    // log loads, Cancel waits. If the change log failed to load, Cancel is
-    // allowed and cancel-order (which reads the change log itself and
-    // refuses a printed order) decides.
-    function cancelBlockedReason() {
+    // Cancel is offered at every stage except an order that is already
+    // cancelled (2026-11-30, on request; until then Invoice could not be
+    // cancelled and a printed ticket blocked it). Not the server's
+    // `cancellable`, which still means "not invoiced or cancelled" for the
+    // PO / shipping instructions / notes edits.
+    function canCancel() {
       var ex = state.existing;
-      if (!ex || !ex.cancellable) return "";
-      var cl = state.changeLog;
-      if (cl && cl.orderId === ex.order_id && cl.error) return "";
+      return !!ex && ex.status !== "Cancel";
+    }
+
+    // The tickets that have printed on this generation, "Pick" / "Ship"
+    // (the printed ticket tiles' rule): [] when none, null while the change
+    // log loads or when it failed.
+    function printedKinds() {
       var entries = genLogEntries();
-      if (!entries) return "Checking whether a ticket has printed…";
-      var kinds = ["Pick", "Ship"].filter(function (kind) {
+      if (!entries) return null;
+      return ["Pick", "Ship"].filter(function (kind) {
         var re = new RegExp("^Printed " + kind + " Ticket", "i");
         return entries.some(function (e) { return re.test(String(e.comment || "").trim()); });
       });
-      if (!kinds.length) return "";
-      return "Can't be cancelled: its " + kinds.join(" and ").toLowerCase() + (kinds.length > 1 ? " tickets have" : " ticket has") + " printed.";
+    }
+
+    function changeLogFailed() {
+      var ex = state.existing, cl = state.changeLog;
+      return !!(ex && cl && cl.orderId === ex.order_id && cl.error);
+    }
+
+    // Why Cancel waits, or "": only while the change log loads, so the
+    // printed ticket warning can't be skipped. An invoiced order never
+    // waits (it always gets the warning).
+    function cancelBlockedReason() {
+      var ex = state.existing;
+      if (!canCancel() || ex.status === "Invoice" || changeLogFailed()) return "";
+      return printedKinds() ? "" : "Checking whether a ticket has printed…";
+    }
+
+    // The warning in the Cancel dialog, or "" (2026-11-30, on request):
+    // always on an invoiced order; otherwise when a pick or ship ticket has
+    // printed (change log), or when the change log failed to load (one may
+    // have). The rep should call the ship branch and have the ticket shredded.
+    function cancelWarning() {
+      var ex = state.existing;
+      if (!canCancel()) return "";
+      var kinds = printedKinds() || [];
+      var printed = kinds.length ? "its " + kinds.join(" and ").toLowerCase() + (kinds.length > 1 ? " tickets have" : " ticket has") + " printed" : "";
+      var br = branchName(branchIdOf(ex.ship_branch));
+      var call = "Call the ship branch" + (br ? " (" + br + ")" : "") + " to confirm this order should be cancelled, and have them shred the ticket.";
+      if (ex.status === "Invoice") return "This order is invoiced" + (printed ? " and " + printed : "") + ". " + call;
+      if (printed) return printed.charAt(0).toUpperCase() + printed.slice(1) + ". " + call;
+      if (changeLogFailed()) return "The change log could not be read, so a ticket may have printed. " + call;
+      return "";
     }
 
     function cancelBtnHtml() {
@@ -4007,7 +4040,7 @@
           '<button class="fop-btn" data-action="place-order"' + (orderReason ? ' aria-disabled="true" title="' + esc(orderReason) + '"' : "") +
           ">Place Order <span class=\"fop-key fop-key--dark\">" + altKey("O") + "</span></button>";
       }
-      var html = docBtnHtml() + (ex.cancellable ? cancelBtnHtml() : "");
+      var html = docBtnHtml() + (canCancel() ? cancelBtnHtml() : "");
       if (ex.editable) {
         var updReason = placeBlockedReason("update");
         var convReason = placeBlockedReason("convert");
@@ -4029,13 +4062,16 @@
     // Under the title on an existing order: what can be changed here.
     function existingNoteMsg() {
       var ex = state.existing;
-      var printed = /^Can't be cancelled/.test(cancelBlockedReason());
+      var kinds = printedKinds();
+      var printed = !!(kinds && kinds.length);
+      var callFirst = "call the ship branch before cancelling.";
       return ex.editable
         ? "On a bid the lines, PO, ship via, ship branch, dates and notes can be changed (Update Bid), and Convert to Order makes it an order." +
-          (printed ? " A ticket has printed, so it can't be cancelled." : "")
+          (printed ? " A ticket has printed: " + callFirst : "")
         : ex.cancellable ? "This order is " + statusLabel(ex.status) + ", so only its PO, shipping instructions and internal notes can be changed here (Update Order). " +
-          (printed ? "A ticket has printed, so it can't be cancelled." : "It can still be cancelled.")
-        : "This order is " + statusLabel(ex.status) + ", so it can't be edited here.";
+          (printed ? "A ticket has printed: " + callFirst : "It can still be cancelled.")
+        : "This order is " + statusLabel(ex.status) + ", so it can't be edited here." +
+          (canCancel() ? " It can still be cancelled: " + callFirst : "");
     }
 
     function existingNoteHtml() {
@@ -5085,13 +5121,15 @@
       var ex = state.existing;
       var what = ex.editable ? "bid" : "order";
       var c = state.cancelLost, er = cancelLostErrors();
-      var bad = function (key) { return c.tried && er[key] ? " fop-input--err" : ""; };
+      var warn = cancelWarning();
+      var bad =function (key) { return c.tried && er[key] ? " fop-input--err" : ""; };
       return (
         '<div class="fop-modal" role="alertdialog" aria-modal="true" aria-labelledby="fop-cancel-title" aria-describedby="fop-cancel-desc">' +
         '<div class="fop-modal__box fop-modal__box--sm">' +
         '<h2 class="fop-h2" id="fop-cancel-title">Cancel ' + what + " " + esc(ex.e_sorder_id) + "?</h2>" +
         '<p class="fop-cancel-desc" id="fop-cancel-desc">Are you sure? This sets the ' + what + "'s status to Cancel in Eclipse " +
         "and saves the lost reason on the HubSpot deal. It can't be undone from this page.</p>" +
+        (warn ? '<div class="fop-alert fop-alert--warning fop-cancel-warn" role="alert"><b>Call the ship branch first.</b> ' + esc(warn) + "</div>" : "") +
         '<div class="fop-field"><label class="fop-label" for="fop-cancel-reason">Lost reason</label>' +
         '<select class="fop-input' + bad("reason") + '" id="fop-cancel-reason" data-lost="reason"' + (state.placing ? " disabled" : "") + ">" +
         '<option value="" disabled' + (c.reason ? "" : " selected") + ">Select…</option>" +
@@ -6339,7 +6377,7 @@
     }
 
     function askCancel() {
-      if (state.placing || !state.existing || !state.existing.cancellable || cancelBlockedReason()) return;
+      if (state.placing || !canCancel() || cancelBlockedReason()) return;
       state.cancelAsk = true;
       state.cancelLost = { reason: "", details: "", tried: false };
       state.placeError = null;
@@ -9859,16 +9897,21 @@
     // familyRows: the rows behind the links now shown, by E customer id.
     var familyCache = {};
     var familyRows = {};
+    // More than FAMILY_SHOWN links: the rest start hidden behind a
+    // "Show N more" button that toggles them (2026-11-30, on request).
+    var FAMILY_SHOWN = 5;
     function familyHtml(label, rows) {
       familyRows = {};
-      return propHtml(label, "", '<ul class="fcu-family">' + rows.map(function (f) {
+      var extra = rows.length - FAMILY_SHOWN;
+      return propHtml(label, "", '<ul class="fcu-family">' + rows.map(function (f, i) {
         var key = String(f.e_customer_id);
         familyRows[key] = f;
         var place = [f.city, f.state].filter(Boolean).join(", ");
-        return '<li><a class="fcu-family__a" data-family="' + esc(key) + '" href="' + esc(withActAs("../customers/", { q: "." + key })) + '">' +
+        return '<li' + (extra > 0 && i >= FAMILY_SHOWN ? " hidden" : "") + '><a class="fcu-family__a" data-family="' + esc(key) + '" href="' + esc(withActAs("../customers/", { q: "." + key })) + '">' +
           cuIdPill(f.e_customer_id) + '<span class="fcu-family__name">' + esc(cuShortName(f.name) || "Customer") + "</span>" +
           (place ? '<span class="fcu-family__place">' + esc(place) + "</span>" : "") + "</a></li>";
-      }).join("") + "</ul>");
+      }).join("") + "</ul>" +
+        (extra > 0 ? '<button type="button" class="fcu-family__more" data-action="family-more" data-more="' + extra + '" aria-expanded="false">Show ' + extra + " more</button>" : ""));
     }
     function loadFamily(r) {
       var box = panel.querySelector('[data-cell="family"]');
@@ -9951,6 +9994,13 @@
         else openOrders(kit.selected, "shipto");
       } else if (t.closest('.fcu-panel__x[data-action="close"]')) {
         closePanel();
+      } else if ((b = t.closest('[data-action="family-more"]'))) {
+        // Ship-tos past the first five: show or hide them.
+        var open = b.getAttribute("aria-expanded") !== "true";
+        var ul = b.parentNode.querySelector(".fcu-family");
+        if (ul) Array.prototype.forEach.call(ul.children, function (li, i) { if (i >= FAMILY_SHOWN) li.hidden = !open; });
+        b.setAttribute("aria-expanded", open ? "true" : "false");
+        b.textContent = open ? "Show less" : "Show " + b.getAttribute("data-more") + " more";
       } else if ((b = t.closest("[data-family]"))) {
         // Bill to / Ship-to link in the panel: opens that customer here; a
         // Cmd / Ctrl / Shift / middle click follows the href (a search for

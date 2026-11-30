@@ -844,6 +844,8 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
 }
 .fop-modal__box--sm { max-width: 460px; }
 .fop-cancel-desc { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); }
+/* Cancel dialog warning: invoiced or printed ticket (2026-11-30). */
+.fop-cancel-warn { line-height: 1.45; }
 /* Clone order dialog (2026-11-06): paragraphs and the carried-over list. */
 .fop-clone-desc p { margin: 0 0 10px; }
 .fop-clone-desc p:last-child { margin-bottom: 0; }
@@ -2786,6 +2788,13 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 .fcu-family__a:hover .fcu-family__name { text-decoration: underline; }
 .fcu-family__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .fcu-family__place { margin-left: auto; flex: none; color: var(--muted); font-size: 12.5px; }
+.fcu-family li[hidden] { display: none; }
+/* "Show N more" / "Show less" under more than five ship-tos (2026-11-30). */
+.fcu-family__more {
+  margin-top: 8px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--gold-lt); font: inherit; font-size: 13px; font-weight: 500;
+}
+.fcu-family__more:hover { text-decoration: underline; }
 
 /* Users: the panel takes focus when it opens (so Tab goes into it) without
    a focus ring and without highlighting a field (2026-11-26, on request). */
