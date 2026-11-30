@@ -45,15 +45,21 @@ INSERT INTO exec_owner_map (outside_salesperson, owner_id) VALUES
 ON CONFLICT (outside_salesperson) DO NOTHING;
 
 -- "Used to be a bid" per Eclipse order (S1234567), HubSpot's rule computed here. Created and filled by
--- workflow `eclipse order bid flags` (es9XmLh3TnSAGjY4); how = bid_now | local_history | changelog.
+-- workflow `eclipse order bid flags` (es9XmLh3TnSAGjY4). Order level (user, 2026-11-30): every generation
+-- counts as from a bid when any generation is a Bid now (how bid_now), any stored version of the order was a
+-- Bid (local_history), or any single change log entry says the status went to or from B, "bid status
+-- changed" or "canceled bid" (changelog). The same workflow writes the flag to HubSpot's
+-- e_order_used_to_be_a_bid on every deal of the order (hs_synced_at).
 -- A true flag stays true; a false one is checked again when the order's last_modified moves.
 CREATE TABLE IF NOT EXISTS e_order_bid_flags (
   order_no TEXT PRIMARY KEY,
   was_bid BOOLEAN NOT NULL,
   how TEXT NOT NULL,
   order_modified TIMESTAMPTZ,
-  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  hs_synced_at TIMESTAMPTZ
 );
+ALTER TABLE e_order_bid_flags ADD COLUMN IF NOT EXISTS hs_synced_at TIMESTAMPTZ;
 
 -- Filled from the user's HubSpot export of "used to be a bid" deals (2026-11-26). Fallback only, for orders
 -- e_order_bid_flags has not checked yet.

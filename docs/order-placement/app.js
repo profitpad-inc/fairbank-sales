@@ -7615,6 +7615,9 @@
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     trash2: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    // Customer panel Emails tab (2026-11-30): received / sent.
+    arrowDownLeft: '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
+    arrowUpRight: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -8673,6 +8676,9 @@
   // id). A row opens a panel on the right with the same properties plus the
   // price class, Place order and the price class change form.
   var CUSTOMERS_API = N8N + "e-order-placement/customers";
+  // The customer panel's Emails tab (2026-11-30): ?hs_id= (list) or
+  // ?email_id= (one email with its body). n8n-flows/customer-emails.json.
+  var CUSTOMER_EMAILS_API = N8N + "e-order-placement/customer-emails";
   var PRICE_CLASS_FORM = "https://n8n.fairbankequipment.com/form/price-class-change";
   // The E customer id, Bill To / Ship To and AG / LP are pills before the
   // name (2026-11-26, on request), so none has a column of its own.
@@ -9647,6 +9653,203 @@
     };
     kit.isPending = function (r) { return pending === r && !panel.hidden; };
 
+    // ── Emails tab (2026-11-30, on request: "how we should display emails to
+    // the users in the webtool. they'll display by association to the
+    // customer card") ──
+    // Details / Emails tabs under the panel's buttons (records with a
+    // HubSpot id only). Emails: the HubSpot emails on contacts associated to
+    // this record, plus any on the record itself (no bill-to roll-up), from
+    // e-order-placement/customer-emails, newest first, 25 at a time. A row
+    // opens the email in the same tab (the reader, "← Emails" goes back).
+    // ?tab=emails and ?email=<id> follow what is open (syncUrl()).
+    var mailTab = readParams().get("tab") === "emails" ? "emails" : "details";
+    var mailCache = {};     // hs_id → { emails, next, total, contacts, warnings }
+    var mailBodies = {};    // email id → the email with its body
+    var mailSeq = 0;        // list requests: an older answer never paints over a newer one
+    var mailReadSeq = 0;    // reader requests, the same
+    var mailReading = "";   // the email open in the reader
+    function mailTabsHtml(r) {
+      if (!r.hs_id) return "";
+      function tab(key, label) {
+        var on = mailTab === key;
+        return '<button type="button" class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on +
+          '" data-action="mail-tab" data-tab="' + key + '">' + label + "</button>";
+      }
+      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Details") + tab("emails", "Emails") + "</div>";
+    }
+    function mailBox() { return panel.querySelector('[data-pane="emails"]'); }
+    function mailReset() { mailReading = ""; mailSeq++; mailReadSeq++; }
+    function mailSetTab(key) {
+      var r = kit.selected;
+      if (!r || !r.hs_id) return;
+      mailTab = key === "emails" ? "emails" : "details";
+      panel.querySelectorAll('[data-action="mail-tab"]').forEach(function (b) {
+        var on = b.getAttribute("data-tab") === mailTab;
+        b.classList.toggle("fop-tab--active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      var det = panel.querySelector('[data-pane="details"]');
+      var box = mailBox();
+      if (det) det.hidden = mailTab !== "details";
+      if (box) box.hidden = mailTab !== "emails";
+      if (mailTab === "emails") mailShow(r);
+      else mailReading = "";
+      syncUrl();
+    }
+    function mailShow(r) {
+      if (mailReading) mailOpen(r, mailReading);
+      else if (mailCache[r.hs_id]) mailPaintList(r);
+      else mailLoad(r, false);
+    }
+    function mailWho(e) {
+      function nm(p) { return p ? (p.name || p.email || "") : ""; }
+      var rep = e.owner_name || "";
+      if (e.direction === "in") return [nm(e.from), rep].filter(Boolean).join(" → ");
+      var to = (e.to || []).map(nm).filter(Boolean);
+      var toText = to.length ? to[0] + (to.length > 1 ? " +" + (to.length - 1) : "") : "";
+      return [rep || nm(e.from), toText].filter(Boolean).join(" → ");
+    }
+    function mailRowHtml(e) {
+      var inc = e.direction === "in";
+      return '<li><button type="button" class="fcu-mail__row" data-action="mail-open" data-email="' + esc(e.id) + '">' +
+        '<span class="fcu-mail__dir fcu-mail__dir--' + (inc ? "in" : "out") + '" title="' + (inc ? "Received" : "Sent") + '">' +
+        lucideIcon(inc ? "arrowDownLeft" : "arrowUpRight") + "</span>" +
+        '<span class="fcu-mail__main">' +
+        '<span class="fcu-mail__top"><span class="fcu-mail__subj">' + esc(e.subject || "(no subject)") + "</span>" +
+        '<span class="fcu-mail__date" title="' + esc(cuDate(e.at, true)) + '">' + esc(cuDate(e.at)) + "</span></span>" +
+        '<span class="fcu-mail__who">' + esc(mailWho(e)) + "</span>" +
+        (e.preview ? '<span class="fcu-mail__prev">' + esc(e.preview) + "</span>" : "") +
+        "</span></button></li>";
+    }
+    function mailPaintList(r, focusId) {
+      var box = mailBox();
+      var c = mailCache[r.hs_id];
+      if (!box || !c) return;
+      var html = (c.warnings || []).map(function (w) { return '<div class="fcu-mail__warn">' + esc(w) + "</div>"; }).join("");
+      if (!c.emails.length) {
+        html += '<div class="fcu-mail__empty"><div>No emails yet.</div><div class="fop-muted">Emails show here for contacts linked to this customer' +
+          (c.contacts ? " (" + c.contacts + (c.contacts === 1 ? " contact" : " contacts") + ")" : "") + ".</div></div>";
+      } else {
+        html += '<ul class="fcu-mail__list">' + c.emails.map(mailRowHtml).join("") + "</ul>" +
+          '<div class="fcu-mail__foot"><span>' + c.emails.length + " of " + c.total + " shown</span>" +
+          (c.next ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="mail-more">Load more</button>' : "") + "</div>";
+      }
+      box.innerHTML = html;
+      var f = focusId && box.querySelector('[data-email="' + focusId + '"]');
+      if (f) f.focus({ preventScroll: false });
+    }
+    function mailLoad(r, more) {
+      var box = mailBox();
+      var c = mailCache[r.hs_id];
+      if (!box) return;
+      var seq = ++mailSeq;
+      if (more) {
+        var mb = box.querySelector('[data-action="mail-more"]');
+        if (mb) { mb.disabled = true; mb.textContent = "Loading…"; }
+      } else {
+        box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading emails…</div></div>';
+      }
+      getJson(CUSTOMER_EMAILS_API, { hs_id: r.hs_id, after: more && c ? c.next : "" }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (seq !== mailSeq || kit.selected !== r) return;
+        if (more && c) {
+          c.emails = c.emails.concat(d.emails || []);
+          c.next = d.next || null;
+          c.total = d.total || c.emails.length;
+        } else {
+          mailCache[r.hs_id] = { emails: d.emails || [], next: d.next || null, total: d.total || 0, contacts: d.contacts || 0, warnings: d.warnings || [] };
+        }
+        if (mailTab === "emails" && !mailReading) mailPaintList(r);
+      }).catch(function (err) {
+        if (seq !== mailSeq || kit.selected !== r || mailReading) return;
+        if (more && c) {
+          mailPaintList(r);
+          var foot = box.querySelector(".fcu-mail__foot");
+          if (foot) foot.insertAdjacentHTML("beforebegin", '<div class="fcu-mail__warn">' + esc(err.message || "Could not load more emails.") + "</div>");
+          return;
+        }
+        box.innerHTML = '<div class="fop-alert fop-alert--error">' + esc(err.message || "Could not load the emails.") + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fcu-mail__retry" data-action="mail-retry">Retry</button>';
+      });
+    }
+    function mailPeople(list) {
+      return (list || []).map(function (p) {
+        return p.name && p.email ? p.name + " <" + p.email + ">" : (p.name || p.email || "");
+      }).filter(Boolean).join(", ");
+    }
+    function mailOpen(r, id) {
+      var box = mailBox();
+      if (!box) return;
+      mailReading = String(id);
+      syncUrl();
+      var seq = ++mailReadSeq;
+      var back = '<button type="button" class="fop-back fcu-mail__back" data-action="mail-back">← Emails</button>';
+      if (mailBodies[mailReading]) { mailPaintReader(mailBodies[mailReading], back); return; }
+      box.innerHTML = back + '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading email…</div></div>';
+      box.querySelector('[data-action="mail-back"]').focus({ preventScroll: true });
+      getJson(CUSTOMER_EMAILS_API, { email_id: mailReading }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (seq !== mailReadSeq || kit.selected !== r || mailReading !== String(id)) return;
+        mailBodies[mailReading] = d.email || {};
+        mailPaintReader(mailBodies[mailReading], back);
+      }).catch(function (err) {
+        if (seq !== mailReadSeq || kit.selected !== r || mailReading !== String(id)) return;
+        box.innerHTML = back + '<div class="fop-alert fop-alert--error">' + esc(err.message || "Could not load this email.") + "</div>";
+      });
+    }
+    function mailPaintReader(e, back) {
+      var box = mailBox();
+      if (!box) return;
+      function row(label, value) { return value ? "<dt>" + label + "</dt><dd>" + esc(value) + "</dd>" : ""; }
+      var from = e.from ? mailPeople([e.from]) : "";
+      box.innerHTML = back +
+        '<h3 class="fcu-mail__h">' + esc(e.subject || "(no subject)") + "</h3>" +
+        '<dl class="fcu-mail__meta">' +
+        row("From", from) + row("To", mailPeople(e.to)) + row("Cc", mailPeople(e.cc)) +
+        row("Date", cuDate(e.at, true)) + row("Rep", e.owner_name) +
+        "</dl>" +
+        (e.html
+          ? '<iframe class="fcu-mail__frame" title="Email body" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>'
+          : '<div class="fcu-mail__text">' + esc(e.text || "This email has no body.") + "</div>");
+      var fr = box.querySelector(".fcu-mail__frame");
+      if (fr) {
+        // No scripts (sandbox without allow-scripts, and a CSP that allows
+        // none); allow-same-origin only so the panel can read the height.
+        // Links open in a new tab; remote images load (https only).
+        fr.addEventListener("load", function () {
+          try { fr.style.height = Math.max(160, fr.contentDocument.documentElement.scrollHeight + 4) + "px"; } catch (err) { /* keeps the CSS height */ }
+        });
+        fr.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
+          "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data: cid:; style-src 'unsafe-inline'; font-src https: data:\">" +
+          '<base target="_blank"><style>html,body{margin:0;background:#fff;color:#1f2a37}' +
+          "body{padding:12px 14px;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;overflow-wrap:anywhere}" +
+          "img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style></head><body>" + e.html + "</body></html>";
+      }
+      var bb = box.querySelector('[data-action="mail-back"]');
+      if (bb) bb.focus({ preventScroll: true });
+    }
+    function mailBack() {
+      var r = kit.selected;
+      var was = mailReading;
+      mailReading = "";
+      mailReadSeq++;
+      syncUrl();
+      if (!r) return;
+      if (mailCache[r.hs_id]) mailPaintList(r, was);
+      else mailLoad(r, false);
+    }
+    kit.mailOpen = function (r, id) { if (r && r.hs_id && kit.selected === r) { mailSetTab("emails"); mailOpen(r, id); } };
+    // Clicks on the tabs and inside the Emails tab; true when handled.
+    function onMailClick(b) {
+      var r = kit.selected;
+      var act = b.getAttribute("data-action");
+      if (!r) return true;
+      if (act === "mail-tab") mailSetTab(b.getAttribute("data-tab"));
+      else if (act === "mail-open") mailOpen(r, b.getAttribute("data-email"));
+      else if (act === "mail-back") mailBack();
+      else if (act === "mail-more") mailLoad(r, true);
+      else if (act === "mail-retry") mailLoad(r, false);
+      return true;
+    }
+
     function openPanel(r) {
       if (!r) return;
       reset();
@@ -9673,6 +9876,10 @@
           ? '<a class="fop-btn fop-btn--ghost" data-action="new-ship-to" title="New ship-to (' + altKey("N") + ')" href="' + esc(withActAs("../new-customer/", { e_bill_to_id: r.e_customer_id })) + '">+ New ship-to</a>'
           : "") +
         "</div>" +
+        // Details / Emails tabs (2026-11-30, on request): Details is the
+        // panel as before; Emails lists this record's emails (mailTabHtml()).
+        mailTabsHtml(r) +
+        '<div class="fcu-pane" data-pane="details"' + (r.hs_id && mailTab === "emails" ? " hidden" : "") + ">" +
         '<div class="fcu-panel__body">' +
         // Order (2026-11-26, on request): the name is only in the header;
         // Bill to / Ship-tos sit last, above the links.
@@ -9729,9 +9936,13 @@
             (r.created ? "<span>Created " + esc(cuDate(r.created, true)) + "</span>" : "<span></span>") +
             (r.modified ? "<span>Modified " + esc(cuDate(r.modified, true)) + "</span>" : "") +
             "</div>"
-          : "");
+          : "") +
+        "</div>" +
+        (r.hs_id ? '<div class="fcu-pane fcu-mail" data-pane="emails"' + (mailTab === "emails" ? "" : " hidden") + "></div>" : "");
+      mailReset();
       showPanel();
       markPicked(r);
+      if (r.hs_id && mailTab === "emails") mailShow(r);
       panel.querySelector('[data-action="close"]').focus({ preventScroll: true });
       // Industry labels (most HubSpot values are codes like FARMING).
       if (r.industry && !cuIndustries) {
@@ -9767,6 +9978,10 @@
       setUrlParam("hs_customer_id", r && r.hs_id ? String(r.hs_id) : null);
       setUrlParam("orders", on ? (ordersFor.indexOf("shipto:") === 0 ? "shipto" : "1") : null);
       setUrlParam("e_sorder_id", (on && frameOrderId()) || null);
+      // Emails tab and the email open in it (2026-11-30).
+      var mailOn = !!(kit.selected && kit.selected.hs_id && mailTab === "emails");
+      setUrlParam("tab", mailOn ? "emails" : null);
+      setUrlParam("email", mailOn && mailReading ? mailReading : null);
     }
     kit.syncUrl = syncUrl;
 
@@ -9966,6 +10181,7 @@
       kit.selected = null;
       pending = null;
       edit = null;
+      mailReset();
       document.body.classList.remove("fcu-editing");
       syncUrl();
       var wasOther = reset();
@@ -9985,6 +10201,7 @@
       var t = e.target;
       var b;
       if (onEditClick(e)) return;
+      if ((b = t.closest('[data-action^="mail-"]'))) { onMailClick(b); return; }
       if (t.closest('[data-action="orders"]')) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
         e.preventDefault();
@@ -10021,6 +10238,8 @@
       // keeps a half-filled form open. (Keys typed inside the frame stay in
       // the frame.)
       if (e.key === "Escape" && !ordersBox.hidden && !e.defaultPrevented) { closeOrders(); return; }
+      // An email open in the Emails tab: Escape goes back to the list first.
+      if (e.key === "Escape" && !panel.hidden && mailReading && !e.defaultPrevented) { mailBack(); return; }
       if (e.key === "Escape" && !panel.hidden && !e.defaultPrevented && !(hooks.busy && hooks.busy())) closePanel();
       // Customer panel open: Alt+O (Control+O on a Mac) is its Orders button
       // and Alt+N its New ship-to (2026-11-26, on request), each a toggle
@@ -10043,13 +10262,18 @@
       if (!/^\d+$/.test(keepHs)) return;
       var keepOrders = params.get("orders") || "";
       var keepOrder = String(params.get("e_sorder_id") || "").trim();
+      // ?email= (2026-11-30): the email open in the Emails tab.
+      var keepEmail = String(params.get("email") || "").trim();
       setUrlParam("hs_customer_id", null);
       setUrlParam("orders", null);
       setUrlParam("e_sorder_id", null);
+      setUrlParam("tab", null);
+      setUrlParam("email", null);
       getJson(CUSTOMERS_API, { hs_id: keepHs, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
         var r = (d.customers || []).filter(function (c) { return String(c.hs_id) === keepHs; })[0];
         if (!r || !panel.hidden) return;
         openPanel(r);
+        if (keepEmail && /^\d{1,20}$/.test(keepEmail) && mailTab === "emails") kit.mailOpen(r, keepEmail);
         if (keepOrders && r.e_customer_id) openOrders(r, keepOrders === "shipto" ? "shipto" : "", keepOrders === "shipto" ? "" : keepOrder);
       }).catch(function () { /* the plain list stays */ });
     };
@@ -12257,7 +12481,7 @@
           '<div class="frp-totals">' +
           '<div class="frp-tile"><span class="frp-tile__l">Booked</span><span class="frp-tile__v">' + esc(exMoney(booked)) + "</span></div>" +
           '<div class="frp-tile"><span class="frp-tile__l">Billed</span><span class="frp-tile__v">' + esc(exMoney(billed)) + "</span></div>" +
-          '<div class="frp-tile"><span class="frp-tile__l">Booked to bill</span><span class="frp-tile__v">' + esc(ratio == null ? "--" : ratio.toFixed(2)) + "</span></div>" +
+          '<div class="frp-tile"><span class="frp-tile__l">Booked to bill</span><span class="frp-tile__v">' + esc(ratio == null ? "--" : ratio.toFixed(3)) + "</span></div>" +
           "</div></div>";
       }).join("") + "</div>";
     }

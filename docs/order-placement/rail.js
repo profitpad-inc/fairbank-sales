@@ -173,6 +173,20 @@
     });
   }
 
+  // The Eclipse id of who is really signed in (upper case), even while
+  // acting as another rep (auth.js keeps the login in acting_for).
+  function realUserId(user) {
+    return String((user.acting_for || user).e_user_id || "").toUpperCase();
+  }
+
+  // This page's URL acting as rep id: ?e_user_id=<id>, other params and
+  // the hash kept.
+  function actAsUrl(id) {
+    var q = new URLSearchParams(window.location.search);
+    q.set("e_user_id", id);
+    return window.location.pathname + "?" + q.toString() + window.location.hash;
+  }
+
   // The Settings panel's user rows. Redrawn when build() runs again (the
   // rep acted as is looked up after the early mount(), auth.js).
   function userRowsHtml(user) {
@@ -298,6 +312,13 @@
       // page (2026-11-26, on request), for ADMIN_USERS only.
       (admin ? '<a class="fop-umenu__link" href="' + esc(users) + '">Users</a>' +
         '<a class="fop-umenu__link" href="' + esc(outlook) + '">Outlook integration</a>' : "") +
+      // "Sign in as coxdav" (2026-11-30, on request: "to my user
+      // specifically, add a button in the settings menu"): only when the
+      // real login is BECCHR (acting_for holds it while acting as a rep),
+      // and not while already acting as COXDAV. Reloads this page with
+      // ?e_user_id=COXDAV (auth.js's act-as), keeping its other params.
+      (realUserId(user) === "BECCHR" && String(user.e_user_id || "").toUpperCase() !== "COXDAV" ?
+        '<a class="fop-umenu__link" href="' + esc(actAsUrl("COXDAV")) + '">Sign in as coxdav</a>' : "") +
       '<a class="fop-umenu__link" data-cell="hdr-feedback" target="_blank" rel="noopener" href="' + esc(opts.feedbackUrl || "") + '">Feedback</a>' +
       '<button type="button" class="fop-umenu__out">Sign out</button>';
 

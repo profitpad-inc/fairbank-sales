@@ -1,0 +1,71 @@
+{
+  "_about": "Outlook sync (2026-11-30): contact names only on new contacts; owner = mailbox owner for new contacts or contacts with no owner. HubSpot branch still unconnected. Before: 642c6769-dad3-407a-b94e-f8c6c9d799e7.",
+  "workflowId": "HMLo9rwLW11HbiKv",
+  "versionName": "Contacts: names only when new, owner when new or unowned",
+  "operations": [
+    {
+      "type": "addNode",
+      "node": {
+        "name": "read_contacts",
+        "type": "CUSTOM.hubspotApi",
+        "typeVersion": 1,
+        "position": [
+          1536,
+          -528
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "cQsqmjITrwSZ4AQr",
+            "name": "fairbank outlook"
+          }
+        },
+        "parameters": {
+          "resource": "objects",
+          "objectType": "0-1",
+          "operation": "batchRead",
+          "batchReadInputMode": "ui",
+          "batchReadObjectIds": "={{ [...new Set($('parse_emails').all().flatMap(i => i.json.contacts_to_upsert || []).map(c => String(c.id || '').trim().toLowerCase()).filter(Boolean))].join(',') || 'none@invalid.invalid' }}",
+          "batchReadReturnAllMode": "allInOne",
+          "batchReadOptions": {
+            "idProperty": "email",
+            "properties": [
+              "email",
+              "hubspot_owner_id"
+            ]
+          }
+        },
+        "notes": "Looks up every contact by email before the upsert, so chunk_contacts can tell new from existing contacts and see the current owner."
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "read_contacts",
+      "settings": {
+        "executeOnce": true,
+        "alwaysOutputData": true
+      }
+    },
+    {
+      "type": "updateNodeParameters",
+      "nodeName": "chunk_contacts",
+      "parameters": {
+        "jsCode": "// chunk_contacts (2026-11-30, on request: \"only setting the name on new\n// contacts\", \"for new contacts, or contacts with no owner, assign them\" to\n// the inbox owner). read_contacts looked up every contact by email first.\n// - New contact (not found): email, a cleaned first / last name from the\n//   display name, and hubspot_owner_id = the mailbox's hs_owner_id.\n// - Existing contact: email only (names are never changed), plus\n//   hubspot_owner_id when the contact has no owner. An existing owner is\n//   never changed.\n// One item per batch of at most 100 (HubSpot batch upsert limit).\nconst BATCH = 100;\nconst mailboxOwner = String(($('loop').last().json || {}).hs_owner_id || '').trim();\n\nconst existing = {};\nfor (const item of $('read_contacts').all()) {\n  for (const r of item.json.results || []) {\n    const p = r.properties || {};\n    const email = String(p.email || '').trim().toLowerCase();\n    if (email) existing[email] = String(p.hubspot_owner_id || '').trim();\n  }\n}\n\n// Display name -> { first, last }, or null when it is not a usable name:\n// drops (...) / [...] parts, reads \"Last, First\", ignores names that are\n// an email address.\nfunction cleanName(first, last) {\n  let full = [first, last].filter(Boolean).join(' ');\n  full = full.replace(/\\([^)]*\\)|\\[[^\\]]*\\]/g, ' ').replace(/[\"']/g, '').replace(/\\s+/g, ' ').trim();\n  if (!full || full.includes('@')) return null;\n  const comma = full.split(',').map(s => s.trim()).filter(Boolean);\n  if (comma.length === 2) return { first: comma[1], last: comma[0] };\n  const parts = full.replace(/,/g, ' ').split(' ').filter(Boolean);\n  return { first: parts[0], last: parts.slice(1).join(' ') };\n}\n\nconst seen = new Set();\nconst contacts = [];\nlet created = 0, ownerSet = 0;\nfor (const item of $('parse_emails').all()) {\n  for (const c of item.json.contacts_to_upsert || []) {\n    const email = String(c.id || '').trim().toLowerCase();\n    if (!email || seen.has(email)) continue;\n    seen.add(email);\n    const props = { email };\n    const isNew = !(email in existing);\n    if (isNew) {\n      created++;\n      const p = c.properties || {};\n      const name = cleanName(p.firstname, p.lastname);\n      if (name && name.first) props.firstname = name.first;\n      if (name && name.last) props.lastname = name.last;\n    }\n    if (mailboxOwner && (isNew || !existing[email])) {\n      props.hubspot_owner_id = mailboxOwner;\n      ownerSet++;\n    }\n    contacts.push({ id: email, idProperty: 'email', properties: props });\n  }\n}\n\nconst out = [];\nfor (let i = 0; i < contacts.length; i += BATCH) {\n  out.push({ json: { contacts_to_upsert: contacts.slice(i, i + BATCH), chunk: out.length + 1, new_contacts: created, owner_set: ownerSet } });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "upsert_emails",
+      "target": "chunk_contacts"
+    },
+    {
+      "type": "addConnection",
+      "source": "upsert_emails",
+      "target": "read_contacts"
+    },
+    {
+      "type": "addConnection",
+      "source": "read_contacts",
+      "target": "chunk_contacts"
+    }
+  ]
+}

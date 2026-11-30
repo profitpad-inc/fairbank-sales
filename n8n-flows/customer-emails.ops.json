@@ -1,0 +1,627 @@
+{
+ "workflowId": "tf1qeZD4DodYo2i4",
+ "operations": [
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Webhook",
+    "type": "n8n-nodes-base.webhook",
+    "typeVersion": 2,
+    "position": [
+     0,
+     0
+    ],
+    "parameters": {
+     "httpMethod": "GET",
+     "path": "e-order-placement/customer-emails",
+     "responseMode": "responseNode",
+     "options": {
+      "allowedOrigins": "*"
+     },
+     "authentication": "jwtAuth"
+    },
+    "credentials": {
+     "jwtAuth": {
+      "id": "6sDOPAJdRYI8fpxX",
+      "name": "Fairbank session (JWT)"
+     }
+    },
+    "id": "fc555530-542e-5ea9-983a-eede0dc816b6"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Validate",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     220,
+     0
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// Customer panel, Emails tab (docs/order-placement/customers/, 2026-11-30):\n// the emails on a HubSpot customer (company, 0-2): every email (0-49)\n// associated to a contact that is associated to this record, plus any email\n// associated to the record itself (\"this record only\": no bill-to roll-up).\n// The Outlook sync (HMLo9rwLW11HbiKv) writes the emails and links them to\n// contacts; contacts reach customers through phone matching and the deal\n// email flow.\n//   ?hs_id=123        the list, newest first, 25 per page\n//   &after=25         offset of the next page (next in the last answer)\n//   ?email_id=456     one email with its body (the reader)\nconst p = $input.first().json.query || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst hsId = String(p.hs_id || '').trim();\nconst emailId = String(p.email_id || '').trim();\nif (hsId && !/^\\d{1,20}$/.test(hsId)) return bad('Bad hs_id');\nif (emailId && !/^\\d{1,20}$/.test(emailId)) return bad('Bad email_id');\nif (!hsId && !emailId) return bad('hs_id or email_id is required');\nconst after = String(p.after || '').trim();\nif (after && !/^\\d{1,5}$/.test(after)) return bad('Bad after');\nreturn [{ json: { ok: true, mode: emailId ? 'one' : 'list', hsId, emailId, after: Number(after || 0) } }];\n"
+    },
+    "id": "f1a408e5-3704-5e4b-9e65-955ee7f18d29"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Valid?",
+    "type": "n8n-nodes-base.if",
+    "typeVersion": 2,
+    "position": [
+     440,
+     0
+    ],
+    "parameters": {
+     "conditions": {
+      "options": {
+       "caseSensitive": true,
+       "leftValue": "",
+       "typeValidation": "loose"
+      },
+      "conditions": [
+       {
+        "id": "57b24b28-ff34-5c2d-ab67-9fe574daf5f4",
+        "leftValue": "={{ $json.ok }}",
+        "rightValue": "",
+        "operator": {
+         "type": "boolean",
+         "operation": "true",
+         "singleValue": true
+        }
+       }
+      ],
+      "combinator": "and"
+     },
+     "options": {}
+    },
+    "id": "cef4e82b-4fb3-56fa-9977-97cad3a163a8"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: owners",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     660,
+     -100
+    ],
+    "parameters": {
+     "resource": "owners",
+     "objectType": "owners",
+     "operation": "list",
+     "returnAll": true,
+     "returnAllMode": "allInOne",
+     "maxPages": 10
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "c2950604-881c-5031-8d7b-180d4424fe2c"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: owners",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "One email?",
+    "type": "n8n-nodes-base.if",
+    "typeVersion": 2,
+    "position": [
+     880,
+     -100
+    ],
+    "parameters": {
+     "conditions": {
+      "options": {
+       "caseSensitive": true,
+       "leftValue": "",
+       "typeValidation": "loose"
+      },
+      "conditions": [
+       {
+        "id": "33571f11-a02c-5ba2-a018-081778a85d1e",
+        "leftValue": "={{ $('Validate').first().json.mode }}",
+        "rightValue": "one",
+        "operator": {
+         "type": "string",
+         "operation": "equals"
+        }
+       }
+      ],
+      "combinator": "and"
+     },
+     "options": {}
+    },
+    "id": "77135a30-572d-5253-a7e8-8203de3256b8"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: email",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     1100,
+     -300
+    ],
+    "parameters": {
+     "objectType": "0-49",
+     "operation": "batchRead",
+     "batchReadInputMode": "ui",
+     "batchReadObjectIds": "={{ $('Validate').first().json.emailId }}",
+     "batchReadReturnAllMode": "allInOne",
+     "batchReadOptions": {
+      "properties": [
+       "hs_timestamp",
+       "hs_email_subject",
+       "hs_email_direction",
+       "hs_email_headers",
+       "hubspot_owner_id",
+       "hs_email_html"
+      ]
+     }
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "f714f0d5-52e5-52b2-9caf-8248fdc78bea"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: email",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Shape email",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     1320,
+     -300
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// { success, email: { ...the list fields, html, text } }.\n\nconst s = (x) => (x == null ? '' : String(x));\n// hs_email_headers is the sync's own JSON: { from: {email, firstName,\n// lastName}, to: [...], cc: [...], bcc: [...] }.\nfunction headers(p) {\n  try { const h = JSON.parse(p.hs_email_headers || '{}'); return h && typeof h === 'object' ? h : {}; } catch (e) { return {}; }\n}\nfunction person(c) {\n  if (!c) return null;\n  const name = [c.firstName, c.lastName].filter(Boolean).join(' ').trim();\n  return { email: s(c.email), name };\n}\nfunction people(list) { return (Array.isArray(list) ? list : []).map(person).filter((x) => x && (x.email || x.name)); }\nfunction ownerNames() {\n  const map = {};\n  for (const it of $('HubSpot: owners').all()) {\n    for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n      map[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    }\n  }\n  return map;\n}\nfunction textOf(html) {\n  return s(html)\n    .replace(/<(style|script|head)[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<br\\s*\\/?>|<\\/(p|div|li|tr|h\\d)>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"').replace(/&#39;|&apos;/gi, \"'\")\n    .replace(/[ \\t\\f\\v]+/g, ' ').replace(/\\s*\\n\\s*/g, '\\n').trim();\n}\nfunction base(r, owners) {\n  const p = r.properties || {};\n  const h = headers(p);\n  const ownerId = s(p.hubspot_owner_id);\n  const dir = s(p.hs_email_direction);\n  return {\n    id: s(r.id),\n    at: s(p.hs_timestamp),\n    direction: dir === 'INCOMING_EMAIL' ? 'in' : (dir ? 'out' : ''),\n    subject: s(p.hs_email_subject),\n    from: person(h.from),\n    to: people(h.to),\n    cc: people(h.cc),\n    owner_id: ownerId,\n    owner_name: ownerId ? (owners[ownerId] || '') : '',\n  };\n}\n\nconst v = $('Validate').first().json;\nlet rec = null;\nlet failed = false;\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  if (j.error) { failed = true; continue; }\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) if (String(r.id) === v.emailId) rec = r;\n}\nif (!rec) return [{ json: failed\n  ? { statusCode: 502, body: { error: 'HubSpot could not read this email.' } }\n  : { statusCode: 404, body: { error: 'This email was not found in HubSpot.' } } }];\nconst e = base(rec, ownerNames());\nconst html = s((rec.properties || {}).hs_email_html);\ne.html = html;\ne.text = textOf(html);\nreturn [{ json: { statusCode: 200, body: { success: true, email: e } } }];\n"
+    },
+    "id": "05cfe001-9b4e-5e78-b740-3bbe7b50acbd"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: company contacts",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     1100,
+     0
+    ],
+    "parameters": {
+     "resource": "associations",
+     "operation": "assocBatchRead",
+     "fromObjectType": "0-2",
+     "toObjectType": "0-1",
+     "fromIds": "={{ $('Validate').first().json.hsId }}"
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "acd4dfff-c8cf-579f-9209-7f5e314fcb90"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: company contacts",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: company emails",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     1320,
+     0
+    ],
+    "parameters": {
+     "resource": "associations",
+     "operation": "assocBatchRead",
+     "fromObjectType": "0-2",
+     "toObjectType": "0-49",
+     "fromIds": "={{ $('Validate').first().json.hsId }}"
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "615bd13e-3e0b-53a3-a8b6-6d7e0bf9433b"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: company emails",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Contact ids",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     1540,
+     0
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// Contacts on this customer (capped), and emails linked to it directly.\n\nfunction assocTargets(items) {\n  const out = [];\n  let failed = false;\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.error) { failed = true; continue; }\n    const rows = Array.isArray(j.results) ? j.results : (j.to || j.from ? [j] : []);\n    for (const r of rows) {\n      for (const t of (r.to || [])) {\n        const id = String(t.toObjectId != null ? t.toObjectId : (t.id != null ? t.id : '')).trim();\n        if (id) out.push(id);\n      }\n    }\n  }\n  return { ids: [...new Set(out)], failed };\n}\n\nconst MAX_CONTACTS = 500;\nconst c = assocTargets($('HubSpot: company contacts').all());\nconst e = assocTargets($('HubSpot: company emails').all());\nconst warnings = [];\nif (c.failed) warnings.push('The contacts on this customer could not be read from HubSpot.');\nif (e.failed) warnings.push('The emails linked to this customer could not be read from HubSpot.');\nconst capped = c.ids.length > MAX_CONTACTS;\nif (capped) warnings.push('This customer has ' + c.ids.length + ' contacts; only the first ' + MAX_CONTACTS + ' were searched for emails.');\nconst contactIds = c.ids.slice(0, MAX_CONTACTS);\nreturn [{ json: {\n  contactIds, directEmailIds: e.ids, capped, warnings,\n  // the HubSpot nodes below need a value; a made-up id answers \"not found\"\n  contactIdList: contactIds.join(',') || '0',\n} }];\n"
+    },
+    "id": "7aacbf3a-0a15-50bf-825e-cade9e802652"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: contact emails",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     1760,
+     0
+    ],
+    "parameters": {
+     "resource": "associations",
+     "operation": "assocBatchRead",
+     "fromObjectType": "0-1",
+     "toObjectType": "0-49",
+     "fromIds": "={{ $json.contactIdList }}"
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "c1822f9c-624a-55cc-8830-8b7f83e41f03"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: contact emails",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Email ids",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     1980,
+     0
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// Every email id: the contacts' emails plus the customer's own, deduped.\n\nfunction assocTargets(items) {\n  const out = [];\n  let failed = false;\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.error) { failed = true; continue; }\n    const rows = Array.isArray(j.results) ? j.results : (j.to || j.from ? [j] : []);\n    for (const r of rows) {\n      for (const t of (r.to || [])) {\n        const id = String(t.toObjectId != null ? t.toObjectId : (t.id != null ? t.id : '')).trim();\n        if (id) out.push(id);\n      }\n    }\n  }\n  return { ids: [...new Set(out)], failed };\n}\n\nconst k = $('Contact ids').first().json;\nconst ce = $('Contact ids').first().json.contactIds.length ? assocTargets($('HubSpot: contact emails').all()) : { ids: [], failed: false };\nconst warnings = [...k.warnings];\nif (ce.failed) warnings.push('The contacts\\' emails could not be read from HubSpot.');\nconst MAX_EMAILS = 2000;\nlet ids = [...new Set([...ce.ids, ...k.directEmailIds])];\nif (ids.length > MAX_EMAILS) {\n  warnings.push('Only ' + MAX_EMAILS + ' of ' + ids.length + ' emails were read.');\n  ids = ids.slice(0, MAX_EMAILS);\n}\nreturn [{ json: { emailIds: ids, emailIdList: ids.join(',') || '0', warnings } }];\n"
+    },
+    "id": "779fda94-d2c4-5768-9c4e-2eebaef69cf9"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: email dates",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     2200,
+     0
+    ],
+    "parameters": {
+     "objectType": "0-49",
+     "operation": "batchRead",
+     "batchReadInputMode": "ui",
+     "batchReadObjectIds": "={{ $json.emailIdList }}",
+     "batchReadReturnAllMode": "allInOne",
+     "batchReadOptions": {
+      "properties": [
+       "hs_timestamp"
+      ]
+     }
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "66c569a6-c457-5f43-99fd-e187cd72573f"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: email dates",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Page",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     2420,
+     0
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// Newest first by hs_timestamp, then this page of 25.\nconst PAGE = 25;\nconst v = $('Validate').first().json;\nconst k = $('Email ids').first().json;\nconst rows = [];\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) {\n    const t = Date.parse((r.properties || {}).hs_timestamp || '') || 0;\n    rows.push({ id: String(r.id), t });\n  }\n}\nconst seen = new Set();\nconst list = rows.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));\nlist.sort((a, b) => b.t - a.t || (a.id < b.id ? 1 : -1));\nconst page = list.slice(v.after, v.after + PAGE);\nconst next = v.after + PAGE < list.length ? String(v.after + PAGE) : null;\nreturn [{ json: {\n  total: list.length, next, pageIds: page.map((r) => r.id),\n  pageIdList: page.map((r) => r.id).join(',') || '0',\n  failed: $input.all().some((i) => i.json && i.json.error) && k.emailIds.length > 0,\n} }];\n"
+    },
+    "id": "3d43687e-efe2-5c42-ba3a-0ebdf650b4c0"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: page emails",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     2640,
+     0
+    ],
+    "parameters": {
+     "objectType": "0-49",
+     "operation": "batchRead",
+     "batchReadInputMode": "ui",
+     "batchReadObjectIds": "={{ $json.pageIdList }}",
+     "batchReadReturnAllMode": "allInOne",
+     "batchReadOptions": {
+      "properties": [
+       "hs_timestamp",
+       "hs_email_subject",
+       "hs_email_direction",
+       "hs_email_headers",
+       "hubspot_owner_id",
+       "hs_email_html"
+      ]
+     }
+    },
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "id": "af1eaa64-675b-526f-96fc-e4232ef3d882"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: page emails",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Shape list",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     2860,
+     0
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// { success, emails: [...], total, next, contacts, capped, warnings }.\n\nconst s = (x) => (x == null ? '' : String(x));\n// hs_email_headers is the sync's own JSON: { from: {email, firstName,\n// lastName}, to: [...], cc: [...], bcc: [...] }.\nfunction headers(p) {\n  try { const h = JSON.parse(p.hs_email_headers || '{}'); return h && typeof h === 'object' ? h : {}; } catch (e) { return {}; }\n}\nfunction person(c) {\n  if (!c) return null;\n  const name = [c.firstName, c.lastName].filter(Boolean).join(' ').trim();\n  return { email: s(c.email), name };\n}\nfunction people(list) { return (Array.isArray(list) ? list : []).map(person).filter((x) => x && (x.email || x.name)); }\nfunction ownerNames() {\n  const map = {};\n  for (const it of $('HubSpot: owners').all()) {\n    for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n      map[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    }\n  }\n  return map;\n}\nfunction textOf(html) {\n  return s(html)\n    .replace(/<(style|script|head)[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<br\\s*\\/?>|<\\/(p|div|li|tr|h\\d)>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"').replace(/&#39;|&apos;/gi, \"'\")\n    .replace(/[ \\t\\f\\v]+/g, ' ').replace(/\\s*\\n\\s*/g, '\\n').trim();\n}\nfunction base(r, owners) {\n  const p = r.properties || {};\n  const h = headers(p);\n  const ownerId = s(p.hubspot_owner_id);\n  const dir = s(p.hs_email_direction);\n  return {\n    id: s(r.id),\n    at: s(p.hs_timestamp),\n    direction: dir === 'INCOMING_EMAIL' ? 'in' : (dir ? 'out' : ''),\n    subject: s(p.hs_email_subject),\n    from: person(h.from),\n    to: people(h.to),\n    cc: people(h.cc),\n    owner_id: ownerId,\n    owner_name: ownerId ? (owners[ownerId] || '') : '',\n  };\n}\n\nconst pg = $('Page').first().json;\nconst k = $('Contact ids').first().json;\nconst ids = $('Email ids').first().json;\nconst warnings = [...ids.warnings];\nif (pg.failed) warnings.push('Some emails could not be read from HubSpot.');\nconst owners = ownerNames();\nconst byId = {};\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  if (j.error) { if (pg.pageIds.length) warnings.push('Some emails could not be read from HubSpot.'); continue; }\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) byId[String(r.id)] = r;\n}\nconst emails = pg.pageIds.filter((id) => byId[id]).map((id) => {\n  const r = byId[id];\n  const e = base(r, owners);\n  e.preview = textOf((r.properties || {}).hs_email_html).replace(/\\s+/g, ' ').slice(0, 200);\n  return e;\n});\nreturn [{ json: { statusCode: 200, body: {\n  success: true, emails, total: pg.total, next: pg.next,\n  contacts: k.contactIds.length, capped: k.capped, warnings: [...new Set(warnings)],\n} } }];\n"
+    },
+    "id": "f3446a8e-b6a9-546d-a8b9-fa57068a3756"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Respond",
+    "type": "n8n-nodes-base.respondToWebhook",
+    "typeVersion": 1.1,
+    "position": [
+     3080,
+     200
+    ],
+    "parameters": {
+     "respondWith": "json",
+     "responseBody": "={{ JSON.stringify($json.body) }}",
+     "options": {
+      "responseCode": "={{ $json.statusCode || 200 }}"
+     }
+    },
+    "id": "58a9bda8-71ab-5d6e-a815-835ed61f00a2"
+   }
+  },
+  {
+   "type": "addConnection",
+   "source": "Webhook",
+   "target": "Validate",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Validate",
+   "target": "Valid?",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Valid?",
+   "target": "HubSpot: owners",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Valid?",
+   "target": "Respond",
+   "sourceIndex": 1,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: owners",
+   "target": "One email?",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "One email?",
+   "target": "HubSpot: email",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "One email?",
+   "target": "HubSpot: company contacts",
+   "sourceIndex": 1,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: email",
+   "target": "Shape email",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Shape email",
+   "target": "Respond",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: company contacts",
+   "target": "HubSpot: company emails",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: company emails",
+   "target": "Contact ids",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Contact ids",
+   "target": "HubSpot: contact emails",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: contact emails",
+   "target": "Email ids",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Email ids",
+   "target": "HubSpot: email dates",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: email dates",
+   "target": "Page",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Page",
+   "target": "HubSpot: page emails",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: page emails",
+   "target": "Shape list",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "Shape list",
+   "target": "Respond",
+   "sourceIndex": 0,
+   "targetIndex": 0
+  },
+  {
+   "type": "removeNode",
+   "nodeName": "Stub"
+  }
+ ]
+}

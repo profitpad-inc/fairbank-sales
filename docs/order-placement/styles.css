@@ -3172,3 +3172,47 @@ rect.fex-hit.fex-hit--on { fill: var(--text); fill-opacity: .07; }
   .fex-pair > .fex-card { margin-bottom: 0; }
   .fex-pair { margin-bottom: 14px; }
 }
+
+/* ── Customer panel: Details / Emails tabs (2026-11-30) ──
+   The tab strip sits under the panel's buttons; the Emails tab lists the
+   HubSpot emails on this customer's contacts and opens one in place. */
+.fcu-tabs { padding: 0 20px; gap: 4px; }
+.fcu-tabs .fop-tab { margin-bottom: -1px; }
+.fcu-pane[hidden] { display: none; }
+.fcu-mail { padding: 8px 20px 24px; }
+.fcu-mail__list { list-style: none; margin: 0; padding: 0; }
+.fcu-mail__list li { border-bottom: 1px solid var(--line); }
+.fcu-mail__row {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 6px; margin: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.fcu-mail__row:hover { background: var(--row-hover); }
+.fcu-mail__row:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.fcu-mail__dir { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-top: 1px; border-radius: 50%; }
+.fcu-mail__dir svg { width: 15px; height: 15px; }
+.fcu-mail__dir--in { color: var(--success); background: rgba(62, 207, 142, .12); }
+.fcu-mail__dir--out { color: var(--gold-lt); background: rgba(200, 150, 42, .14); }
+.fcu-mail__main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.fcu-mail__top { display: flex; align-items: baseline; gap: 8px; }
+.fcu-mail__subj { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-mail__date { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fcu-mail__who { font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-mail__prev { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-mail__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0 0; font-size: 12.5px; color: var(--muted); }
+.fcu-mail__empty { display: flex; flex-direction: column; gap: 6px; padding: 32px 8px; text-align: center; font-size: 14px; color: var(--text); }
+.fcu-mail__warn { margin: 6px 0; font-size: 12.5px; color: var(--muted); }
+.fcu-mail__retry { margin-top: 10px; }
+.fcu-mail__back { margin: 4px 0 8px -8px; }
+.fcu-mail__h { margin: 0 0 10px; font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--white); overflow-wrap: anywhere; }
+.fcu-mail__meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0 0 12px; font-size: 13px; }
+.fcu-mail__meta dt { color: var(--muted); }
+.fcu-mail__meta dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+/* The body is the email's own HTML on white (emails are written for a
+   white page), in a sandboxed frame sized to its content. */
+.fcu-mail__frame { display: block; width: 100%; height: 60vh; min-height: 160px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.fcu-mail__text { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+@media (max-width: 767px) {
+  .fcu-tabs { padding: 0 16px; }
+  .fcu-mail { padding: 8px 16px 24px; }
+}
+.fcu-panel__actions:has(+ .fcu-tabs) { border-bottom: 0; padding-bottom: 8px; }
