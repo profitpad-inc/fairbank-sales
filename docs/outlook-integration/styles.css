@@ -994,6 +994,52 @@ html .fairbank-outlook-module .fom-note code {
   padding: 0 0 0 0;
 }
 
+/* HubSpot user picker: same box as the inputs (2026-11-30) */
+.fairbank-outlook-module .fom-add-row select.fop-input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  font-size: 15px;
+}
+.fairbank-outlook-module .fom-add-row select.invalid {
+  border-color: var(--error);
+  box-shadow: 0 0 0 3px rgba(255, 95, 95, 0.15);
+}
+.fairbank-outlook-module .fom-add-row input[readonly] {
+  background: transparent;
+  cursor: default;
+}
+.fairbank-outlook-module .fom-add-row input[readonly]:focus {
+  border-color: var(--line);
+  box-shadow: none;
+}
+.fairbank-outlook-module .fom-field[hidden],
+.fairbank-outlook-module .fom-owner-fix[hidden],
+.fairbank-outlook-module .fom-pick-back[hidden] { display: none; }
+.fairbank-outlook-module .fom-pick-back {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Owner IDs missing or different from HubSpot's (2026-11-30) */
+.fairbank-outlook-module .fom-owner-fix {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 20px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  background: rgba(200, 150, 42, 0.08);
+  font-size: 14px;
+}
+.fairbank-outlook-module .fom-owner-fix .fop-btn { flex: none; }
+@media (max-width: 640px) {
+  .fairbank-outlook-module .fom-owner-fix { flex-direction: column; align-items: stretch; }
+}
+
 .fairbank-outlook-module .fom-add-inline {
   display: flex;
   gap: 12px;

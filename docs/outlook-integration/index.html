@@ -158,6 +158,12 @@
               <button type="button" class="fom-link-btn" id="fom-users-expand">Show users</button>
             </div>
 
+            <!-- Owner IDs that are missing or differ from HubSpot's users list -->
+            <div class="fom-owner-fix" id="fom-owner-fix" hidden>
+              <span class="fom-owner-fix-msg" id="fom-owner-fix-msg"></span>
+              <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" id="fom-owner-fix-btn">Use HubSpot's</button>
+            </div>
+
             <!-- Full list, collapsed by default -->
             <div class="fom-collapse" id="fom-users-collapse">
               <div class="fom-list-tools">
@@ -183,17 +189,26 @@
             </div>
 
             <form class="fom-add-row fom-users-grid" id="fom-users-form" autocomplete="off" novalidate>
-              <label class="fom-field">
-                <span class="fom-field-label">Email</span>
-                <input type="text" inputmode="email" autocapitalize="off" name="email" placeholder="name@fairbankequipment.com" required />
+              <!-- HubSpot user picker (filled from e-order-placement/admin/users).
+                   The Email box is the fallback, shown only when that list
+                   cannot be read. -->
+              <label class="fom-field" id="fom-users-pick-field">
+                <span class="fom-field-label">HubSpot user</span>
+                <select class="fop-input" name="hs_user" id="fom-users-pick" disabled>
+                  <option value="">Loading HubSpot users…</option>
+                </select>
+              </label>
+              <label class="fom-field" id="fom-users-email-field" hidden>
+                <span class="fom-field-label">Email <button type="button" class="fom-link-btn fom-pick-back" id="fom-users-back">Pick from HubSpot</button></span>
+                <input type="text" inputmode="email" autocapitalize="off" name="email" placeholder="name@fairbankequipment.com" />
               </label>
               <label class="fom-field">
                 <span class="fom-field-label">Eclipse User ID</span>
-                <input type="text" name="e_user_id" placeholder="e.g. ALTCAS" pattern="[A-Z]{6}" maxlength="6" title="Exactly 6 capital letters" required />
+                <input type="text" name="e_user_id" placeholder="From HubSpot" pattern="[A-Z]{6}" maxlength="6" title="Exactly 6 capital letters" readonly tabindex="-1" />
               </label>
               <label class="fom-field">
-                <span class="fom-field-label">HubSpot Owner ID <em>Optional</em></span>
-                <input type="text" name="hs_owner_id" placeholder="e.g. 91217120" inputmode="numeric" />
+                <span class="fom-field-label">HubSpot Owner ID</span>
+                <input type="text" name="hs_owner_id" placeholder="From HubSpot" inputmode="numeric" readonly tabindex="-1" />
               </label>
               <button type="submit" class="fop-btn fop-btn--ghost fom-add-btn" title="Add user">
                 <svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>

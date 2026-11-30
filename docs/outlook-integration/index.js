@@ -526,7 +526,179 @@
     } else if (!shown) {
       rows.innerHTML = '<div class="fom-empty">No users match &quot;' + escHtml(q) + '&quot;.</div>';
     }
+    refreshPicker();
+    renderOwnerFix();
   }
+
+
+  // ── HubSpot users (2026-11-30) ───────────────────────────────
+  // Users are picked from the same list the Users page shows
+  // (e-order-placement/admin/users, admins only like this page; auth.js
+  // adds the session token). The pick fills email, Eclipse user ID and
+  // HubSpot owner ID, so the owner ID is never typed by hand. If the list
+  // cannot be read, the form falls back to typing all three.
+  var ADMIN_USERS_API = 'https://n8n.fairbankequipment.com/webhook/e-order-placement/admin/users';
+  var hsUsers = null;         // [{ hs_user_id, name, email, e_user_id, hs_owner_id }] once loaded
+  var hsUsersFailed = false;
+
+  function loadHsUsers() {
+    fetch(ADMIN_USERS_API)
+      .then(function (res) {
+        if (!res.ok) throw new Error('server returned ' + res.status);
+        return res.json();
+      })
+      .then(function (resp) {
+        hsUsers = (resp.users || []).map(function (h) {
+          return {
+            hs_user_id:  String(h.hs_user_id || ''),
+            name:        String(h.name || '').trim(),
+            email:       String(h.email || '').trim().toLowerCase(),
+            e_user_id:   String(h.e_user_id || '').trim().toUpperCase(),
+            hs_owner_id: h.hs_owner_id ? String(h.hs_owner_id) : '',
+          };
+        }).filter(function (h) { return h.hs_user_id; });
+        if (draft) renderUsers(); else refreshPicker();
+      })
+      .catch(function (err) {
+        hsUsersFailed = true;
+        usePickerFallback(err.message);
+      });
+  }
+
+  // A synced user's HubSpot user: same email, else same Eclipse user ID
+  function hsUserFor(u) {
+    if (!hsUsers) return null;
+    var email = String(u.email || '').toLowerCase();
+    var id = String(u.e_user_id || '').toUpperCase();
+    var byEmail = hsUsers.filter(function (h) { return h.email === email; })[0];
+    if (byEmail) return byEmail;
+    return id ? (hsUsers.filter(function (h) { return h.e_user_id === id; })[0] || null) : null;
+  }
+
+  function isSyncing(h) {
+    if (!draft) return false;
+    return draft.users_to_sync.users.some(function (u) {
+      return u.email.toLowerCase() === h.email || (h.e_user_id && u.e_user_id === h.e_user_id);
+    });
+  }
+
+  function fillPicked() {
+    var f = usersForm.elements;
+    var h = pickedHsUser();
+    f.e_user_id.value   = h ? h.e_user_id : '';
+    f.hs_owner_id.value = h ? h.hs_owner_id : '';
+  }
+
+  function pickedHsUser() {
+    var v = $('fom-users-pick').value;
+    if (!hsUsers || !v) return null;
+    return hsUsers.filter(function (h) { return h.hs_user_id === v; })[0] || null;
+  }
+
+  // Only users with a mailbox on USER_DOMAINS can be synced; the rest of
+  // HubSpot's users are left out. Already-synced users and users with no
+  // Eclipse user ID are listed but cannot be picked.
+  function refreshPicker() {
+    if (!hsUsers || hsUsersFailed) return;
+    var sel = $('fom-users-pick');
+    var current = sel.value;
+    var list = hsUsers
+      .filter(function (h) { return USER_EMAIL_RE.test(h.email); })
+      .sort(function (a, b) {
+        var x = (a.name || a.email).toLowerCase(), y = (b.name || b.email).toLowerCase();
+        return x < y ? -1 : x > y ? 1 : 0;
+      });
+    var keep = current === NOT_IN_HUBSPOT;
+    var html = '<option value="">' + (list.length ? 'Pick a HubSpot user' : 'No HubSpot users on ' + USER_DOMAINS.join(' or ')) + '</option>' +
+      '<option value="' + NOT_IN_HUBSPOT + '">Someone not in HubSpot…</option>';
+    list.forEach(function (h) {
+      var why = isSyncing(h) ? 'already syncing' : !USER_ID_RE.test(h.e_user_id) ? 'no Eclipse user ID' : '';
+      if (!why && h.hs_user_id === current) keep = true;
+      html += '<option value="' + escHtml(h.hs_user_id) + '"' + (why ? ' disabled' : '') + '>' +
+        escHtml((h.name || h.email) + ' · ' + h.email + (why ? ' (' + why + ')' : '')) + '</option>';
+    });
+    sel.innerHTML = html;
+    sel.disabled = false;
+    sel.value = keep ? current : '';
+    fillPicked();
+  }
+
+  // Typed mode (2026-11-30, on request: "we also want to be able to sync
+  // someone who isn't in HubSpot"): the picker's "Someone not in HubSpot…"
+  // swaps it for a typed Email and makes Eclipse User ID editable. The owner
+  // ID stays empty (no HubSpot user, no owner). "Pick from HubSpot" goes
+  // back. When the HubSpot list cannot be read, typed mode is the only mode
+  // and the owner ID can be typed too, as before.
+  var NOT_IN_HUBSPOT = '__not_in_hubspot__';
+  var typedMode = false;
+
+  function setTypedMode(on) {
+    var f = usersForm.elements;
+    typedMode = on;
+    $('fom-users-pick-field').hidden = on;
+    $('fom-users-email-field').hidden = !on;
+    $('fom-users-back').hidden = hsUsersFailed;
+    f.e_user_id.readOnly = !on;
+    f.hs_owner_id.readOnly = !hsUsersFailed;
+    [f.e_user_id, f.hs_owner_id].forEach(function (el) {
+      if (el.readOnly) el.setAttribute('tabindex', '-1'); else el.removeAttribute('tabindex');
+    });
+    f.email.value = '';
+    f.e_user_id.value = '';
+    f.hs_owner_id.value = '';
+    f.e_user_id.placeholder = on ? 'e.g. ALTCAS' : 'From HubSpot';
+    f.hs_owner_id.placeholder = hsUsersFailed ? 'Optional, e.g. 91217120' : on ? 'None (not in HubSpot)' : 'From HubSpot';
+    if (!on) $('fom-users-pick').value = '';
+  }
+
+  function usePickerFallback(reason) {
+    setTypedMode(true);
+    formNote('fom-users-form-error', 'HubSpot users could not be read (' + reason + '), so enter the user by hand.');
+  }
+
+  $('fom-users-back').addEventListener('click', function () {
+    clearFormError(usersForm, 'fom-users-form-error');
+    setTypedMode(false);
+    $('fom-users-pick').focus();
+  });
+
+  // Synced users whose owner ID is missing or differs from HubSpot's
+  function ownerFixes() {
+    if (!hsUsers || !draft) return [];
+    var fixes = [];
+    draft.users_to_sync.users.forEach(function (u, i) {
+      var h = hsUserFor(u);
+      if (h && h.hs_owner_id && h.hs_owner_id !== String(u.hs_owner_id || '')) {
+        fixes.push({ i: i, u: u, owner: h.hs_owner_id });
+      }
+    });
+    return fixes;
+  }
+
+  function renderOwnerFix() {
+    var fixes = ownerFixes();
+    $('fom-owner-fix').hidden = !fixes.length;
+    if (!fixes.length) return;
+    var msg;
+    if (fixes.length === 1) {
+      var x = fixes[0];
+      msg = x.u.hs_owner_id
+        ? x.u.email + ' has owner ID ' + x.u.hs_owner_id + ', but HubSpot has ' + x.owner + '.'
+        : x.u.email + ' has no owner ID here, but HubSpot has ' + x.owner + '.';
+    } else {
+      msg = fixes.length + ' users have a missing or different owner ID than HubSpot: ' +
+        fixes.map(function (x) { return x.u.email; }).join(', ') + '.';
+    }
+    $('fom-owner-fix-msg').textContent = msg;
+  }
+
+  $('fom-owner-fix-btn').addEventListener('click', function () {
+    var fixes = ownerFixes();
+    fixes.forEach(function (x) { draft.users_to_sync.users[x.i].hs_owner_id = x.owner; });
+    renderUsers();
+    syncDirtyUi();
+    toast(fixes.length === 1 ? 'Owner ID filled in. Save to apply.' : fixes.length + ' owner IDs filled in. Save to apply.');
+  });
 
   $('fom-users-toggle').addEventListener('click', function () { setUsersExpanded(!usersExpanded); });
   $('fom-users-expand').addEventListener('click', function () { setUsersExpanded(!usersExpanded); });
@@ -617,7 +789,7 @@
   }
 
   function clearFormError(form, errId) {
-    form.querySelectorAll('input').forEach(function (i) { i.classList.remove('invalid'); });
+    form.querySelectorAll('input, select').forEach(function (i) { i.classList.remove('invalid'); });
     formError(errId, '');
   }
 
@@ -635,15 +807,34 @@
       this.setSelectionRange(Math.max(0, pos - removed), Math.max(0, pos - removed));
     }
   });
+  $('fom-users-pick').addEventListener('change', function () {
+    if (this.value === NOT_IN_HUBSPOT) {
+      setTypedMode(true);
+      usersForm.elements.email.focus();
+      return;
+    }
+    fillPicked();
+  });
   usersForm.addEventListener('submit', function (e) {
     e.preventDefault();
     clearFormError(usersForm, 'fom-users-form-error');
     var f = usersForm.elements;
-    var user = {
-      email:       f.email.value.trim().toLowerCase(),
-      e_user_id:   f.e_user_id.value.trim().toUpperCase(),
-      hs_owner_id: f.hs_owner_id.value.trim(),
-    };
+    var user;
+    if (typedMode) {
+      user = {
+        email:       f.email.value.trim().toLowerCase(),
+        e_user_id:   f.e_user_id.value.trim().toUpperCase(),
+        hs_owner_id: hsUsersFailed ? f.hs_owner_id.value.trim() : '',
+      };
+      // In HubSpot after all: pick them instead, so the owner ID comes along
+      var inHs = hsUsers && hsUsers.filter(function (h) { return h.email === user.email; })[0];
+      if (inHs) return formError('fom-users-form-error', user.email + ' is in HubSpot (' + (inHs.name || inHs.email) + '). Pick them from the HubSpot list instead.', f.email);
+    } else {
+      if (!hsUsers) return formError('fom-users-form-error', 'HubSpot users are still loading.');
+      var h = pickedHsUser();
+      if (!h) return formError('fom-users-form-error', 'Pick a HubSpot user.', f.hs_user);
+      user = { email: h.email, e_user_id: h.e_user_id, hs_owner_id: h.hs_owner_id };
+    }
 
     if (!USER_EMAIL_RE.test(user.email)) return formError('fom-users-form-error', 'Email must end with ' + USER_DOMAINS.join(' or ') + '.', f.email);
     if (!USER_ID_RE.test(user.e_user_id)) return formError('fom-users-form-error', 'Eclipse user ID must be exactly 6 capital letters.', f.e_user_id);
@@ -654,13 +845,15 @@
 
     draft.users_to_sync.users.push(user);
     usersForm.reset();
-    f.email.focus();
+    if (typedMode && !hsUsersFailed) setTypedMode(false);
+    (typedMode ? f.email : f.hs_user).focus();
     $('fom-users-search').value = '';
     setUsersExpanded(true);
     renderUsers();
     syncDirtyUi();
     var rowsEl = $('fom-users-rows');
     rowsEl.scrollTop = rowsEl.scrollHeight;   // new user is appended last
+    if (!user.hs_owner_id) formNote('fom-users-form-error', user.email + ' has no HubSpot owner ID, so their emails will sync without an owner.');
   });
 
   // Emails / domains share one handler. Accepts a comma-separated list,
@@ -847,5 +1040,6 @@
   if (startParams.get('view') === 'table') setChartView('table');
   loadInfo();
   loadSettings();
+  loadHsUsers();
 
 })();
