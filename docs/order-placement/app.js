@@ -11695,8 +11695,9 @@
         ? [{ label: "Owner", text: r.owner_name }, { label: "City", text: rpValue(r, "place") }, { label: "Created", text: cuDate(r.hs_created_at) },
            { label: "# Deals", text: rpNum(r.deals_count) == null ? "" : String(r.deals_count) }]
         : [{ label: "TY YTD", text: rpMoney(r["ty_ytd" + seg]) }, { label: "LY YTD", text: rpMoney(r["ly_ytd" + seg]) },
-           { label: "vs LY YTD", text: rpMoney(rpValue(r, seg ? "variance_ly" + seg : "variance_ly")) },
-           { label: "Target YTD", text: rpMoney(r[seg ? "target_ytd" + seg : "target_ytd"]) }, { label: "Owner", text: r.owner_name }];
+           // Mobile cards show TY, LY, Target and vs Target YTD (user, 2026-12-01).
+           { label: "Target YTD", text: rpMoney(r[seg ? "target_ytd" + seg : "target_ytd"]) },
+           { label: "vs Target YTD", text: rpMoney(rpValue(r, seg ? "variance_target" + seg : "variance_target")) }, { label: "Owner", text: r.owner_name }];
       if (!showOwner()) fields = fields.filter(function (f) { return f.label !== "Owner"; });
       return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name), pills: pillsHtml(r), fields: fields };
     }
