@@ -329,9 +329,8 @@
     tabbar.className = "fop-tabbar";
     tabbar.setAttribute("aria-label", "Main");
     // Phone bottom bar (2026-11-27, on request): Harvest, Customers, Search,
-    // Settings; for ADMIN_USERS: Executive, Harvest, Orders, Settings
-    // ("for admins it'll be executive dash, then harvest, then deals, then
-    // settings"; the deals table is labelled Orders, as in the rail). Harvest
+    // Settings; for ADMIN_USERS: Executive, Harvest, Search, Settings
+    // (Search replaced Orders on 2026-12-01, on request). Harvest
     // is the Project Harvest reports page. The links are redrawn by build()
     // when the rep acted as is known; Settings stays put (bindMenu()).
     function tab(href, iconName, label, on, extra) {
@@ -340,12 +339,11 @@
     }
     function tabLinksHtml(u) {
       var harvest = tab(reports, "chartColumn", "Harvest", current === "reports");
+      var search = tab(home, "search", "Search", opPage, ' data-side="search"');
       if (isAdmin(u)) {
-        return tab(executive, "trendingUp", "Executive", current === "executive") + harvest +
-          tab(deals, "handshake", "Orders", current === "deals");
+        return tab(executive, "trendingUp", "Executive", current === "executive") + harvest + search;
       }
-      return harvest + tab(customers, "building2", "Customers", current === "customers") +
-        tab(home, "search", "Search", opPage, ' data-side="search"');
+      return harvest + tab(customers, "building2", "Customers", current === "customers") + search;
     }
     tabbar.innerHTML = tabLinksHtml(user) +
       '<button type="button" class="fop-tabbar__item" data-side="settings" aria-haspopup="true" aria-expanded="false">' +

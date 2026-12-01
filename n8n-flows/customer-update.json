@@ -156,7 +156,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Body: { hs_id, properties: { ... } } with any of:\n//   description                     text, '' clears\n//   industry                        a HubSpot option value, '' clears\n//   project_harvest___new_prospect  a HubSpot option value, '' clears\n//   phones                          [{ number, label }], primary first; [] clears\n// phones become two HubSpot properties, the same shape \"E Customers → HS\"\n// writes for Eclipse customers:\n//   all_phones  one phone per line, \"<number> (<label>)\" or \"<number>\",\n//               primary first; numbers as ProfitPad CRM shows them\n//               (\"+1 316-213-1089 ext9\"), so it reads well in HubSpot and\n//               splits back on line breaks and the last \"( )\".\n//   phone       the primary as +1XXXXXXXXXX (\" ext9\"), as the sync writes it.\n// Industry and Project Harvest values are checked by HubSpot itself (an\n// unknown option fails the update).\n// Keep phoneDisplay() and the label rules in step with cuPhoneDisplay() /\n// CU_PHONE_LABELS in docs/order-placement/app.js.\nconst b = $('Read token').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst id = String(b.hs_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_id.');\nconst inP = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst PLAIN = { description: 5000, industry: 200, project_harvest___new_prospect: 200 };\nconst out = {};\nfor (const k of Object.keys(inP)) {\n  if (k === 'phones') continue;\n  if (!(k in PLAIN)) return bad('Property ' + k + ' cannot be changed here.');\n  const v = inP[k] == null ? '' : String(inP[k]).trim();\n  if (v.length > PLAIN[k]) return bad('Value for ' + k + ' is too long.');\n  out[k] = v;\n}\n\n// \"+1 316-213-1089 ext9\": 10 digits, or 11 starting with 1, as +1 (NANP);\n// numbers already formatted with a leading + kept; anything else as typed.\n// The page checks numbers with libphonenumber on blur and before saving.\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim().replace(/[×✕✖]/g, ' x ');\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let s;\n  if (d.length === 10 && !main.startsWith('+')) s = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) s = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  // Already formatted with its country code (the page parses numbers with\n  // libphonenumber and sends INTERNATIONAL, e.g. \"+44 20 7946 0958\"): kept.\n  else if (main.startsWith('+')) s = main.replace(/\\s+/g, ' ');\n  else s = main;\n  return s + (ext ? ' ext' + ext : '');\n};\nconst phoneE164 = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;\n  return n + (ext ? ' ext' + ext : '');\n};\nconst phoneKey = (s) => phoneE164(s).toLowerCase().replace(/ext/, 'x').replace(/[^\\dx+]/g, '');\n\nlet phones = null;\nif ('phones' in inP) {\n  const list = Array.isArray(inP.phones) ? inP.phones : null;\n  if (!list) return bad('phones must be a list.');\n  if (list.length > 50) return bad('At most 50 phones.');\n  phones = [];\n  const seen = {};\n  for (const p of list) {\n    const num = String((p && p.number) || '').trim();\n    if (!num) continue;\n    if (num.length > 64) return bad('Phone ' + num.slice(0, 40) + '… is too long.');\n    if (splitExt(num).main.replace(/\\D/g, '').length < 7) return bad(num + ' is not a valid phone number.');\n    // Labels: no line breaks or ( ) ; (they separate phones and labels in\n    // all_phones), spaces collapsed, at most 40 characters.\n    const label = String((p && p.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    const key = phoneKey(num);\n    if (seen[key]) return bad(num + ' is listed twice.');\n    seen[key] = true;\n    phones.push({ number: phoneDisplay(num), label });\n  }\n  out.all_phones = phones.map((p) => (p.label ? p.number + ' (' + p.label + ')' : p.number)).join('\\n');\n  out.phone = phones.length ? phoneE164(phones[0].number) : '';\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, update: JSON.stringify(out), changed: Object.keys(out), phones, e_user_id: $('Check session').first().json.e_user_id } }];\n"
+        "jsCode": "// Body: { hs_id, properties: { ... } } with any of:\n//   description                     text, '' clears\n//   industry                        a HubSpot option value, '' clears\n//   project_harvest___new_prospect  a HubSpot option value, '' clears\n//   phones                          [{ number, label }], primary first; [] clears\n//   emails                          [{ address, label }], primary first; [] clears\n//     (2026-12-01, on request: \"make the emails have labels, same format as\n//     the phones, and the labels need to push to eclipse\")\n// phones become two HubSpot properties, the same shape \"E Customers → HS\"\n// writes for Eclipse customers:\n//   all_phones  one phone per line, \"<number> (<label>)\" or \"<number>\",\n//               primary first; numbers as ProfitPad CRM shows them\n//               (\"+1 316-213-1089 ext9\"), so it reads well in HubSpot and\n//               splits back on line breaks and the last \"( )\".\n//   phone       the primary as +1XXXXXXXXXX (\" ext9\"), as the sync writes it.\n// emails become HubSpot's email (\"Emails\", user's pick 2026-12-01), as\n// \"E Customers → HS\" writes it: joined with \";\" (as before), each\n// \"<address> (<label>)\" or \"<address>\", lower case, primary first; the\n// label is the Eclipse email's type. The page also reads line breaks.\n// Industry and Project Harvest values are checked by HubSpot itself (an\n// unknown option fails the update).\n// Keep phoneDisplay() and the label rules in step with cuPhoneDisplay() /\n// CU_PHONE_LABELS in docs/order-placement/app.js.\nconst b = $('Read token').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst id = String(b.hs_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_id.');\nconst inP = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst PLAIN = { description: 5000, industry: 200, project_harvest___new_prospect: 200 };\nconst out = {};\nfor (const k of Object.keys(inP)) {\n  if (k === 'phones' || k === 'emails') continue;\n  if (!(k in PLAIN)) return bad('Property ' + k + ' cannot be changed here.');\n  const v = inP[k] == null ? '' : String(inP[k]).trim();\n  if (v.length > PLAIN[k]) return bad('Value for ' + k + ' is too long.');\n  out[k] = v;\n}\n\n// \"+1 316-213-1089 ext9\": 10 digits, or 11 starting with 1, as +1 (NANP);\n// numbers already formatted with a leading + kept; anything else as typed.\n// The page checks numbers with libphonenumber on blur and before saving.\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim().replace(/[×✕✖]/g, ' x ');\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let s;\n  if (d.length === 10 && !main.startsWith('+')) s = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) s = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  // Already formatted with its country code (the page parses numbers with\n  // libphonenumber and sends INTERNATIONAL, e.g. \"+44 20 7946 0958\"): kept.\n  else if (main.startsWith('+')) s = main.replace(/\\s+/g, ' ');\n  else s = main;\n  return s + (ext ? ' ext' + ext : '');\n};\nconst phoneE164 = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;\n  return n + (ext ? ' ext' + ext : '');\n};\nconst phoneKey = (s) => phoneE164(s).toLowerCase().replace(/ext/, 'x').replace(/[^\\dx+]/g, '');\n\nlet phones = null;\nif ('phones' in inP) {\n  const list = Array.isArray(inP.phones) ? inP.phones : null;\n  if (!list) return bad('phones must be a list.');\n  if (list.length > 50) return bad('At most 50 phones.');\n  phones = [];\n  const seen = {};\n  for (const p of list) {\n    const num = String((p && p.number) || '').trim();\n    if (!num) continue;\n    if (num.length > 64) return bad('Phone ' + num.slice(0, 40) + '… is too long.');\n    if (splitExt(num).main.replace(/\\D/g, '').length < 7) return bad(num + ' is not a valid phone number.');\n    // Labels: no line breaks or ( ) ; (they separate phones and labels in\n    // all_phones), spaces collapsed, at most 40 characters.\n    const label = String((p && p.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    const key = phoneKey(num);\n    if (seen[key]) return bad(num + ' is listed twice.');\n    seen[key] = true;\n    phones.push({ number: phoneDisplay(num), label });\n  }\n  out.all_phones = phones.map((p) => (p.label ? p.number + ' (' + p.label + ')' : p.number)).join('\\n');\n  out.phone = phones.length ? phoneE164(phones[0].number) : '';\n}\nlet emails = null;\nif ('emails' in inP) {\n  const list = Array.isArray(inP.emails) ? inP.emails : null;\n  if (!list) return bad('emails must be a list.');\n  if (list.length > 50) return bad('At most 50 emails.');\n  emails = [];\n  const seenE = {};\n  for (const e of list) {\n    const address = String((e && e.address) || '').trim().toLowerCase();\n    if (!address) continue;\n    if (address.length > 254 || !/^[^\\s@;,()]+@[^\\s@;,()]+\\.[^\\s@;,()]+$/.test(address)) return bad(address.slice(0, 60) + ' is not a valid email.');\n    if (seenE[address]) return bad(address + ' is listed twice.');\n    seenE[address] = true;\n    const label = String((e && e.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    emails.push({ address, label });\n  }\n  out.email = emails.map((e) => (e.label ? e.address + ' (' + e.label + ')' : e.address)).join(';');\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, update: JSON.stringify(out), changed: Object.keys(out), phones, emails, e_user_id: $('Check session').first().json.e_user_id } }];\n"
       }
     },
     {
@@ -229,7 +229,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Phones also go to Eclipse (2026-11-27, on request: \"add phones\"): E\n// Customers → HS copies Eclipse's phones into HubSpot phone / all_phones\n// whenever the Eclipse customer changes, so phones saved only in HubSpot\n// were wiped (tested on 58734, execution 401695). For a customer with an\n// Eclipse id, Eclipse is written first and HubSpot only if Eclipse took it.\n// Eclipse numbers are written as Eclipse keeps them (\"316-213-1089\",\n// \" x12\" for an extension); the label is the phone's description.\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (!v.phones) return [{ json: { eclipse: false } }];\nif (r.error) return [{ json: { eclipse: false, stop: true, statusCode: 502, body: { error: 'Could not read the customer from HubSpot: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst eId = s((r.properties || {}).e_customer_id).trim();\nif (!eId) return [{ json: { eclipse: false } }];\nconst eclNumber = (n) => {\n  const m = n.match(/^\\+1 (\\d{3}-\\d{3}-\\d{4})(?: ext(\\d+))?$/);\n  return m ? m[1] + (m[2] ? ' x' + m[2] : '') : n;\n};\nconst phones = v.phones.map((p) => ({ number: eclNumber(p.number), description: p.label }));\nreturn [{ json: { eclipse: true, eId, body: JSON.stringify({ phones }) } }];\n"
+        "jsCode": "// Phones also go to Eclipse (2026-11-27, on request: \"add phones\"): E\n// Customers → HS copies Eclipse's phones into HubSpot phone / all_phones\n// whenever the Eclipse customer changes, so phones saved only in HubSpot\n// were wiped (tested on 58734, execution 401695). For a customer with an\n// Eclipse id, Eclipse is written first and HubSpot only if Eclipse took it.\n// Eclipse numbers are written as Eclipse keeps them (\"316-213-1089\",\n// \" x12\" for an extension); the label is the phone's description.\n// Emails the same way (2026-12-01, on request): Eclipse emails have no\n// description, so the label is the email's type (user's pick). The body is\n// built in \"Eclipse body\", after Eclipse's current emails are read, so\n// each kept address keeps its preference and emailIndex.\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (!v.phones && !v.emails) return [{ json: { eclipse: false } }];\nif (r.error) return [{ json: { eclipse: false, stop: true, statusCode: 502, body: { error: 'Could not read the customer from HubSpot: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst eId = s((r.properties || {}).e_customer_id).trim();\nif (!eId) return [{ json: { eclipse: false } }];\nreturn [{ json: { eclipse: true, eId, what: v.emails ? 'emails' : 'phones' } }];\n"
       }
     },
     {
@@ -299,12 +299,48 @@
       }
     },
     {
-      "id": "4265a311-c05b-5245-a979-fc8803d1e2ba",
-      "name": "Eclipse: update phones",
+      "id": "7d1f0a3e-5b2c-4c8e-9a61-2f4e8b0c1d01",
+      "name": "Eclipse: get customer",
       "type": "CUSTOM.eclipseApi",
       "typeVersion": 1,
       "position": [
         2640,
+        -300
+      ],
+      "parameters": {
+        "resource": "customer",
+        "operation": "get",
+        "customerId": "={{ $json.eId }}"
+      },
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "eclipse"
+        }
+      }
+    },
+    {
+      "id": "7d1f0a3e-5b2c-4c8e-9a61-2f4e8b0c1d02",
+      "name": "Eclipse body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        -300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The phones or emails for Eclipse's customer update (the node merges this\n// over the customer it reads; lists are replaced whole).\n// Emails: { address, type: <label> }, plus the preference and emailIndex\n// Eclipse already has for that address, so only the label changes.\nconst v = $('Validate').first().json;\nconst plan = $('Eclipse plan').first().json;\nconst res = $input.first().json || {};\nconst cust = Array.isArray(res.results) ? res.results[0] || {} : res;\nconst s = (x) => (x == null ? '' : String(x));\nif (plan.what === 'emails') {\n  const had = {};\n  for (const e of Array.isArray(cust.emails) ? cust.emails : []) had[s(e && e.address).trim().toLowerCase()] = e;\n  const emails = v.emails.map((e) => {\n    const o = had[e.address] || {};\n    const out = { address: e.address, type: e.label };\n    if (s(o.preference)) out.preference = o.preference;\n    if (s(o.emailIndex)) out.emailIndex = o.emailIndex;\n    return out;\n  });\n  return [{ json: { eId: plan.eId, body: JSON.stringify({ emails }) } }];\n}\nconst eclNumber = (n) => {\n  const m = n.match(/^\\+1 (\\d{3}-\\d{3}-\\d{4})(?: ext(\\d+))?$/);\n  return m ? m[1] + (m[2] ? ' x' + m[2] : '') : n;\n};\nconst phones = v.phones.map((p) => ({ number: eclNumber(p.number), description: p.label }));\nreturn [{ json: { eId: plan.eId, body: JSON.stringify({ phones }) } }];\n"
+      }
+    },
+    {
+      "id": "4265a311-c05b-5245-a979-fc8803d1e2ba",
+      "name": "Eclipse: update customer",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        3080,
         -300
       ],
       "parameters": {
@@ -328,12 +364,12 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2860,
+        3300,
         -100
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Eclipse refused the phones: nothing was saved (HubSpot is written only\n// after Eclipse).\nconst e = $input.first().json || {};\nconst msg = String((e.error && (e.error.description || e.error.message)) || e.message || e.error || 'unknown error').slice(0, 300);\nreturn [{ json: { statusCode: 502, body: { error: 'Eclipse did not save the phones: ' + msg + '. Nothing was changed.' } } }];\n"
+        "jsCode": "// Eclipse refused the change (or the customer could not be read): nothing\n// was saved (HubSpot is written only after Eclipse).\nconst e = $input.first().json || {};\nconst what = $('Eclipse plan').first().json.what === 'emails' ? 'emails' : 'phones';\nconst msg = String((e.error && (e.error.description || e.error.message)) || e.message || e.error || 'unknown error').slice(0, 300);\nreturn [{ json: { statusCode: 502, body: { error: 'Eclipse did not save the ' + what + ': ' + msg + '. Nothing was changed.' } } }];\n"
       }
     },
     {
@@ -342,7 +378,7 @@
       "type": "CUSTOM.hubspotApi",
       "typeVersion": 1,
       "position": [
-        2860,
+        3300,
         -400
       ],
       "parameters": {
@@ -368,12 +404,12 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3080,
+        3520,
         -400
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// { success, customer: { hs_id, <changed fields> } }: what HubSpot now\n// holds, in the customers list's field names (description, industry,\n// ph_type, all_phones).\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot did not save the customer: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst NAMES = { description: 'description', industry: 'industry', project_harvest___new_prospect: 'ph_type', all_phones: 'all_phones' };\nconst customer = { hs_id: s(r.id || v.id) };\nfor (const k of v.changed) if (NAMES[k]) customer[NAMES[k]] = s(p[k]);\n// eclipse: true when the phones were written to Eclipse too.\ncustomer.eclipse = !!$('Eclipse plan').first().json.eclipse;\nreturn [{ json: { statusCode: 200, body: { success: true, customer } } }];\n"
+        "jsCode": "// { success, customer: { hs_id, <changed fields> } }: what HubSpot now\n// holds, in the customers list's field names (description, industry,\n// ph_type, all_phones, email).\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot did not save the customer: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst NAMES = { description: 'description', industry: 'industry', project_harvest___new_prospect: 'ph_type', all_phones: 'all_phones', email: 'email' };\nconst customer = { hs_id: s(r.id || v.id) };\nfor (const k of v.changed) if (NAMES[k]) customer[NAMES[k]] = s(p[k]);\n// eclipse: true when the phones or emails were written to Eclipse too.\ncustomer.eclipse = !!$('Eclipse plan').first().json.eclipse;\nreturn [{ json: { statusCode: 200, body: { success: true, customer } } }];\n"
       }
     },
     {
@@ -548,7 +584,7 @@
       "main": [
         [
           {
-            "node": "Eclipse: update phones",
+            "node": "Eclipse: get customer",
             "type": "main",
             "index": 0
           }
@@ -556,24 +592,6 @@
         [
           {
             "node": "HubSpot: update company",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Eclipse: update phones": {
-      "main": [
-        [
-          {
-            "node": "HubSpot: update company",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Eclipse failed",
             "type": "main",
             "index": 0
           }
@@ -612,10 +630,57 @@
           }
         ]
       ]
+    },
+    "Eclipse: get customer": {
+      "main": [
+        [
+          {
+            "node": "Eclipse body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Eclipse failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse body": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: update customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: update customer": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: update company",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Eclipse failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "settings": {
     "executionOrder": "v1"
   },
-  "description": "POST e-order-placement/customer-update (JWT): the Customers panel's edits to a HubSpot company: description, industry, Project Harvest customer type, phones (all_phones + phone). Any signed-in rep. Repo: n8n-flows/customer-update.json"
+  "description": "POST e-order-placement/customer-update (JWT): the Customers panel's edits to a HubSpot company: description, industry, Project Harvest customer type, phones (all_phones + phone), emails (email, \"addr (label)\" joined with ;, label = Eclipse email type). Eclipse customers: phones / emails written to Eclipse first. Any signed-in rep. Repo: n8n-flows/customer-update.json"
 }

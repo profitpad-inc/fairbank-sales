@@ -5786,11 +5786,20 @@
       refreshCustomStrips();
       if (stripRow === state.focus.r) refreshStrips(stripRow);
     }
+    // A press on another line waits for its click: closing first shrank the
+    // open line, the lines below moved up under the pointer, and the click
+    // landed elsewhere, so the line pressed never opened (2026-12-01). After
+    // the click, the open line closes only if no other line was selected.
     document.addEventListener("mousedown", function (e) {
       if (state.view !== "order" || lineClosed || !document.contains(e.target)) return;
       var row = rowEl(state.focus.r) || root.querySelector('.fop-line[data-custom="' + state.focus.r + '"]');
       if (row && row.contains(e.target)) return;
-      closeLine();
+      var other = e.target.closest && e.target.closest(".fop-line[data-row], .fop-line[data-custom]");
+      if (!other) { closeLine(); return; }
+      var downR = state.focus.r;
+      document.addEventListener("mouseup", function () {
+        setTimeout(function () { if (state.focus.r === downR) closeLine(); }, 0);
+      }, { once: true });
     });
 
     function moveStrips() {
@@ -9399,6 +9408,117 @@
         '<td class="fcu-mv__label">' + esc(p.label) + "</td></tr>";
     }).join("") + "</tbody></table>";
   }
+
+  // ── Emails (2026-12-01, on request: "show the emails (below phones). and
+  // can we make the emails have labels? same format as the phones, and the
+  // labels need to push to eclipse") ──
+  // HubSpot's company email ("Emails", the user's pick): joined with ";" as
+  // E Customers → HS has always written it, each "<address> (<label>)" or
+  // "<address>", primary first; line breaks are read too (all_phones'
+  // shape). For an Eclipse customer the label is the Eclipse email's type
+  // (customer-update.json writes Eclipse first). Rows: [{ address, label,
+  // custom }], the first is the primary; same row layout as the phones.
+  var CU_EMAIL_LABELS = ["Work", "Personal", "Billing"];
+  var CU_EMAIL_RE = /^[^\s@;,()]+@[^\s@;,()]+\.[^\s@;,()]+$/;
+  function cuEmailLabel(raw) {
+    var t = String(raw || "").replace(/[()\r\n;]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+    var hit = CU_EMAIL_LABELS.filter(function (l) { return l.toLowerCase() === t.toLowerCase(); })[0];
+    return hit || t;
+  }
+  function cuParseEmails(s) {
+    return String(s || "").split(/\r?\n|;/).map(function (line) {
+      line = line.trim();
+      if (!line) return null;
+      var m = line.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+      return { address: (m ? m[1] : line).trim().toLowerCase(), label: m ? cuEmailLabel(m[2]) : "" };
+    }).filter(function (e) { return e && e.address; });
+  }
+  function cuEmailsHtml(list) {
+    return cuPhonesHtml(list.map(function (e) { return { number: e.address, label: e.label }; }));
+  }
+  function cuNewEmailRow() { return { address: "", label: "", custom: false }; }
+  function cuEmailRowsHtml(rows, rowErr, dis) {
+    return rows.map(function (e, i) {
+      var labelBox = e.custom
+        ? '<input class="fop-input fcu-ph__label" data-ed="em-label" data-i="' + i + '" value="' + esc(e.label) + '" placeholder="Label" maxlength="40" aria-label="Custom label"' + dis + ">"
+        : '<select class="fop-input fcu-ph__label" data-ed="em-labelpick" data-i="' + i + '" aria-label="Label"' + dis + ">" +
+          '<option value="">No label</option>' +
+          CU_EMAIL_LABELS.map(function (l) { return '<option value="' + l + '"' + (e.label === l ? " selected" : "") + ">" + l + "</option>"; }).join("") +
+          '<option value="__custom">Custom…</option></select>';
+      var primary = i === 0;
+      return '<div class="fcu-ph">' +
+        '<div class="fcu-ph__group" data-i="' + i + '">' +
+        '<input class="fop-input fcu-ph__num' + (rowErr[i] ? " fop-input--err" : "") + '" data-ed="em-address" data-i="' + i + '" type="email" value="' + esc(e.address) + '" placeholder="name@example.com" maxlength="254" autocapitalize="off" spellcheck="false" aria-label="Email address"' + dis + ">" +
+        "</div>" +
+        labelBox +
+        '<button type="button" class="fcu-ph__btn' + (primary ? " fcu-ph__btn--on" : "") + '" data-action="em-primary" data-i="' + i + '"' +
+          (primary || !e.address.trim() || dis ? " disabled" : "") + ' title="' + (primary ? "Primary" : "Make primary") + '" aria-label="' + (primary ? "Primary" : "Make primary") + '">' + lucideIcon("star") + "</button>" +
+        '<button type="button" class="fcu-ph__btn" data-action="em-del" data-i="' + i + '" title="Remove" aria-label="Remove email"' + dis + ">" + lucideIcon("trash2") + "</button>" +
+        "</div>" + '<div class="fcu-ed__err" data-em-err="' + i + '" role="alert"' + (rowErr[i] ? "" : " hidden") + ">" + esc(rowErr[i] || "") + "</div>";
+    }).join("");
+  }
+  // The rows to send, or row errors: a valid address, none twice.
+  function cuEmailsToSave(rows) {
+    var errs = {};
+    var seen = {};
+    var out = [];
+    rows.forEach(function (e, i) {
+      var a = e.address.trim().toLowerCase();
+      if (!a) return;
+      if (a.length > 254 || !CU_EMAIL_RE.test(a)) { errs[i] = "Not a valid email address."; return; }
+      if (seen[a]) { errs[i] = "This address is already listed."; return; }
+      seen[a] = true;
+      out.push({ address: a, label: cuEmailLabel(e.label) });
+    });
+    return { list: out, errs: errs };
+  }
+  // An input / change event in the rows: null when not an email field, else
+  // { focus } when the rows must be redrawn (Custom… picked), else {}.
+  function cuEmailRowInput(ev, rows, rowErr, root) {
+    var t = ev.target;
+    var f = t.getAttribute && t.getAttribute("data-ed");
+    if (!f || f.indexOf("em-") !== 0) return null;
+    var i = +t.getAttribute("data-i");
+    var e = rows[i];
+    if (!e) return null;
+    if (f === "em-address") {
+      e.address = t.value;
+      if (rowErr[i]) {
+        delete rowErr[i];
+        t.classList.remove("fop-input--err");
+        var errEl = root.querySelector('[data-em-err="' + i + '"]');
+        if (errEl) errEl.hidden = true;
+      }
+      var star = t.closest(".fcu-ph").querySelector('[data-action="em-primary"]');
+      if (star && i > 0) star.disabled = !e.address.trim();
+    } else if (f === "em-label") {
+      e.label = t.value;
+    } else if (f === "em-labelpick" && ev.type === "change") {
+      if (t.value === "__custom") { e.custom = true; e.label = ""; return { focus: '[data-ed="em-label"][data-i="' + i + '"]' }; }
+      e.label = t.value;
+    }
+    return {};
+  }
+  // + Add email, trash, star: the selector to focus after redrawing ("" for
+  // none), null when act is not one of them.
+  function cuEmailRowAction(act, i, rows, rowErr) {
+    var clearErr = function () { Object.keys(rowErr).forEach(function (k) { delete rowErr[k]; }); };
+    if (act === "em-add") {
+      rows.push(cuNewEmailRow());
+      return '[data-ed="em-address"][data-i="' + (rows.length - 1) + '"]';
+    }
+    if (act === "em-del") {
+      rows.splice(i, 1);
+      clearErr();
+      if (!rows.length) rows.push(cuNewEmailRow());
+      return "";
+    }
+    if (act === "em-primary") {
+      if (i > 0) { rows.unshift(rows.splice(i, 1)[0]); clearErr(); }
+      return "";
+    }
+    return null;
+  }
   // Industry options (value → label) from new-customer/options, loaded once
   // on the first panel open; until then the value shows as is.
   var cuIndustries = null;
@@ -9454,6 +9574,7 @@
     // property, then shows what HubSpot now holds.
     var EDITS = {
       phones: { label: "Phones" },
+      emails: { label: "Emails" },
       industry: { label: "Industry" },
       ph_type: { label: "Project Harvest customer type" },
       description: { label: "Description" },
@@ -9461,6 +9582,7 @@
     var edit = null;   // { key, r, draft, saving, error, rowErr }
     function editViewHtml(key, r) {
       if (key === "phones") return cuPhonesHtml(cuParsePhones(r.all_phones));
+      if (key === "emails") return cuEmailsHtml(cuParseEmails(r.email));
       if (key === "industry") return cell(r.industry ? cuOptionLabel(cuIndustries, r.industry) : "");
       if (key === "ph_type") return cell(r.ph_type ? cuOptionLabel(CU_PH_TYPES, r.ph_type) : "");
       return r.description ? '<span class="fcu-prop__notes">' + esc(r.description) + "</span>" : cell("");
@@ -9512,12 +9634,15 @@
         // that already has it still shows it as its current value.
         body = '<select class="fop-input" data-ed="value"' + dis + ">" +
           selectOpts(CU_PH_TYPES.filter(function (o) { return o.value !== "new_customer" || edit.r.ph_type === "new_customer"; }), edit.draft, "None") + "</select>";
+      } else if (k === "emails") {
+        body = cuEmailRowsHtml(edit.draft, edit.rowErr, dis);
       } else {
         // Shared with the New customer form (cuPhoneRowsHtml()).
         body = cuPhoneRowsHtml(edit.draft, edit.rowErr, dis, "");
       }
       return '<div class="fcu-ed">' + body +
         (k === "phones" ? '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="ph-add"' + dis + ">+ Add phone</button>" : "") +
+        (k === "emails" ? '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="em-add"' + dis + ">+ Add email</button>" : "") +
         (edit.error ? '<div class="fop-alert fop-alert--error fcu-ed__alert">' + esc(edit.error) + "</div>" : "") +
         "</div>";
     }
@@ -9528,6 +9653,11 @@
     // in order, number, label, and the country only when the rep picked one
     // for a number typed without +.
     function editSnap(e) {
+      if (e.key === "emails") {
+        return JSON.stringify(e.draft.filter(function (x) { return x.address.trim(); }).map(function (x) {
+          return [x.address.trim().toLowerCase(), cuEmailLabel(x.label)];
+        }));
+      }
       if (e.key !== "phones") return String(e.draft == null ? "" : e.draft).trim();
       return JSON.stringify(e.draft.filter(function (p) { return p.number.trim(); }).map(function (p) {
         var n = p.number.trim();
@@ -9574,12 +9704,15 @@
       if (edit && edit.key !== key) { var was = edit.key; edit = null; paintEdit(was); }
       var draft = key === "phones"
         ? cuParsePhones(r.all_phones).map(function (p) { return { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0 }; })
+        : key === "emails"
+        ? cuParseEmails(r.email).map(function (x) { return { address: x.address, label: x.label, custom: !!x.label && CU_EMAIL_LABELS.indexOf(x.label) < 0 }; })
         : key === "ph_type" ? r.ph_type || "" : key === "industry" ? r.industry || "" : r.description || "";
       if (key === "phones" && !draft.length) draft.push(cuNewPhoneRow());
+      if (key === "emails" && !draft.length) draft.push(cuNewEmailRow());
       edit = { key: key, r: r, draft: draft, saving: false, error: "", rowErr: {} };
       edit.orig = editSnap(edit);
       if (key === "phones") setPhoneRegions();
-      paintEdit(key, key === "phones" ? '[data-ed="number"]' : '[data-ed="value"]');
+      paintEdit(key, key === "phones" ? '[data-ed="number"]' : key === "emails" ? '[data-ed="em-address"]' : '[data-ed="value"]');
       openEditList(key);
       // The parser loads in the background; the pickers show when it is in.
       if (key === "phones" && !cuPhoneRegionList) {
@@ -9634,6 +9767,11 @@
         e.rowErr = ph.errs;
         if (Object.keys(ph.errs).length) { e.error = ""; paintEdit("phones"); return; }
         props.phones = ph.list;
+      } else if (e.key === "emails") {
+        var em = cuEmailsToSave(e.draft);
+        e.rowErr = em.errs;
+        if (Object.keys(em.errs).length) { e.error = ""; paintEdit("emails"); return; }
+        props.emails = em.list;
       } else {
         props[e.key === "ph_type" ? "project_harvest___new_prospect" : e.key] = typeof e.draft === "string" ? e.draft.trim() : e.draft;
       }
@@ -9642,7 +9780,7 @@
       paintEdit(e.key);
       postJson(CU_UPDATE_API, { hs_id: e.r.hs_id, properties: props }).then(function (d) {
         var c = (d && d.customer) || {};
-        ["description", "industry", "ph_type", "all_phones"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
+        ["description", "industry", "ph_type", "all_phones", "email"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
         if (edit === e) edit = null;
         if (kit.selected === e.r) paintEdit(e.key);
         if (hooks.saved) hooks.saved(e.r);
@@ -9659,6 +9797,12 @@
       var f = t.getAttribute && t.getAttribute("data-ed");
       if (!edit || !f) return;
       if (f === "value") { edit.draft = t.value; syncSave(); return; }
+      if (edit.key === "emails") {
+        var er = cuEmailRowInput(ev, edit.draft, edit.rowErr, panel);
+        if (er && er.focus) paintEdit("emails", er.focus);
+        setTimeout(syncSave, 0);
+        return;
+      }
       if (edit.key !== "phones") return;
       var res = cuPhoneRowInput(ev, edit.draft, edit.rowErr, panel);
       if (res && res.focus) paintEdit("phones", res.focus);
@@ -9666,6 +9810,17 @@
     }
     panel.addEventListener("focusout", function (ev) {
       if (edit && edit.key === "phones" && cuPhoneLabelBlur(ev, edit.draft)) syncSave();
+      // Emails: a custom label that matches a preset becomes the preset; an
+      // address is trimmed and lower-cased on blur (not redrawn, so a click
+      // on Save still lands).
+      if (edit && edit.key === "emails") {
+        var t = ev.target;
+        var f = t.getAttribute && t.getAttribute("data-ed");
+        var x = edit.draft[+(t.getAttribute && t.getAttribute("data-i"))];
+        if (!x) return;
+        if (f === "em-label") { x.label = cuEmailLabel(x.label); if (t.value !== x.label) t.value = x.label; syncSave(); }
+        if (f === "em-address") { x.address = x.address.trim().toLowerCase(); if (t.value !== x.address) t.value = x.address; syncSave(); }
+      }
     });
     panel.addEventListener("keydown", function (ev) {
       if (!edit || !ev.target.closest || !ev.target.closest(".fcu-ed")) return;
@@ -9694,6 +9849,11 @@
       if (edit && edit.key === "phones" && act && act.indexOf("ph-") === 0) {
         var focus = cuPhoneRowAction(act, +a.getAttribute("data-i"), edit.draft, edit.rowErr);
         if (focus != null) paintEdit("phones", focus || undefined);
+        return true;
+      }
+      if (edit && edit.key === "emails" && act && act.indexOf("em-") === 0) {
+        var efocus = cuEmailRowAction(act, +a.getAttribute("data-i"), edit.draft, edit.rowErr);
+        if (efocus != null) { paintEdit("emails", efocus || undefined); syncSave(); }
         return true;
       }
       var prop = t.closest(".fcu-prop--edit");
@@ -10100,6 +10260,8 @@
         // Home branch above Phones (2026-11-27, on request).
         propHtml("Home branch", cuBranch(r.home_branch)) +
         (r.hs_id ? editPropHtml("phones", r) : propHtml("Phones", "", cuPhonesHtml(cuParsePhones(r.all_phones)))) +
+        // Emails below Phones (2026-12-01, on request), HubSpot's email.
+        (r.hs_id ? editPropHtml("emails", r) : propHtml("Emails", "", cuEmailsHtml(cuParseEmails(r.email)))) +
         (r.hs_id ? editPropHtml("industry", r) : propHtml("Industry", r.industry)) +
         (r.hs_id ? editPropHtml("description", r) : propHtml("Description", "", editViewHtml("description", r))) +
         // Price class: hover / focus shows a popover pointing at the Price
@@ -10625,7 +10787,7 @@
           { label: "Home branch", text: cuBranch(r.home_branch) },
           { label: "Owner", text: r.owner_name || (r.owner_id ? "Owner " + r.owner_id : "") },
           { label: "# Orders", text: String(r.deals || 0) },
-          { label: "Last modified", text: cuDate(r.modified) },
+          // No Last modified on phones (2026-12-01, on request); the sort keeps it.
           { label: "Create date", text: cuDate(r.created) },
         ],
       };

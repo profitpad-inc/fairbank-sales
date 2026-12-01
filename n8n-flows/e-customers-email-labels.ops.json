@@ -1,0 +1,12 @@
+{
+  "_about": "E Customers → HS (7RvySfhLM96IcGZC), 2026-12-01, on request (email labels that push to Eclipse): format_customers writes each Eclipse email's type as its label in HubSpot's company email, \"<address> (<type>)\", still joined with \";\". Without this, every Eclipse change to a customer would wipe the labels the Customers panel saves. Before: active 0d174a61-d00e-4163-a69c-c6be0ea6ce3d. Applied and published 2026-12-01 on request: active f5a22bd6-5cab-47ba-89f7-de4435a4e0b9.",
+  "workflowId": "7RvySfhLM96IcGZC",
+  "node": "format_customers",
+  "replace": [
+    {
+      "old": "    const emails = c.emails?.map(e => e.address.toLowerCase()) ?? [];",
+      "new": "    // \"<address> (<type>)\": the Eclipse email type is the label the\n    // Customers panel edits (customer-update, 2026-12-01).\n    const emails = c.emails\n      ?.filter(e => e?.address)\n      .map(e => {\n        const a = e.address.trim().toLowerCase();\n        const t = String(e.type || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim();\n        return t ? `${a} (${t})` : a;\n      }) ?? [];"
+    }
+  ],
+  "unchanged": "'email': emails.join(';'),"
+}
