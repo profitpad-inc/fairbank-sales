@@ -8420,15 +8420,12 @@
         bill_to_id: shipOnly() ? st.billTo.e_customer_id : "",
         hs_owner_id: user.hs_owner_id || "", e_user_id: user.e_user_id || "",
       }).then(function (d) {
+        // Embedded: the host opens the new customer's panel (2026-12-01, on
+        // request: "rather than showing this screen, just open the
+        // customer"); it calls showDone() only when it cannot find the
+        // record, and the done view shows as before.
+        if (embedded) { handOff(d); return; }
         st.creating = false; st.confirm = false;
-        // Embedded: stay in the panel on the done view, and let the host
-        // refresh its list.
-        if (embedded) {
-          st.done = d;
-          render();
-          if (opts.onCreated) opts.onCreated(d);
-          return;
-        }
         // Nothing to read: go straight on. Warnings: show them first.
         if (!(d.warnings || []).length) { window.location.href = nextUrl(d); return; }
         st.done = d;
@@ -8438,6 +8435,19 @@
         st.error = err.message;
         render();
       });
+    }
+
+    // Embedded create done: the confirm dialog keeps "Creating…" while the
+    // host looks the record up and opens its panel (which replaces this
+    // form); showDone() is the fallback to the done view.
+    function handOff(d) {
+      function showDone() {
+        st.creating = false; st.confirm = false;
+        st.done = d;
+        render();
+      }
+      if (opts.onCreated) opts.onCreated(d, showDone);
+      else showDone();
     }
 
     // Prospect: one HubSpot company (e-order-placement/new-prospect), never
@@ -8452,10 +8462,11 @@
         emails: cleanEmails(), phones: cleanPhones(),
         hs_owner_id: user.hs_owner_id || "", e_user_id: user.e_user_id || "",
       }).then(function (d) {
+        var done = Object.assign({ prospect: true }, d);
+        if (embedded) { handOff(done); return; }
         st.creating = false; st.confirm = false;
-        st.done = Object.assign({ prospect: true }, d);
+        st.done = done;
         render();
-        if (embedded && opts.onCreated) opts.onCreated(st.done);
       }).catch(function (err) {
         st.creating = false;
         st.error = err.message;
@@ -10771,12 +10782,30 @@
       document.body.classList.add("fcu-panel-open", "fcu-panel-wide");
       kit.navPush("panel");
       kit.syncUrl();
-      ncForm = initNewCustomer(panel.firstChild, user, {
+      var form = ncForm = initNewCustomer(panel.firstChild, user, {
         embedded: true,
         onClose: function () { if (leaveCreate()) kit.closePanel(true); },
-        // The new customer reaches HubSpot through the E Customers → HS
-        // sync, so the list is reloaded once now (it may not show yet).
-        onCreated: function () { load(false); },
+        // The list is reloaded once now (the new record may not show yet),
+        // and the new customer's panel opens in place of the done view
+        // (2026-12-01, on request). It is looked up by the HubSpot id both
+        // create flows answer with (hs_id), else by the Eclipse id; if it
+        // cannot be found, or the user moved on meanwhile, showDone() keeps
+        // the old done view (Place order / Open its orders / Close).
+        onCreated: function (d, showDone) {
+          load(false);
+          var hsId = d.hs_id ? String(d.hs_id) : "";
+          var eId = d.e_customer_id ? String(d.e_customer_id) : "";
+          if (!hsId && !eId) { showDone(); return; }
+          var q = hsId ? { hs_id: hsId } : { q: "." + eId };
+          getJson(CUSTOMERS_API, Object.assign({ owner: "all", e_user_id: user.e_user_id || "" }, q), LOAD_TIMEOUT_MS).then(function (res) {
+            if (ncForm !== form) return;
+            var r = (res.customers || []).filter(function (c) {
+              return hsId ? String(c.hs_id) === hsId : String(c.e_customer_id) === eId;
+            })[0];
+            if (!r) { showDone(); return; }
+            kit.openPanel(r);
+          }).catch(function () { if (ncForm === form) showDone(); });
+        },
       });
     }
 
