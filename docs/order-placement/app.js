@@ -397,18 +397,101 @@
     } catch (e) { /* not saved */ }
   }
 
+  // # GET cache, 5 minutes (2026-11-30, on request: "the browser doesn't
+  // cache orders right now, but it should (5 min ttl)"). Used for the orders
+  // list's two loads (customer, customer-orders) so reopening a customer's
+  // orders, and the Customers panel's pre-load, answer at once. Kept in this
+  // tab's sessionStorage, which the Customers page and its orders frame share
+  // (same origin, same tab); other tabs keep their own. A request already on
+  // its way is shared too (on the top same-origin window), so a pre-load and
+  // the frame never fetch the same thing twice. Keys include the page's
+  // e_user_id, so acting as another rep never reuses someone else's answer.
+  // Every POST (postJson: orders, bids, cancels, new customers, edits)
+  // clears it, so this tab never shows a list from before its own change.
+  var GET_CACHE_PREFIX = "fb-get-cache:";
+  var GET_CACHE_MS = 5 * 60 * 1000;
+  function getCacheKey(url, params) {
+    var uid = (window.FB_USER && window.FB_USER.e_user_id) || "";
+    return GET_CACHE_PREFIX + uid + "|" + url + "|" + JSON.stringify(params || {});
+  }
+  function getCacheRead(key) {
+    try {
+      var raw = window.sessionStorage.getItem(key);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      if (!o || Date.now() - o.t > GET_CACHE_MS) { window.sessionStorage.removeItem(key); return null; }
+      return o.d;
+    } catch (e) { return null; }
+  }
+  function getCacheWrite(key, data) {
+    var raw;
+    try { raw = JSON.stringify({ t: Date.now(), d: data }); } catch (e) { return; }
+    try { window.sessionStorage.setItem(key, raw); return; } catch (e) { /* full: drop ours and retry */ }
+    getCacheClear();
+    try { window.sessionStorage.setItem(key, raw); } catch (e) { /* not saved */ }
+  }
+  function getCacheClear() {
+    try {
+      for (var i = window.sessionStorage.length - 1; i >= 0; i--) {
+        var k = window.sessionStorage.key(i);
+        if (k && k.indexOf(GET_CACHE_PREFIX) === 0) window.sessionStorage.removeItem(k);
+      }
+    } catch (e) { /* nothing cached */ }
+    var fl = getInflight();
+    Object.keys(fl).forEach(function (k) { delete fl[k]; });
+  }
+  // Requests on their way, on the top same-origin window (the Customers page
+  // when framed in it), so the frame can join the page's pre-load.
+  function getInflight() {
+    var w = window;
+    try { if (window.parent !== window && window.parent.location.origin === window.location.origin) w = window.parent; } catch (e) { /* cross-site parent */ }
+    try { return w.__fbGetInflight || (w.__fbGetInflight = {}); } catch (e) { return window.__fbGetInflight || (window.__fbGetInflight = {}); }
+  }
+  // getJson with the 5 minute cache. Each caller gets its own copy (callers
+  // add fields to the answer).
+  function cachedGetJson(url, params, timeoutMs) {
+    var key = getCacheKey(url, params);
+    var hit = getCacheRead(key);
+    if (hit) return Promise.resolve(hit);
+    var fl = getInflight();
+    if (!fl[key]) {
+      fl[key] = getJson(url, params, timeoutMs).then(function (d) {
+        // a POST since this left clears fl: then the answer may be stale
+        if (fl[key] === p) getCacheWrite(key, d);
+        return JSON.stringify(d);
+      });
+      var p = fl[key];
+      var done = function () { if (fl[key] === p) delete fl[key]; };
+      p.then(done, done);
+    }
+    return fl[key].then(function (s) { return JSON.parse(s); });
+  }
+
   // Order and customer loads behind the "Loading…" spinner (3 seconds more
   // than the flows' own 12 second timeout).
   var LOAD_TIMEOUT_MS = 15000;
   var SUPPORT_EMAIL = "chris.becher@profitpad.com";
   var ECLIPSE_DOWN_MSG = "The Eclipse API is down temporarily, please try again in a minute. If the issue persists, please email " + SUPPORT_EMAIL + ".";
 
+  // The orders list's two loads, through the 5 minute cache: shared by order
+  // placement (resolveCustomer, fetchOrders) and the Customers panel's
+  // pre-load (cuPreload), so both build the same cache keys.
+  function loadCustomerData(id) {
+    return cachedGetJson(API.customer, { e_customer_id: String(id) }, LOAD_TIMEOUT_MS);
+  }
+  function loadOrdersData(billToId) {
+    return cachedGetJson(API.customerOrders, { e_customer_id: String(billToId) });
+  }
+
   function postJson(url, body) {
+    // Any change may move the orders list: drop the 5 minute GET cache
+    // before and after (a GET that lands meanwhile is not kept).
+    getCacheClear();
     return fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }).then(readJson);
+    }).then(readJson).then(function (d) { getCacheClear(); return d; }, function (err) { getCacheClear(); throw err; });
   }
 
   function readJson(res) {
@@ -734,7 +817,8 @@
           state.listCustomer = { id: state.customerId, data: data };
           quoteCache = {};
           state.ordersShipToOnly = true;
-          // Always refetch here, so an order placed earlier shows up.
+          // Always ask again here (the 5 minute cache answers at once; any
+          // POST clears it, so an order placed in this tab shows up).
           state.ordersList = null;
           state.view = "orders";
           // A picked ship-to shows as the Ship to card on the orders list.
@@ -754,7 +838,7 @@
     // bill-to and its ship-tos from Eclipse (names, addresses, branch,
     // price class, credit limit) plus HubSpot record ids and coordinates.
     function resolveCustomer(id) {
-      return getJson(API.customer, { e_customer_id: id }, LOAD_TIMEOUT_MS).then(function (d) {
+      return loadCustomerData(id).then(function (d) {
         var party = function (p) {
           if (!p) return null;
           p.address_lines = addressLines(p);
@@ -5005,7 +5089,7 @@
     function fetchOrders(id) {
       if (state.ordersList && state.ordersList.billTo === id && !state.ordersList.error) return;
       state.ordersList = { billTo: id, loading: true };
-      getJson(API.customerOrders, { e_customer_id: id })
+      loadOrdersData(id)
         .then(function (d) { if (state.ordersList && state.ordersList.billTo === id) state.ordersList = { billTo: id, data: d }; })
         .catch(function (err) { if (state.ordersList && state.ordersList.billTo === id) state.ordersList = { billTo: id, error: err.message }; })
         .then(function () { if (state.view === "orders") render(); });
@@ -9662,12 +9746,46 @@
     // e-order-placement/customer-emails, newest first, 25 at a time. A row
     // opens the email in the same tab (the reader, "← Emails" goes back).
     // ?tab=emails and ?email=<id> follow what is open (syncUrl()).
-    var mailTab = readParams().get("tab") === "emails" ? "emails" : "details";
+    // Every customer opens on Details (2026-11-30, on request: "it should not
+    // remember the tab between customers"); only a refresh or shared link
+    // with ?tab=emails reopens Emails (kit.restore()).
+    var mailTab = "details";
     var mailCache = {};     // hs_id → { emails, next, total, contacts, warnings }
     var mailBodies = {};    // email id → the email with its body
     var mailSeq = 0;        // list requests: an older answer never paints over a newer one
     var mailReadSeq = 0;    // reader requests, the same
     var mailReading = "";   // the email open in the reader
+    var mailLoadingFor = "";  // hs_id whose first page is on its way
+    // The list is kept 5 minutes, like the orders (2026-11-30).
+    function mailFresh(r) {
+      var c = mailCache[r.hs_id];
+      return !!(c && Date.now() - c.at < GET_CACHE_MS);
+    }
+    // ── Pre-load (2026-11-30, on request: "when i open a customer, start
+    // pre-loading the orders, and then the emails, in the background, so
+    // that opening those tabs feels snappy") ──
+    // A quarter second after a customer opens (so clicking down the list
+    // does not start a load per row), the orders list's two loads go through
+    // the 5 minute GET cache (loadCustomerData, then loadOrdersData on its
+    // bill-to), which the orders frame then answers from; once they settle
+    // (or fail), the first page of emails loads into the hidden Emails tab.
+    var preloadTimer = null;
+    function preload(r) {
+      clearTimeout(preloadTimer);
+      preloadTimer = setTimeout(function () {
+        if (kit.selected !== r) return;
+        var orders = r.e_customer_id
+          ? loadCustomerData(r.e_customer_id).then(function (d) {
+              var bt = d && d.bill_to && d.bill_to.e_customer_id;
+              if (bt && kit.selected === r) return loadOrdersData(bt);
+            }).catch(function () { /* the frame shows its own error */ })
+          : Promise.resolve();
+        orders.then(function () {
+          if (kit.selected !== r || !r.hs_id || mailFresh(r) || mailLoadingFor === String(r.hs_id)) return;
+          mailLoad(r, false);
+        });
+      }, 250);
+    }
     function mailTabsHtml(r) {
       if (!r.hs_id) return "";
       function tab(key, label) {
@@ -9678,7 +9796,7 @@
       return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Details") + tab("emails", "Emails") + "</div>";
     }
     function mailBox() { return panel.querySelector('[data-pane="emails"]'); }
-    function mailReset() { mailReading = ""; mailSeq++; mailReadSeq++; }
+    function mailReset() { mailReading = ""; mailLoadingFor = ""; mailSeq++; mailReadSeq++; clearTimeout(preloadTimer); }
     function mailSetTab(key) {
       var r = kit.selected;
       if (!r || !r.hs_id) return;
@@ -9698,7 +9816,9 @@
     }
     function mailShow(r) {
       if (mailReading) mailOpen(r, mailReading);
-      else if (mailCache[r.hs_id]) mailPaintList(r);
+      // the pre-load's first page is on its way: its spinner is already in the tab
+      else if (mailLoadingFor === String(r.hs_id)) return;
+      else if (mailFresh(r)) mailPaintList(r);
       else mailLoad(r, false);
     }
     function mailWho(e) {
@@ -9747,20 +9867,25 @@
         var mb = box.querySelector('[data-action="mail-more"]');
         if (mb) { mb.disabled = true; mb.textContent = "Loading…"; }
       } else {
+        mailLoadingFor = String(r.hs_id);
         box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading emails…</div></div>';
       }
       getJson(CUSTOMER_EMAILS_API, { hs_id: r.hs_id, after: more && c ? c.next : "" }, LOAD_TIMEOUT_MS).then(function (d) {
         if (seq !== mailSeq || kit.selected !== r) return;
+        if (!more) mailLoadingFor = "";
         if (more && c) {
           c.emails = c.emails.concat(d.emails || []);
           c.next = d.next || null;
           c.total = d.total || c.emails.length;
         } else {
-          mailCache[r.hs_id] = { emails: d.emails || [], next: d.next || null, total: d.total || 0, contacts: d.contacts || 0, warnings: d.warnings || [] };
+          mailCache[r.hs_id] = { at: Date.now(), emails: d.emails || [], next: d.next || null, total: d.total || 0, contacts: d.contacts || 0, warnings: d.warnings || [] };
         }
-        if (mailTab === "emails" && !mailReading) mailPaintList(r);
+        // painted into the hidden tab too (a pre-load), ready when it opens
+        if (!mailReading) mailPaintList(r);
       }).catch(function (err) {
-        if (seq !== mailSeq || kit.selected !== r || mailReading) return;
+        if (seq !== mailSeq || kit.selected !== r) return;
+        if (!more) mailLoadingFor = "";
+        if (mailReading) return;
         if (more && c) {
           mailPaintList(r);
           var foot = box.querySelector(".fcu-mail__foot");
@@ -9800,13 +9925,23 @@
       if (!box) return;
       function row(label, value) { return value ? "<dt>" + label + "</dt><dd>" + esc(value) + "</dd>" : ""; }
       var from = e.from ? mailPeople([e.from]) : "";
+      var body = e.html ? mailBodyParts(e.html) : null;
       box.innerHTML = back +
         '<h3 class="fcu-mail__h">' + esc(e.subject || "(no subject)") + "</h3>" +
         '<dl class="fcu-mail__meta">' +
         row("From", from) + row("To", mailPeople(e.to)) + row("Cc", mailPeople(e.cc)) +
         row("Date", cuDate(e.at, true)) + row("Rep", e.owner_name) +
         "</dl>" +
-        (e.html
+        // Pictures pasted in Outlook (signature logos, screenshots) are the
+        // message's inline attachments, which the sync does not copy: HubSpot
+        // keeps those <img> tags with no src. They are left out, with a note
+        // (2026-11-30, on request: "doesn't look like it's loading the images").
+        (body && body.missing
+          ? '<div class="fcu-mail__note">' + body.missing + (body.missing === 1 ? " picture" : " pictures") +
+            " in this email (like a signature logo) " + (body.missing === 1 ? "isn't" : "aren't") + " synced from Outlook, so " +
+            (body.missing === 1 ? "it's" : "they're") + " left out.</div>"
+          : "") +
+        (body
           ? '<iframe class="fcu-mail__frame" title="Email body" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>'
           : '<div class="fcu-mail__text">' + esc(e.text || "This email has no body.") + "</div>");
       var fr = box.querySelector(".fcu-mail__frame");
@@ -9814,17 +9949,39 @@
         // No scripts (sandbox without allow-scripts, and a CSP that allows
         // none); allow-same-origin only so the panel can read the height.
         // Links open in a new tab; remote images load (https only).
+        // Sized to the content: the <html> box's height (scrollHeight never
+        // goes below the frame's own height, which left blank space), again
+        // as each picture loads.
+        var fit = function () {
+          try { fr.style.height = Math.max(60, Math.ceil(fr.contentDocument.documentElement.getBoundingClientRect().height) + 2) + "px"; } catch (err) { /* keeps the CSS height */ }
+        };
         fr.addEventListener("load", function () {
-          try { fr.style.height = Math.max(160, fr.contentDocument.documentElement.scrollHeight + 4) + "px"; } catch (err) { /* keeps the CSS height */ }
+          fit();
+          try { Array.prototype.forEach.call(fr.contentDocument.images, function (im) { im.addEventListener("load", fit); }); } catch (err) { /* sized once */ }
+          setTimeout(fit, 500);
         });
         fr.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
-          "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data: cid:; style-src 'unsafe-inline'; font-src https: data:\">" +
+          "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; font-src https: data:\">" +
           '<base target="_blank"><style>html,body{margin:0;background:#fff;color:#1f2a37}' +
           "body{padding:12px 14px;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;overflow-wrap:anywhere}" +
-          "img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style></head><body>" + e.html + "</body></html>";
+          "img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style>" + body.styles + "</head><body>" + body.body + "</body></html>";
       }
       var bb = box.querySelector('[data-action="mail-back"]');
       if (bb) bb.focus({ preventScroll: true });
+    }
+    // The email's HTML, parsed inert (DOMParser runs no scripts and loads
+    // nothing): its <style> blocks and body, with pictures that cannot load
+    // (no src, or Outlook's cid: references to attachments) taken out and
+    // counted.
+    function mailBodyParts(html) {
+      var doc = new DOMParser().parseFromString(String(html), "text/html");
+      var missing = 0;
+      Array.prototype.slice.call(doc.querySelectorAll("img")).forEach(function (img) {
+        var src = String(img.getAttribute("src") || "").trim();
+        if (!src || /^cid:/i.test(src)) { missing++; img.parentNode.removeChild(img); }
+      });
+      var styles = Array.prototype.map.call(doc.querySelectorAll("head style"), function (s) { return s.outerHTML; }).join("");
+      return { styles: styles, body: doc.body ? doc.body.innerHTML : "", missing: missing };
     }
     function mailBack() {
       var r = kit.selected;
@@ -9857,6 +10014,7 @@
       kit.selected = r;
       edit = null;
       document.body.classList.remove("fcu-editing");
+      mailTab = "details";
       var hasId = !!r.e_customer_id;
       panel.innerHTML = headHtml(r) +
         '<div class="fcu-panel__actions">' +
@@ -9943,6 +10101,9 @@
       showPanel();
       markPicked(r);
       if (r.hs_id && mailTab === "emails") mailShow(r);
+      else if (r.hs_id && mailFresh(r)) mailPaintList(r);
+      // Orders, then emails, in the background (2026-11-30).
+      preload(r);
       panel.querySelector('[data-action="close"]').focus({ preventScroll: true });
       // Industry labels (most HubSpot values are codes like FARMING).
       if (r.industry && !cuIndustries) {
@@ -10264,6 +10425,7 @@
       var keepOrder = String(params.get("e_sorder_id") || "").trim();
       // ?email= (2026-11-30): the email open in the Emails tab.
       var keepEmail = String(params.get("email") || "").trim();
+      var keepTab = params.get("tab") === "emails";
       setUrlParam("hs_customer_id", null);
       setUrlParam("orders", null);
       setUrlParam("e_sorder_id", null);
@@ -10273,7 +10435,8 @@
         var r = (d.customers || []).filter(function (c) { return String(c.hs_id) === keepHs; })[0];
         if (!r || !panel.hidden) return;
         openPanel(r);
-        if (keepEmail && /^\d{1,20}$/.test(keepEmail) && mailTab === "emails") kit.mailOpen(r, keepEmail);
+        if (keepTab && keepEmail && /^\d{1,20}$/.test(keepEmail)) kit.mailOpen(r, keepEmail);
+        else if (keepTab) mailSetTab("emails");
         if (keepOrders && r.e_customer_id) openOrders(r, keepOrders === "shipto" ? "shipto" : "", keepOrders === "shipto" ? "" : keepOrder);
       }).catch(function () { /* the plain list stays */ });
     };
@@ -11330,7 +11493,8 @@
       report: startReport,
       owner: params.get("owner") === "all" ? "all" : "mine",
       ownerId: params.get("owner_id") || "", owners: [],
-      q: "", sort: RP_DEFAULT_SORT[startReport][0], dir: RP_DEFAULT_SORT[startReport][1],
+      // ?q= keeps the filter box (2026-11-30, on request), like Customers.
+      q: String(params.get("q") || "").trim(), sort: RP_DEFAULT_SORT[startReport][0], dir: RP_DEFAULT_SORT[startReport][1],
       rows: [], totals: {}, rowLimit: null, refreshedAt: null, warnings: [],
       loading: false, error: "", req: 0,
     };
@@ -11365,6 +11529,8 @@
     var qBox = root.querySelector("#frp-q");
     var clearBtn = root.querySelector('[data-action="clear"]');
     var frame = root.querySelector('[data-cell="frame"]');
+    qBox.value = st.q;
+    clearBtn.hidden = !st.q;
     // The Customers page's right panel and orders panel (cuPanelKit(),
     // 2026-11-26, on request: "when i click on a customer in project
     // harvest, it should behave the same way as the larger customers
@@ -11581,6 +11747,7 @@
       var q = qBox.value.trim();
       if (q === st.q) return;
       st.q = q;
+      setUrlParam("q", q || null);
       render();
     }, 150);
     qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; filterSoon(); });
@@ -11590,6 +11757,7 @@
       if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         st.q = qBox.value.trim();
+        setUrlParam("q", st.q || null);
         render();
         rowKeys.enter(st.loading);
       }
@@ -11597,7 +11765,7 @@
     function clearFilter() {
       qBox.value = "";
       clearBtn.hidden = true;
-      if (st.q) { st.q = ""; render(); }
+      if (st.q) { st.q = ""; setUrlParam("q", null); render(); }
       qBox.focus();
     }
 
@@ -11636,6 +11804,7 @@
         qBox.value = "";
         clearBtn.hidden = true;
         st.q = "";
+        setUrlParam("q", null);
         if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else render();
       } else if ((b = t.closest("[data-row]"))) {
         // A click anywhere on the row opens the customer in the right panel

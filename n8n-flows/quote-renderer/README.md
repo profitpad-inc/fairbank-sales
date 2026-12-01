@@ -3,6 +3,7 @@
 Headless Chromium that prints the quote HTML to PDF for the `quote-pdf` n8n flow. Modelled on the ProfitPad CRM's renderer (Playwright 1.65.1, scripts off, no network, `printBackground`, `preferCSSPageSize`), wrapped in a plain HTTP API because n8n cannot drive a Playwright websocket.
 
 - `POST http://quote-renderer:3000/pdf` with the page HTML as the body → `application/pdf`
+- `POST http://quote-renderer:3000/image?format=png` (or `format=jpeg&quality=90`) with HEIC / HEIF bytes as the body (up to 40 MB) → `image/png` or `image/jpeg`; 415 when the file cannot be decoded. Uses libheif's `heif-convert` (Ubuntu noble's name; `heif-dec` is tried first). Added 2026-11-30 so n8n can turn iPhone photos into something a browser shows (n8n's Edit Image node has no GraphicsMagick on this server).
 - `GET http://quote-renderer:3000/health` → `{ ok: true }`
 
 Images must be inlined (`data:` URLs); every network request from the page is blocked.
@@ -31,3 +32,9 @@ Server: SSH alias `fairbank_profitpad`, compose project in `/home/profitpad/dock
 
 3. `docker compose build quote-renderer && docker compose up -d quote-renderer` (only starts the new container; n8n, Postgres and Redis are left running).
 4. Check from the n8n container: `docker exec n8n wget -qO- http://quote-renderer:3000/health`.
+
+## Update after a change (e.g. the 2026-11-30 `/image` endpoint)
+
+1. Copy `Dockerfile` and `server.js` over the ones in `/home/profitpad/docker/quote-renderer/`.
+2. `docker compose build quote-renderer && docker compose up -d quote-renderer` (only this container restarts).
+3. Check from the n8n container: `docker exec n8n wget -qO- http://quote-renderer:3000/health`.

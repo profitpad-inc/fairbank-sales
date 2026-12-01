@@ -90,10 +90,79 @@ function send(res, status, type, body) {
 }
 const sendJson = (res, status, obj) => send(res, status, 'application/json', JSON.stringify(obj));
 
+// ---- POST /image: HEIC / HEIF to PNG or JPEG (libheif's heif-dec) ----------
+// Body: the image bytes (up to 40 MB). ?format=png (default) or jpeg,
+// &quality=1-100 (JPEG only, default 90). Answers the converted image, or
+// 415 when the decoder cannot read it. Only the primary image is written.
+const { execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+
+const MAX_IMAGE = 40 * 1024 * 1024;
+const IMAGE_TIMEOUT = 60000;
+const run = (cmd, args) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { timeout: IMAGE_TIMEOUT, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    if (err) { err.stderr = String(stderr || ''); return reject(err); }
+    resolve(stdout);
+  });
+});
+
+async function convertHeif(buf, format, quality) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'heif-'));
+  try {
+    const input = path.join(dir, 'in.heic');
+    const output = path.join(dir, 'out.' + (format === 'jpeg' ? 'jpg' : 'png'));
+    await fs.writeFile(input, buf);
+    const args = (format === 'jpeg' ? ['-q', String(quality)] : []).concat([input, output]);
+    // libheif 1.17 calls the tool heif-dec; older builds heif-convert
+    try {
+      await run('heif-dec', args);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      await run('heif-convert', args);
+    }
+    // some builds add a suffix (out-1.png) for files with several images
+    const files = (await fs.readdir(dir)).filter((f) => f.startsWith('out')).sort();
+    if (!files.length) throw new Error('the decoder wrote no image');
+    return await fs.readFile(path.join(dir, files.includes(path.basename(output)) ? path.basename(output) : files[0]));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function handleImage(req, res, url) {
+  const format = String(url.searchParams.get('format') || 'png').toLowerCase() === 'jpeg' ? 'jpeg' : 'png';
+  const q = Math.round(Number(url.searchParams.get('quality') || 90));
+  const quality = q >= 1 && q <= 100 ? q : 90;
+  const chunks = [];
+  let size = 0;
+  let tooBig = false;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > MAX_IMAGE) { tooBig = true; return; }
+    chunks.push(c);
+  });
+  req.on('end', async () => {
+    if (tooBig) return sendJson(res, 413, { error: 'The image is over 40 MB.' });
+    if (!size) return sendJson(res, 400, { error: 'Empty body: send the image bytes.' });
+    const started = Date.now();
+    try {
+      const out = await slot(() => convertHeif(Buffer.concat(chunks), format, quality));
+      res.writeHead(200, { 'content-type': format === 'jpeg' ? 'image/jpeg' : 'image/png', 'content-length': out.length, 'x-convert-ms': String(Date.now() - started) });
+      res.end(out);
+    } catch (err) {
+      console.error('image convert failed:', err && err.message, err && err.stderr);
+      sendJson(res, err && err.code === 'ENOENT' ? 500 : 415, { error: 'Could not convert the image: ' + String((err && (err.stderr || err.message)) || err).trim().slice(0, 400) });
+    }
+  });
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://renderer');
   if (req.method === 'GET' && url.pathname === '/health') return sendJson(res, 200, { ok: true, running, waiting: waiting.length });
-  if (req.method !== 'POST' || url.pathname !== '/pdf') return sendJson(res, 404, { error: 'POST /pdf with the HTML as the body' });
+  if (req.method === 'POST' && url.pathname === '/image') return handleImage(req, res, url);
+  if (req.method !== 'POST' || url.pathname !== '/pdf') return sendJson(res, 404, { error: 'POST /pdf with the HTML as the body, or POST /image with HEIC bytes' });
 
   const chunks = [];
   let size = 0;

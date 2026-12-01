@@ -280,11 +280,13 @@
       // "Deals" the same day), under Customers.
       item("a", "handshake", "Orders", 'href="' + esc(deals) + '"' + currentAttr(current === "deals")) +
       // Reports (Project Harvest, 2026-11-26), under Orders, for everyone.
-      item("a", "chartColumn", "Reports", 'href="' + esc(reports) + '"' + currentAttr(current === "reports")) +
+      // Labelled "Project Harvest" since 2026-11-30 (on request).
+      item("a", "chartColumn", "Project Harvest", 'href="' + esc(reports) + '"' + currentAttr(current === "reports")) +
       // Executive Dash (HubSpot dashboard 21234379 in SQL, 2026-11-26), under
       // Reports, for EXEC_EMAILS only (hidden otherwise; build() re-checks it
       // once the rep acted as is looked up).
-      item("a", "trendingUp", "Executive", 'href="' + esc(executive) + '" data-cell="exec-item"' +
+      // Labelled "Executive Dash" since 2026-11-30 (on request).
+      item("a", "trendingUp", "Executive Dash", 'href="' + esc(executive) + '" data-cell="exec-item"' +
         (isExec(user) ? "" : " hidden") + currentAttr(current === "executive")) +
       // Users and Outlook Sync: admins only (2026-11-26, on request: "only
       // becchr should be able to see the users menu and the outlook
@@ -317,8 +319,9 @@
       // real login is BECCHR (acting_for holds it while acting as a rep),
       // and not while already acting as COXDAV. Reloads this page with
       // ?e_user_id=COXDAV (auth.js's act-as), keeping its other params.
+      // Labelled "Sign in as Dave Cox" since 2026-11-30 (on request).
       (realUserId(user) === "BECCHR" && String(user.e_user_id || "").toUpperCase() !== "COXDAV" ?
-        '<a class="fop-umenu__link" href="' + esc(actAsUrl("COXDAV")) + '">Sign in as coxdav</a>' : "") +
+        '<a class="fop-umenu__link" href="' + esc(actAsUrl("COXDAV")) + '">Sign in as Dave Cox</a>' : "") +
       '<a class="fop-umenu__link" data-cell="hdr-feedback" target="_blank" rel="noopener" href="' + esc(opts.feedbackUrl || "") + '">Feedback</a>' +
       '<button type="button" class="fop-umenu__out">Sign out</button>';
 
@@ -374,8 +377,9 @@
       toggle.innerHTML = icon(on ? "panelLeftClose" : "panelLeftOpen") + '<span class="fop-rail__label">' + label + "</span>";
       try { localStorage.setItem(SIDE_KEY, on ? "1" : "0"); } catch (e) { /* private mode: not saved */ }
     }
-    var saved = false;
-    try { saved = localStorage.getItem(SIDE_KEY) === "1"; } catch (e) { /* private mode */ }
+    // Expanded by default (2026-11-30, on request); a saved "0" keeps it collapsed.
+    var saved = true;
+    try { saved = localStorage.getItem(SIDE_KEY) !== "0"; } catch (e) { /* private mode */ }
     setExpanded(saved);
     toggle.addEventListener("click", function () { setExpanded(!document.documentElement.classList.contains("fop-rail-x")); });
 

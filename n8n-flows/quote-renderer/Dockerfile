@@ -4,6 +4,11 @@
 FROM mcr.microsoft.com/playwright:v1.65.1-noble
 WORKDIR /app
 RUN npm init -y >/dev/null && npm install --no-audit --no-fund playwright-core@1.65.1
+# POST /image: HEIC / HEIF (iPhone photos) to PNG or JPEG with libheif's
+# command-line decoder; the HEVC decoder is a separate plugin package.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libheif-examples libheif-plugin-libde265 \
+  && rm -rf /var/lib/apt/lists/*
 COPY server.js /app/server.js
 USER pwuser
 EXPOSE 3000
