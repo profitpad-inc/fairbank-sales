@@ -131,25 +131,41 @@ async function convertHeif(buf, format, quality) {
   }
 }
 
+// &b64=1: the body is JSON { "data": "<base64>" } and the answer is JSON
+// { contentType, bytes, data: "<base64>" }. For n8n Code nodes, whose
+// this.helpers.httpRequest does not send a raw Buffer body intact.
 function handleImage(req, res, url) {
   const format = String(url.searchParams.get('format') || 'png').toLowerCase() === 'jpeg' ? 'jpeg' : 'png';
   const q = Math.round(Number(url.searchParams.get('quality') || 90));
   const quality = q >= 1 && q <= 100 ? q : 90;
+  const b64 = url.searchParams.get('b64') === '1';
+  const limit = b64 ? Math.ceil(MAX_IMAGE * 1.4) : MAX_IMAGE;
   const chunks = [];
   let size = 0;
   let tooBig = false;
   req.on('data', (c) => {
     size += c.length;
-    if (size > MAX_IMAGE) { tooBig = true; return; }
+    if (size > limit) { tooBig = true; return; }
     chunks.push(c);
   });
   req.on('end', async () => {
     if (tooBig) return sendJson(res, 413, { error: 'The image is over 40 MB.' });
     if (!size) return sendJson(res, 400, { error: 'Empty body: send the image bytes.' });
+    let input = Buffer.concat(chunks);
+    if (b64) {
+      try {
+        input = Buffer.from(String(JSON.parse(input.toString('utf8')).data || ''), 'base64');
+      } catch (err) {
+        return sendJson(res, 400, { error: 'With b64=1 send JSON { "data": "<base64>" }.' });
+      }
+      if (!input.length) return sendJson(res, 400, { error: 'Empty data: send the image as base64.' });
+    }
     const started = Date.now();
     try {
-      const out = await slot(() => convertHeif(Buffer.concat(chunks), format, quality));
-      res.writeHead(200, { 'content-type': format === 'jpeg' ? 'image/jpeg' : 'image/png', 'content-length': out.length, 'x-convert-ms': String(Date.now() - started) });
+      const out = await slot(() => convertHeif(input, format, quality));
+      const contentType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+      if (b64) return sendJson(res, 200, { contentType, bytes: out.length, ms: Date.now() - started, data: out.toString('base64') });
+      res.writeHead(200, { 'content-type': contentType, 'content-length': out.length, 'x-convert-ms': String(Date.now() - started) });
       res.end(out);
     } catch (err) {
       console.error('image convert failed:', err && err.message, err && err.stderr);

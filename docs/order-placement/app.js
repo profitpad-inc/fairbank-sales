@@ -7702,6 +7702,10 @@
     // Customer panel Emails tab (2026-11-30): received / sent.
     arrowDownLeft: '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
     arrowUpRight: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+    // Email attachments in the reader (2026-11-30).
+    paperclip: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
+    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -9908,12 +9912,16 @@
       syncUrl();
       var seq = ++mailReadSeq;
       var back = '<button type="button" class="fop-back fcu-mail__back" data-action="mail-back">← Emails</button>';
-      if (mailBodies[mailReading]) { mailPaintReader(mailBodies[mailReading], back); return; }
+      // Kept for the page's life, except that attachment links from HubSpot
+      // Files work for an hour: after 45 minutes the email is asked for again.
+      var kept = mailBodies[mailReading];
+      if (kept && !((kept.attachments || []).length && Date.now() - kept._at > 45 * 60 * 1000)) { mailPaintReader(kept, back); return; }
       box.innerHTML = back + '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading email…</div></div>';
       box.querySelector('[data-action="mail-back"]').focus({ preventScroll: true });
       getJson(CUSTOMER_EMAILS_API, { email_id: mailReading }, LOAD_TIMEOUT_MS).then(function (d) {
         if (seq !== mailReadSeq || kit.selected !== r || mailReading !== String(id)) return;
         mailBodies[mailReading] = d.email || {};
+        mailBodies[mailReading]._at = Date.now();
         mailPaintReader(mailBodies[mailReading], back);
       }).catch(function (err) {
         if (seq !== mailReadSeq || kit.selected !== r || mailReading !== String(id)) return;
@@ -9932,6 +9940,7 @@
         row("From", from) + row("To", mailPeople(e.to)) + row("Cc", mailPeople(e.cc)) +
         row("Date", cuDate(e.at, true)) + row("Rep", e.owner_name) +
         "</dl>" +
+        mailFilesHtml(e) +
         // Pictures pasted in Outlook (signature logos, screenshots) are the
         // message's inline attachments, which the sync does not copy: HubSpot
         // keeps those <img> tags with no src. They are left out, with a note
@@ -9968,6 +9977,37 @@
       }
       var bb = box.querySelector('[data-action="mail-back"]');
       if (bb) bb.focus({ preventScroll: true });
+    }
+    // ── Attachments (2026-11-30, on request: "i don't see the attachments for
+    // this email, but they are in HubSpot") ──
+    // The email's hs_attachment_ids, as the flow gives them: name, size and a
+    // HubSpot Files signed link (the files are private; the link works for an
+    // hour), opened in a new tab. Pictures get the image icon; HEIC photos
+    // download rather than show in most browsers.
+    function mailFileSize(n) {
+      if (!n) return "";
+      if (n < 1024) return n + " B";
+      if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+      return (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + " MB";
+    }
+    function mailFilesHtml(e) {
+      var list = e.attachments || [];
+      if (!list.length) return "";
+      var pics = /^(png|jpe?g|gif|webp|bmp|heic|heif|tiff?)$/;
+      var items = list.map(function (f) {
+        if (f.error || !f.url) {
+          return '<li><span class="fcu-mail__file fcu-mail__file--off" title="' + esc(f.error || "") + '">' + lucideIcon("file") +
+            '<span class="fcu-mail__fname">' + esc(f.name || "Attachment") + '</span><span class="fcu-mail__fsize">no link</span></span></li>';
+        }
+        return '<li><a class="fcu-mail__file" href="' + esc(f.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(f.name) + '">' +
+          lucideIcon(pics.test(f.ext || "") ? "image" : "file") +
+          '<span class="fcu-mail__fname">' + esc(f.name) + "</span>" +
+          (f.size ? '<span class="fcu-mail__fsize">' + esc(mailFileSize(f.size)) + "</span>" : "") + "</a></li>";
+      }).join("");
+      var n = list.length + (e.attachments_more || 0);
+      return '<div class="fcu-mail__files"><div class="fcu-mail__files-h">' + lucideIcon("paperclip") +
+        n + (n === 1 ? " attachment" : " attachments") + "</div><ul>" + items + "</ul>" +
+        (e.attachments_more ? '<div class="fcu-mail__note">' + e.attachments_more + " more in HubSpot.</div>" : "") + "</div>";
     }
     // The email's HTML, parsed inert (DOMParser runs no scripts and loads
     // nothing): its <style> blocks and body, with pictures that cannot load

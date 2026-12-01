@@ -147,7 +147,8 @@
             "hs_email_direction",
             "hs_email_headers",
             "hubspot_owner_id",
-            "hs_email_html"
+            "hs_email_html",
+            "hs_attachment_ids"
           ]
         }
       },
@@ -160,8 +161,8 @@
       ],
       "credentials": {
         "hubspotApi": {
-          "id": "sVf2mkwjVlflhBbV",
-          "name": "Fairbank Webtool"
+          "id": "cQsqmjITrwSZ4AQr",
+          "name": "fairbank outlook"
         }
       },
       "onError": "continueRegularOutput",
@@ -172,13 +173,13 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// { success, email: { ...the list fields, html, text } }.\n\nconst s = (x) => (x == null ? '' : String(x));\n// hs_email_headers is the sync's own JSON: { from: {email, firstName,\n// lastName}, to: [...], cc: [...], bcc: [...] }.\nfunction headers(p) {\n  try { const h = JSON.parse(p.hs_email_headers || '{}'); return h && typeof h === 'object' ? h : {}; } catch (e) { return {}; }\n}\nfunction person(c) {\n  if (!c) return null;\n  const name = [c.firstName, c.lastName].filter(Boolean).join(' ').trim();\n  return { email: s(c.email), name };\n}\nfunction people(list) { return (Array.isArray(list) ? list : []).map(person).filter((x) => x && (x.email || x.name)); }\nfunction ownerNames() {\n  const map = {};\n  for (const it of $('HubSpot: owners').all()) {\n    for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n      map[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    }\n  }\n  return map;\n}\nfunction textOf(html) {\n  return s(html)\n    .replace(/<(style|script|head)[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<br\\s*\\/?>|<\\/(p|div|li|tr|h\\d)>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"').replace(/&#39;|&apos;/gi, \"'\")\n    .replace(/[ \\t\\f\\v]+/g, ' ').replace(/\\s*\\n\\s*/g, '\\n').trim();\n}\nfunction base(r, owners) {\n  const p = r.properties || {};\n  const h = headers(p);\n  const ownerId = s(p.hubspot_owner_id);\n  const dir = s(p.hs_email_direction);\n  return {\n    id: s(r.id),\n    at: s(p.hs_timestamp),\n    direction: dir === 'INCOMING_EMAIL' ? 'in' : (dir ? 'out' : ''),\n    subject: s(p.hs_email_subject),\n    from: person(h.from),\n    to: people(h.to),\n    cc: people(h.cc),\n    owner_id: ownerId,\n    owner_name: ownerId ? (owners[ownerId] || '') : '',\n  };\n}\n\nconst v = $('Validate').first().json;\nlet rec = null;\nlet failed = false;\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  if (j.error) { failed = true; continue; }\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) if (String(r.id) === v.emailId) rec = r;\n}\nif (!rec) return [{ json: failed\n  ? { statusCode: 502, body: { error: 'HubSpot could not read this email.' } }\n  : { statusCode: 404, body: { error: 'This email was not found in HubSpot.' } } }];\nconst e = base(rec, ownerNames());\nconst html = s((rec.properties || {}).hs_email_html);\ne.html = html;\ne.text = textOf(html);\nreturn [{ json: { statusCode: 200, body: { success: true, email: e } } }];\n"
+        "jsCode": "// { success, email: { ...the list fields, html, text, attachments } }.\n// attachments (2026-11-30, on request: \"i don't see the attachments for\n// this email, but they are in HubSpot\"): [{ id, name, ext, type, size, url,\n// expires_at }] from HubSpot Files' signed-url (the files are PRIVATE; the\n// link works for an hour), or { id, error } when HubSpot would not give one.\n\nconst s = (x) => (x == null ? '' : String(x));\n// hs_email_headers is the sync's own JSON: { from: {email, firstName,\n// lastName}, to: [...], cc: [...], bcc: [...] }.\nfunction headers(p) {\n  try { const h = JSON.parse(p.hs_email_headers || '{}'); return h && typeof h === 'object' ? h : {}; } catch (e) { return {}; }\n}\nfunction person(c) {\n  if (!c) return null;\n  const name = [c.firstName, c.lastName].filter(Boolean).join(' ').trim();\n  return { email: s(c.email), name };\n}\nfunction people(list) { return (Array.isArray(list) ? list : []).map(person).filter((x) => x && (x.email || x.name)); }\nfunction ownerNames() {\n  const map = {};\n  for (const it of $('HubSpot: owners').all()) {\n    for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n      map[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    }\n  }\n  return map;\n}\nfunction textOf(html) {\n  return s(html)\n    .replace(/<(style|script|head)[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<br\\s*\\/?>|<\\/(p|div|li|tr|h\\d)>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"').replace(/&#39;|&apos;/gi, \"'\")\n    .replace(/[ \\t\\f\\v]+/g, ' ').replace(/\\s*\\n\\s*/g, '\\n').trim();\n}\nfunction base(r, owners) {\n  const p = r.properties || {};\n  const h = headers(p);\n  const ownerId = s(p.hubspot_owner_id);\n  const dir = s(p.hs_email_direction);\n  return {\n    id: s(r.id),\n    at: s(p.hs_timestamp),\n    direction: dir === 'INCOMING_EMAIL' ? 'in' : (dir ? 'out' : ''),\n    subject: s(p.hs_email_subject),\n    from: person(h.from),\n    to: people(h.to),\n    cc: people(h.cc),\n    owner_id: ownerId,\n    owner_name: ownerId ? (owners[ownerId] || '') : '',\n  };\n}\n// The signed links, in the same order as the file ids (\"HubSpot: file links\"\n// runs once per id and only when there is one).\nfunction attachments() {\n  const ids = $('Attachment ids').all().map((i) => s(i.json.fileId)).filter(Boolean);\n  if (!ids.length) return [];\n  let links = [];\n  try { links = $('HubSpot: file links').all(); } catch (e) { links = []; }\n  return ids.map((id, i) => {\n    const j = (links[i] && links[i].json) || {};\n    if (j.error || !j.url) return { id, error: 'HubSpot did not give a link for this file.' };\n    const ext = s(j.extension).toLowerCase();\n    const name = s(j.name) || ('File ' + id);\n    return {\n      id,\n      name: ext && !name.toLowerCase().endsWith('.' + ext) ? name + '.' + ext : name,\n      ext,\n      type: s(j.type),\n      size: Number(j.size) || 0,\n      url: s(j.url),\n      expires_at: s(j.expiresAt),\n    };\n  });\n}\n\nconst v = $('Validate').first().json;\nlet rec = null;\nlet failed = false;\nfor (const it of $('HubSpot: email').all()) {\n  const j = it.json || {};\n  if (j.error) { failed = true; continue; }\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) if (String(r.id) === v.emailId) rec = r;\n}\nif (!rec) return [{ json: failed\n  ? { statusCode: 502, body: { error: 'HubSpot could not read this email.' } }\n  : { statusCode: 404, body: { error: 'This email was not found in HubSpot.' } } }];\nconst e = base(rec, ownerNames());\nconst html = s((rec.properties || {}).hs_email_html);\ne.html = html;\ne.text = textOf(html);\ne.attachments = attachments();\nconst total = Number(($('Attachment ids').first().json || {}).total) || 0;\nif (total > e.attachments.length) e.attachments_more = total - e.attachments.length;\nreturn [{ json: { statusCode: 200, body: { success: true, email: e } } }];\n"
       },
       "name": "Shape email",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1320,
+        1980,
         -300
       ],
       "id": "05cfe001-9b4e-5e78-b740-3bbe7b50acbd"
@@ -400,6 +401,83 @@
         200
       ],
       "id": "58a9bda8-71ab-5d6e-a815-835ed61f00a2"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The email's attachments: hs_attachment_ids is HubSpot Files ids joined\n// with \";\" (2026-11-30: the Outlook backfill writes it; HubSpot's own\n// Outlook logging does too). One item per file (at most 20) for the signed\n// links; one empty item when there are none, so \"Has files?\" skips them.\nconst v = $('Validate').first().json;\nconst MAX_FILES = 20;\nlet ids = [];\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) {\n    if (String(r.id) !== v.emailId) continue;\n    ids = String((r.properties || {}).hs_attachment_ids || '').split(/[;,\\s]+/).filter((x) => /^\\d{1,20}$/.test(x));\n  }\n}\nids = [...new Set(ids)];\nconst total = ids.length;\nids = ids.slice(0, MAX_FILES);\nif (!ids.length) return [{ json: { fileId: '', total } }];\nreturn ids.map((fileId) => ({ json: { fileId, total } }));\n"
+      },
+      "name": "Attachment ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b7d1c2a4-3e5f-4a6b-9c8d-1e2f3a4b5c6d",
+              "leftValue": "={{ $json.fileId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has files?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/files/v3/files/{{ $json.fileId }}/signed-url",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "expirationSeconds",
+              "value": "3600"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "HubSpot: file links",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -420
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      },
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -476,7 +554,7 @@
       "main": [
         [
           {
-            "node": "Shape email",
+            "node": "Attachment ids",
             "type": "main",
             "index": 0
           }
@@ -587,6 +665,46 @@
         [
           {
             "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attachment ids": {
+      "main": [
+        [
+          {
+            "node": "Has files?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has files?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: file links",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shape email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: file links": {
+      "main": [
+        [
+          {
+            "node": "Shape email",
             "type": "main",
             "index": 0
           }

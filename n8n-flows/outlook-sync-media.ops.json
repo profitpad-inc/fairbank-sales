@@ -1,0 +1,215 @@
+{
+ "_about": "2026-12-01, on request (\"update that flow so it has the images and files and png conversion. then connect the HubSpot steps and i'll publish\"): media branch (attachments, inline images, HEIC to PNG via quote-renderer /image?b64=1) and the parse_emails -> chunk_emails connection. Applied as a draft to HMLo9rwLW11HbiKv on top of active version 29878bce-4b2a-4d4b-8c2a-f40880ac58b6 (the rollback). The user publishes.",
+ "workflowId": "HMLo9rwLW11HbiKv",
+ "versionName": "Media branch (files, inline images, HEIC to PNG); HubSpot branch connected",
+ "operations": [
+  {
+   "type": "addNode",
+   "node": {
+    "name": "media_targets",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     1424,
+     -288
+    ],
+    "notes": "Media branch head. Sits between the HubSpot branch (y -432) and build ms_emails upsert (y -144): execution order v1 runs parse_emails' children top to bottom.",
+    "parameters": {
+     "jsCode": "// media_targets (2026-11-30, on request: attachments, inline images and HEIC\n// to PNG in the sync). Emails parse_emails kept (hs_emails) that have file\n// attachments or inline images (src=\"cid:...\"), one item each. Runs after the\n// HubSpot branch (canvas order), so the emails already exist in HubSpot.\n// No such emails: no items, and the media branch stops here.\nconst parsed = $('parse_emails').all().map(i => i.json);\nconst mailbox = String((parsed[0] || {}).mailbox_email || '').trim().toLowerCase();\nconst synced = new Set(parsed.flatMap(p => (p.hs_emails || []).map(e => e.id)));\nconst raw = $('list_messages').all().flatMap(i => i.json.value || []);\nconst out = [];\nconst seen = new Set();\nfor (const m of raw) {\n  if (!synced.has(m.id) || seen.has(m.id)) continue;\n  const hasCid = /src\\s*=\\s*[\"']?cid:/i.test((m.body || {}).content || '');\n  if (!m.hasAttachments && !hasCid) continue;\n  seen.add(m.id);\n  out.push({ json: { ms_email_id: m.id, mailbox } });\n}\nreturn out;\n"
+    }
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "media_get",
+    "type": "CUSTOM.microsoftOutlook",
+    "typeVersion": 1,
+    "position": [
+     1648,
+     -288
+    ],
+    "credentials": {
+     "microsoftOutlookApi": {
+      "id": "5ccPkZBNrAsm1Q7M",
+      "name": "fairbank microsoft service account"
+     }
+    },
+    "parameters": {
+     "resource": "message",
+     "operation": "getMessage",
+     "mailboxAddress": "={{ $json.mailbox }}",
+     "messageId": "={{ $json.ms_email_id }}",
+     "includeAttachments": "both",
+     "select": [
+      "id",
+      "subject",
+      "hasAttachments",
+      "body"
+     ]
+    }
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "media_split",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     1872,
+     -288
+    ],
+    "parameters": {
+     "jsCode": "// media_split: one upload item per file attachment and per distinct inline\n// image of the emails media_get fetched (Include Attachments \"both\", so\n// attachments[i] lines up with binary attachment_i).\n// - Inline image (isInline, its contentId used in the body as cid:): public\n//   unlisted, folder /Outlook attachments/inline, named <hash>-<name> and\n//   uploaded with overwrite, so the same logo is one file across runs.\n//   json.uses lists every (email, contentId) it replaces.\n// - Anything else that is a file (including an \"inline\" image the body never\n//   references): private, folder /Outlook attachments/<mailbox>/<email>.\n//   HEIC / HEIF is converted to PNG by quote-renderer first; if that fails\n//   the original file is uploaded.\n// item / reference attachments (attached emails, OneDrive links) are skipped.\nfunction fnv(buf) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < buf.length; i++) { h ^= buf[i]; h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(16).padStart(8, '0') + '-' + buf.length;\n}\nconst safeName = (s) => String(s || 'file').replace(/[^A-Za-z0-9._ -]/g, '_').slice(0, 120);\nconst items = $input.all();\nconst out = [];\nconst inline = {};\nfor (let n = 0; n < items.length; n++) {\n  const j = items[n].json;\n  if (!j.id || j.error) continue;\n  const mailbox = String($('media_targets').all()[n]?.json?.mailbox || '').split('@')[0] || 'mailbox';\n  const short = String(j.id).replace(/[^A-Za-z0-9]/g, '').slice(-16);\n  const body = String((j.body || {}).content || '');\n  for (let i = 0; i < (j.attachments || []).length; i++) {\n    const a = j.attachments[i];\n    const k = 'attachment_' + i;\n    const bin = (items[n].binary || {})[k];\n    if (!bin || a['@odata.type'] !== '#microsoft.graph.fileAttachment') continue;\n    if (a.isInline && a.contentId && body.toLowerCase().includes(('cid:' + a.contentId).toLowerCase())) {\n      const key = fnv(await this.helpers.getBinaryDataBuffer(n, k));\n      if (!inline[key]) {\n        inline[key] = { json: { kind: 'inline', key, fileName: key + '-' + safeName(a.name), folderPath: '/Outlook attachments/inline', access: 'PUBLIC_NOT_INDEXABLE', overwrite: true, uses: [] }, binary: { data: bin } };\n        out.push(inline[key]);\n      }\n      inline[key].json.uses.push({ ms_email_id: j.id, contentId: a.contentId });\n      continue;\n    }\n    let binary = bin;\n    let fileName = safeName(a.name);\n    let converted = false;\n    let convertError;\n    if (/\\.(heic|heif)$/i.test(a.name || '') || /heic|heif/i.test(a.contentType || '')) {\n      try {\n        // base64 both ways (b64=1): this.helpers.httpRequest does not send a raw\n        // Buffer body intact (tested 2026-12-01)\n        const r = await this.helpers.httpRequest({ method: 'POST', url: 'http://quote-renderer:3000/image?format=png&b64=1', body: { data: (await this.helpers.getBinaryDataBuffer(n, k)).toString('base64') }, json: true, returnFullResponse: true, ignoreHttpStatusErrors: true, timeout: 120000 });\n        if (r.statusCode === 200 && r.body && r.body.data) {\n          fileName = fileName.replace(/\\.(heic|heif)$/i, '') + '.png';\n          binary = await this.helpers.prepareBinaryData(Buffer.from(r.body.data, 'base64'), fileName, 'image/png');\n          converted = true;\n        } else {\n          convertError = 'renderer ' + r.statusCode + ': ' + JSON.stringify(r.body || '').slice(0, 200);\n        }\n      } catch (e) { convertError = String((e && e.message) || e).slice(0, 300); /* upload the original */ }\n    }\n    out.push({ json: { kind: 'file', ms_email_id: j.id, index: i, fileName, converted, convertError, folderPath: '/Outlook attachments/' + mailbox + '/' + short, access: 'PRIVATE', overwrite: false }, binary: { data: binary } });\n  }\n}\nreturn out;\n"
+    }
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "media_upload",
+    "type": "n8n-nodes-base.httpRequest",
+    "typeVersion": 4.2,
+    "position": [
+     2096,
+     -288
+    ],
+    "credentials": {
+     "hubspotApi": {
+      "id": "sVf2mkwjVlflhBbV",
+      "name": "Fairbank Webtool"
+     }
+    },
+    "notes": "HubSpot Files with the Webtool app (it has the files scope; quote-pdf uses it). Files PRIVATE, inline images PUBLIC_NOT_INDEXABLE (user, 2026-11-30).",
+    "parameters": {
+     "method": "POST",
+     "url": "https://api.hubapi.com/files/v3/files",
+     "authentication": "predefinedCredentialType",
+     "nodeCredentialType": "hubspotApi",
+     "sendBody": true,
+     "contentType": "multipart-form-data",
+     "bodyParameters": {
+      "parameters": [
+       {
+        "parameterType": "formBinaryData",
+        "name": "file",
+        "inputDataFieldName": "data"
+       },
+       {
+        "name": "fileName",
+        "value": "={{ $json.fileName }}"
+       },
+       {
+        "name": "folderPath",
+        "value": "={{ $json.folderPath }}"
+       },
+       {
+        "name": "options",
+        "value": "={{ JSON.stringify({ access: $json.access, overwrite: $json.overwrite, duplicateValidationStrategy: \"NONE\", duplicateValidationScope: \"EXACT_FOLDER\" }) }}"
+       }
+      ]
+     },
+     "options": {
+      "timeout": 120000
+     }
+    }
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "media_apply",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     2320,
+     -288
+    ],
+    "parameters": {
+     "jsCode": "// media_apply: per email, the uploaded file ids (hs_attachment_ids, ';'\n// joined, attachment order) and, when it has inline images, the body rebuilt\n// from the Outlook HTML with each cid: swapped for the image's public URL and\n// the same cleanEmailBody as parse_emails (HubSpot strips src=\"cid:...\" when\n// it saves hs_email_html, so the stored body cannot be patched later).\n// A failed upload is left out (an inline image then stays cid: and HubSpot\n// drops it, as before). One item per batch of 100 for media_upsert.\nconst split = $('media_split').all();\nconst ups = $('media_upload').all();\nconst fileIds = {};\nconst urlFor = {};\nlet failed = 0;\nups.forEach((u, n) => {\n  const s = (split[n] || {}).json || {};\n  const r = u.json || {};\n  const url = r.defaultHostingUrl || r.url;\n  if (r.error || !r.id) { failed++; return; }\n  if (s.kind === 'file') (fileIds[s.ms_email_id] = fileIds[s.ms_email_id] || []).push(String(r.id));\n  else if (s.kind === 'inline' && url) for (const use of s.uses || []) urlFor[use.ms_email_id + '|' + use.contentId] = url;\n});\nconst esc = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n\nfunction replaceEmptyParagraphsWithBr(html) {\n  return html.replace(/<p\\b[^>]*>([\\s\\S]*?)<\\/p>/gi, (match, innerContent) => {\n    // strip any inner tags (like the span) to check the actual text content\n    const textOnly = innerContent.replace(/<[^>]+>/g, '').trim();\n\n    // matches &nbsp; entities or literal non-breaking space characters, one or more, nothing else\n    if (textOnly === '' || /^(&nbsp;| )+$/i.test(textOnly)) {\n      return '<br>';\n    }\n\n    return match;\n  });\n}\n\nfunction addStylesToParagraphs(html) {\n  return html.replace(/<p\\b([^>]*)>/gi, (match, attrs) => {\n    const styleMatch = attrs.match(/style\\s*=\\s*([\"'])(.*?)\\1/i);\n    let styleContent = styleMatch ? styleMatch[2] : '';\n\n    styleContent = styleContent.replace(/min-block-size\\s*[:=]\\s*[^;]+;?/gi, '');\n\n    const hasMarginTop = /margin-top\\s*[:=]/i.test(styleContent);\n    const hasMarginBottom = /margin-bottom\\s*[:=]/i.test(styleContent);\n\n    styleContent = styleContent.trim().replace(/^;+/, '').replace(/;+$/, '').trim();\n\n    const additions = ['min-block-size:0'];\n    if (!hasMarginTop) additions.push('margin-top:0');\n    if (!hasMarginBottom) additions.push('margin-bottom:0');\n\n    const newStyle = styleContent\n      ? `${styleContent};${additions.join(';')}`\n      : additions.join(';');\n\n    if (styleMatch) {\n      const quote = styleMatch[1];\n      const newAttrs = attrs.replace(styleMatch[0], `style=${quote}${newStyle}${quote}`);\n      return `<p${newAttrs}>`;\n    }\n\n    return `<p${attrs} style=\"${newStyle}\">`;\n  });\n}\n\nfunction cleanEmailBody(emailBody) {\n  if (emailBody.contentType === 'html') {\n    let result = replaceEmptyParagraphsWithBr(emailBody.content);\n    result = addStylesToParagraphs(result);\n    return result\n      .replaceAll('\\n', '')\n      .replaceAll('\\r', '')\n      .replaceAll('CAUTION: This email originated from outside your organization. Exercise caution when opening attachments or clicking links, especially from unknown senders.', '')\n      .replaceAll('<div dir=\\\"ltr\\\">NOTICE: This e-mail message and all attachments transmitted<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">with it contain confidential, sensitive, or protected<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">information intended soley for the use of the addressee. If<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">the reader of this message is not the intended recipient,<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">you are hereby notified that any reading, dissemination,<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">distribution, copying, or other use of this message or its<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">attachments is strictly prohibited. If you have received<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">this message in error, please notify the sender immediately<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">by telephone or by electronic mail and delete this message<br clear=\\\"none\\\"></div><div dir=\\\"ltr\\\">and all copies and backups thereof. Thank You.</div>', '')\n      .trim();\n  } else {\n    let result = emailBody.content;\n    return result\n      .replaceAll('\\r\\n', '\\n')\n      .replaceAll('\\n\\r', '\\n')\n      .replaceAll('\\n', '<br>')\n      .replaceAll('CAUTION: This email originated from outside your organization. Exercise caution when opening attachments or clicking links, especially from unknown senders.', '')\n      .replaceAll('NOTICE: This e-mail message and all attachments transmitted<br>with it contain confidential, sensitive, or protected<br>information intended soley for the use of the addressee. If<br>the reader of this message is not the intended recipient,<br>you are hereby notified that any reading, dissemination,<br>distribution, copying, or other use of this message or its<br>attachments is strictly prohibited. If you have received<br>this message in error, please notify the sender immediately<br>by telephone or by electronic mail and delete this message<br>and all copies and backups thereof. Thank You.', '')\n      .trim();\n  }\n}\n\n\nconst inputs = [];\nfor (const it of $('media_get').all()) {\n  const j = it.json;\n  if (!j.id || j.error) continue;\n  const props = { ms_email_id: j.id };\n  if (fileIds[j.id]) props.hs_attachment_ids = fileIds[j.id].join(';');\n  const body = j.body || {};\n  if (body.contentType === 'html') {\n    let html = String(body.content || '');\n    let replaced = 0;\n    for (const [k, url] of Object.entries(urlFor)) {\n      const [ms, cid] = k.split('|');\n      if (ms !== j.id) continue;\n      html = html.replace(new RegExp('cid:(?:' + esc(cid) + '|' + esc(encodeURIComponent(cid)) + ')', 'gi'), () => { replaced++; return url; });\n    }\n    if (replaced) props.hs_email_html = cleanEmailBody({ contentType: 'html', content: html });\n  }\n  if (Object.keys(props).length > 1) inputs.push({ id: j.id, idProperty: 'ms_email_id', properties: props });\n}\nconst out = [];\nfor (let i = 0; i < inputs.length; i += 100) out.push({ json: { inputs: inputs.slice(i, i + 100), chunk: out.length + 1, uploads_failed: failed } });\nreturn out;\n"
+    }
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "media_upsert",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     2544,
+     -288
+    ],
+    "credentials": {
+     "hubspotApi": {
+      "id": "cQsqmjITrwSZ4AQr",
+      "name": "fairbank outlook"
+     }
+    },
+    "notes": "Only hs_attachment_ids and / or hs_email_html, by ms_email_id; the emails were created by upsert_emails above.",
+    "parameters": {
+     "objectType": "0-49",
+     "operation": "batchUpsert",
+     "batchUpsertBody": "={{ { inputs: $json.inputs } }}"
+    }
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "media_get",
+   "settings": {
+    "onError": "continueRegularOutput"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "media_upload",
+   "settings": {
+    "onError": "continueRegularOutput"
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "media_upsert",
+   "settings": {
+    "onError": "continueRegularOutput"
+   }
+  },
+  {
+   "type": "addConnection",
+   "source": "parse_emails",
+   "target": "chunk_emails"
+  },
+  {
+   "type": "addConnection",
+   "source": "parse_emails",
+   "target": "media_targets"
+  },
+  {
+   "type": "addConnection",
+   "source": "media_targets",
+   "target": "media_get"
+  },
+  {
+   "type": "addConnection",
+   "source": "media_get",
+   "target": "media_split"
+  },
+  {
+   "type": "addConnection",
+   "source": "media_split",
+   "target": "media_upload"
+  },
+  {
+   "type": "addConnection",
+   "source": "media_upload",
+   "target": "media_apply"
+  },
+  {
+   "type": "addConnection",
+   "source": "media_apply",
+   "target": "media_upsert"
+  }
+ ]
+}
