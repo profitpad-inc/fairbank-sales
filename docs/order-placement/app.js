@@ -9437,14 +9437,15 @@
     return cuPhonesHtml(list.map(function (e) { return { number: e.address, label: e.label }; }));
   }
   function cuNewEmailRow() { return { address: "", label: "", custom: false }; }
+  // Labels are read-only (2026-12-01, on request: "let's just not allow
+  // saving the label then"): Eclipse refuses the email type it returns on
+  // read (`Invalid Email Type "AP Email"`, execution 418403), so the editor
+  // shows each row's label as text and customer-update keeps whatever type
+  // Eclipse already has. The picker code (CU_EMAIL_LABELS, em-label /
+  // em-labelpick in cuEmailRowInput()) stays for when the codes are known.
   function cuEmailRowsHtml(rows, rowErr, dis) {
     return rows.map(function (e, i) {
-      var labelBox = e.custom
-        ? '<input class="fop-input fcu-ph__label" data-ed="em-label" data-i="' + i + '" value="' + esc(e.label) + '" placeholder="Label" maxlength="40" aria-label="Custom label"' + dis + ">"
-        : '<select class="fop-input fcu-ph__label" data-ed="em-labelpick" data-i="' + i + '" aria-label="Label"' + dis + ">" +
-          '<option value="">No label</option>' +
-          CU_EMAIL_LABELS.map(function (l) { return '<option value="' + l + '"' + (e.label === l ? " selected" : "") + ">" + l + "</option>"; }).join("") +
-          '<option value="__custom">Custom…</option></select>';
+      var labelBox = e.label ? '<span class="fcu-em__label">' + esc(e.label) + "</span>" : "";
       var primary = i === 0;
       return '<div class="fcu-ph">' +
         '<div class="fcu-ph__group" data-i="' + i + '">' +
@@ -10786,9 +10787,9 @@
           { label: "Address", text: cuAddress(r) },
           { label: "Home branch", text: cuBranch(r.home_branch) },
           { label: "Owner", text: r.owner_name || (r.owner_id ? "Owner " + r.owner_id : "") },
+          // Only these four on phones (2026-12-01, on request): no Last
+          // modified or Create date; the Sort menu keeps both.
           { label: "# Orders", text: String(r.deals || 0) },
-          // No Last modified on phones (2026-12-01, on request); the sort keeps it.
-          { label: "Create date", text: cuDate(r.created) },
         ],
       };
     }

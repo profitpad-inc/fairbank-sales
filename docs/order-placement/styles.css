@@ -2560,7 +2560,8 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
    and trash on the first line, only the label under them. */
 @media (max-width: 767px) {
   .fcu-ph { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px; row-gap: 6px; }
-  .fcu-ed .fcu-ph__label { grid-row: 2; grid-column: 1 / -1; justify-self: start; margin-top: -2px; }
+  .fcu-ed .fcu-ph__label, .fcu-ed .fcu-em__label { grid-row: 2; grid-column: 1 / -1; justify-self: start; margin-top: -2px; }
+  .fcu-ed .fcu-em__label { max-width: none; }
   .fcu-ph + .fcu-ed__err + .fcu-ph { margin-top: 6px; }
 }
 /* Editing on phones: the property is pinned to the top of the screen as a
@@ -2604,6 +2605,8 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 .fcu-mv td { padding: 2px 0; vertical-align: baseline; }
 .fcu-mv tr + tr td { border-top: 1px solid var(--line); }
 .fcu-mv__value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Emails editor: the label as read-only text (2026-12-01). */
+.fcu-em__label { flex: 0 0 auto; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .fcu-mv__label { padding-left: 12px !important; font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
 .fcu-mv__primary {
   display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
