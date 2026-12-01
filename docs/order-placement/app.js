@@ -10960,14 +10960,22 @@
           var eId = d.e_customer_id ? String(d.e_customer_id) : "";
           if (!hsId && !eId) { showDone(); return; }
           var q = hsId ? { hs_id: hsId } : { q: "." + eId };
-          getJson(CUSTOMERS_API, Object.assign({ owner: "all", e_user_id: user.e_user_id || "" }, q), LOAD_TIMEOUT_MS).then(function (res) {
-            if (ncForm !== form) return;
-            var r = (res.customers || []).filter(function (c) {
-              return hsId ? String(c.hs_id) === hsId : String(c.e_customer_id) === eId;
-            })[0];
-            if (!r) { showDone(); return; }
-            kit.openPanel(r);
-          }).catch(function () { if (ncForm === form) showDone(); });
+          // HubSpot search finds a new company only a few seconds after it
+          // is created, so the lookup is tried up to 6 times, 2 s apart
+          // (2026-12-01, the done view still showed after every create).
+          var tries = 0;
+          (function lookUp() {
+            tries++;
+            getJson(CUSTOMERS_API, Object.assign({ owner: "all", e_user_id: user.e_user_id || "" }, q), LOAD_TIMEOUT_MS).then(function (res) {
+              if (ncForm !== form) return;
+              var r = (res.customers || []).filter(function (c) {
+                return hsId ? String(c.hs_id) === hsId : String(c.e_customer_id) === eId;
+              })[0];
+              if (r) { load(false); kit.openPanel(r); return; }
+              if (tries < 6) { setTimeout(lookUp, 2000); return; }
+              showDone();
+            }).catch(function () { if (ncForm === form) showDone(); });
+          })();
         },
       });
     }
