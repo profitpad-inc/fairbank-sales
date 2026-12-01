@@ -2547,7 +2547,13 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
   font-size: 13px; color: var(--muted); cursor: pointer;
 }
 .fcu-ed select.fcu-ph__label:focus { box-shadow: none; color: var(--text); text-decoration: underline; }
-.fcu-ed input.fcu-ph__label { flex: 0 0 120px; width: 120px; padding: 4px 8px; font-size: 13px; }
+/* Custom-label text box: the number box's padding and font, so both are
+   the same height, and 16px on phones so iOS does not zoom in on focus
+   (2026-12-01, on request; was 4px 8px at 13px). */
+.fcu-ed input.fcu-ph__label { flex: 0 0 120px; width: 120px; }
+@media (max-width: 767px) {
+  html .fcu-ed input.fcu-ph__label { font-size: 16px; }
+}
 /* Star sits right next to the trash (2026-11-27, on request). */
 .fcu-ph__btn + .fcu-ph__btn { margin-left: -6px; }
 /* Phones (2026-11-27, on request, as in the CRM): country, number, star
