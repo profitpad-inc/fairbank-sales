@@ -1603,7 +1603,12 @@
         delete h.branches[to];
         h.shipBranch = to;
       }
+      // Stay on the ship branch box: the redraw would otherwise put focus
+      // back in the selected line's qty (2026-12-01).
+      noRefocus = true;
       render();
+      var sb = root.querySelector('#fop-head [data-ship-row] [data-head="shipBranch"]');
+      if (sb) sb.focus({ preventScroll: true });
     }
 
     // An inventory tile picked: line r ships from that branch. When every
