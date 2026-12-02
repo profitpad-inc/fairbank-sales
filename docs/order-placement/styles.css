@@ -2779,11 +2779,21 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 .fus-bar .fop-alert { margin: 0; }
 .fus-saved { font-size: 13.5px; color: var(--success); }
 .fus-note { font-size: 12px; color: var(--muted); }
+/* Email signature box and its preview, and the HubSpot link under the form
+   (2026-12-02, on request). */
+.fus-field textarea.fus-code { display: block; min-height: 120px; resize: vertical; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.fus-preview { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
+.fus-preview__lbl { padding: 4px 10px; font-size: 11.5px; color: var(--muted); background: var(--surface-head); border-bottom: 1px solid var(--line); }
+.fus-preview__frame { display: block; width: 100%; height: 160px; border: 0; background: #fff; }
+.fus-foot { padding: 0 20px 16px; }
+.fus-hs { display: inline-flex; align-items: center; gap: 6px; color: var(--gold-lt); font-size: 14px; font-weight: 500; text-decoration: none; }
+.fus-hs:hover { text-decoration: underline; }
+.fus-hs svg { width: 15px; height: 15px; }
 .fus-pill-region { height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; border: 1px solid var(--border); background: var(--surface-head); color: var(--text); }
 @media (max-width: 767px) {
   .fus-regions { overflow-x: auto; }
   .fus-regions button { flex: 1 0 auto; }
-  .fus-form, .fus-bar { padding-left: 16px; padding-right: 16px; }
+  .fus-form, .fus-bar, .fus-foot { padding-left: 16px; padding-right: 16px; }
 }
 
 /* Customers panel: Bill to / Ship-tos links (2026-11-26, on request). Each

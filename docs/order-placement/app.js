@@ -7774,6 +7774,8 @@
     paperclip: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
     image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+    // Users panel "Open user in HubSpot" (2026-12-02).
+    externalLink: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -12177,7 +12179,19 @@
     { key: "e_user_all_territories", label: "All territories", multi: true },
     { key: "e_user_default_branch", label: "Default branch" },
     { key: "maximum_price_decrease", label: "Maximum price decrease" },
+    // Mobile phone and email signature (2026-12-02, on request): HubSpot
+    // user properties mobile_phone (send-quote puts it on the quote email
+    // as "M:") and email_signature_html (HTML, so the panel shows a
+    // preview under the box). type: a text box kind.
+    { key: "mobile_phone", label: "Mobile phone", type: "tel" },
+    { key: "email_signature_html", label: "Email signature (HTML)", textarea: true },
   ];
+  // The user's page in HubSpot's Users & Teams settings, by the user's
+  // internal user id (hs_internal_user_id), opened from the panel's foot on
+  // the Preferences tab's custom user properties (2026-12-02, URL from the
+  // user: .../users/user/105248741?tab=preferencesTab&subtab=customUserProperties).
+  var HS_USER_SETTINGS = "https://app.hubspot.com/settings/43793456/users/user/";
+  var HS_USER_TAB = "?tab=preferencesTab&subtab=customUserProperties";
   // Used only when HubSpot's definition of maximum_price_decrease could not
   // be read: the values order placement knows (MARKUP_FLOORS).
   var US_PRICE_FALLBACK = [
@@ -12538,12 +12552,22 @@
           opts.map(function (o) {
             return '<option value="' + esc(o.value) + '"' + (o.value === v ? " selected" : "") + ">" + esc(o.label) + "</option>";
           }).join("") + "</select>";
+      } else if (f.textarea) {
+        inner = '<textarea class="fop-input fus-code" id="' + id + '" data-field="' + f.key + '" rows="6" spellcheck="false">' + esc(v) + "</textarea>" +
+          '<div class="fus-preview"><div class="fus-preview__lbl">Preview</div>' +
+          '<iframe class="fus-preview__frame" data-preview="' + f.key + '" sandbox="" title="' + esc(f.label) + ' preview" srcdoc="' + esc(previewDoc(v)) + '"></iframe></div>';
       } else {
-        inner = '<input class="fop-input" id="' + id + '" data-field="' + f.key + '" value="' + esc(v) + '">';
+        inner = '<input class="fop-input" id="' + id + '" data-field="' + f.key + '"' + (f.type ? ' type="' + f.type + '"' : "") + ' value="' + esc(v) + '">';
       }
       return '<div class="fus-field' + (changed ? " fus-field--changed" : "") + '">' +
         '<label class="fcu-prop__lbl" id="' + id + '-l" for="' + id + '">' + esc(f.label) +
         (changed ? '<span class="fus-dot" title="Changed, not saved"></span>' : "") + "</label>" + inner + "</div>";
+    }
+    // The signature preview: a sandboxed iframe (no scripts, no same
+    // origin), so the HTML renders as an email would without touching the page.
+    function previewDoc(html) {
+      var body = String(html || "").trim() || '<span style="color:#8a94a6">No signature.</span>';
+      return '<!doctype html><meta charset="utf-8"><body style="margin:8px;font:14px Arial,sans-serif;color:#222">' + body + "</body>";
     }
 
     function paintPanel() {
@@ -12557,12 +12581,21 @@
         '<h2 class="fcu-panel__title">' + esc(u.name || u.email || "User") + "</h2></div>" +
         '<button type="button" class="fcu-panel__x" data-action="close" aria-label="Close">' + lucideIcon("x") + "</button></div>" +
         '<div class="fcu-panel__body fus-ro">' +
-        propRo("Eclipse ID", u.e_user_id) + propRo("Email", u.email) + propRo("HS owner ID", u.hs_owner_id) + propRo("HS user ID", u.hs_user_id) +
+        propRo("Eclipse ID", u.e_user_id) + propRo("Email", u.email) + // HS user ID is HubSpot's user id (hs_internal_user_id, the id in the
+        // user's settings URL), not hs_user_id, the users-object record id the
+        // update flow writes to (2026-12-02, on request: it showed the record id).
+        propRo("HS owner ID", u.hs_owner_id) + propRo("HS user ID", u.hs_internal_user_id) +
         propRo("Outlook sync", u.outlook_sync == null ? "" : u.outlook_sync ? "Yes" : "No") +
         propRo("Last login", display(u, "last_login")) +
         propRo("Logins, last 30 days", u.last_login == null ? "" : String(u.logins_30d || 0)) +
         "</div>" +
         '<form class="fus-form" data-cell="form" novalidate>' + US_FIELDS.map(fieldHtml).join("") + "</form>" +
+        // Link to the user in HubSpot (2026-12-02, on request), under the
+        // form and above the sticky Save bar.
+        (u.hs_internal_user_id
+          ? '<div class="fus-foot"><a class="fus-hs" href="' + HS_USER_SETTINGS + encodeURIComponent(u.hs_internal_user_id) + HS_USER_TAB +
+            '" target="_blank" rel="noopener">Open user in HubSpot' + lucideIcon("externalLink") + "</a></div>"
+          : "") +
         // Save, Undo and the renewal note show only while there are unsaved
         // changes, or while a save is running (2026-11-27, on request); the
         // bar itself hides when it has nothing to show.
@@ -12618,6 +12651,8 @@
       if (t.hasAttribute("data-field")) {
         f = US_FIELDS.filter(function (x) { return x.key === t.getAttribute("data-field"); })[0];
         st.draft[f.key] = f.multi ? t.value.split(";").map(function (x) { return x.trim(); }).filter(Boolean) : t.value;
+        var pv = f.textarea && panel.querySelector('[data-preview="' + f.key + '"]');
+        if (pv) pv.srcdoc = previewDoc(t.value);
       } else if (t.hasAttribute("data-multi")) {
         var key = t.getAttribute("data-multi");
         st.draft[key] = Array.prototype.map.call(panel.querySelectorAll('[data-multi="' + key + '"]:checked'), function (c) { return c.value; });
