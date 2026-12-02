@@ -12665,7 +12665,7 @@
   function exMonthKey(v) { return String(v || "").slice(0, 7); }
   function exMonthLabel(key, withYear) {
     var y = key.slice(0, 4), m = Number(key.slice(5, 7)) - 1;
-    return EX_MON[m] + (withYear ? " " + y : " " + y.slice(2));
+    return EX_MON[m] + (withYear ? " " + y : " '" + y.slice(2));
   }
   // The 13 calendar months the last-365-days window touches, oldest first.
   function exMonths(today) {
