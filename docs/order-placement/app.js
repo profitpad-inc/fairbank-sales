@@ -12793,9 +12793,11 @@
     if (many) h += '<div class="fex-tip__row fex-tip__total"><i></i><span>Total</span><b>' + esc(fmt(total)) + "</b><em></em></div>";
     if (opts.line) h += '<div class="fex-tip__row fex-tip__line"><i class="fex-key fex-l"></i><span>' + esc(opts.line.label) + "</span><b>" +
       esc(exMoney(opts.line.values[m])) + "</b>" + (many ? "<em></em>" : "") + "</div>";
-    // Frozen month (2026-12-01, on request): when its numbers were frozen.
-    var fz = opts.frozen && opts.frozen[m];
-    if (fz) h += '<div class="fex-tip__note">Frozen ' + esc(cuDate(fz, true)) + "</div>";
+    // Frozen month (2026-12-01, on request): when its numbers were frozen,
+    // to the hour ("Frozen Dec 1, 2026, 4 PM"; no minutes, on request).
+    var fz = opts.frozen && opts.frozen[m] ? new Date(opts.frozen[m]) : null;
+    if (fz && !isNaN(fz.getTime())) h += '<div class="fex-tip__note">Frozen ' +
+      esc(fz.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric" })) + "</div>";
     return h + "</div>";
   }
 
