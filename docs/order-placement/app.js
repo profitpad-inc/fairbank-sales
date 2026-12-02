@@ -11010,12 +11010,12 @@
         var r = (d.customers || []).filter(function (c) { return String(c.e_customer_id) === openId; })[0];
         // Not in HubSpot yet (or the user opened something else meanwhile):
         // straight to its orders list, the old behaviour, in this tab.
-        if (!r) { if (panel.hidden) window.location.replace(withActAs("../", { e_customer_id: openId })); return; }
+        if (!r) { if (panel.hidden) window.location.replace(withActAs("../", { e_customer_id: openId, direct: "1" })); return; }
         if (!panel.hidden) return;
         kit.openPanel(r);
         kit.openOrders(r);
       }).catch(function () {
-        if (panel.hidden) window.location.replace(withActAs("../", { e_customer_id: openId }));
+        if (panel.hidden) window.location.replace(withActAs("../", { e_customer_id: openId, direct: "1" }));
       });
     }
     // ?hs_customer_id= (+ orders, e_sorder_id): reopen what was open
@@ -12907,10 +12907,11 @@
     }
 
     // Frozen / Current toggle on the "$ ordered and billed by month" card
-    // (2026-12-01, on request; it moved there from the top toolbar and only
-    // drives that chart): its Ordered and Billed come from the frozen numbers
-    // (d.booked, d.billed) or today's (d.booked_current, d.billed_current). An
-    // older cached answer without the _current lists falls back to the frozen ones.
+    // (2026-12-01, on request; moved there from the top toolbar): that chart's
+    // Ordered and Billed and the Booked to bill tiles come from the frozen
+    // numbers (d.booked, d.billed, d.b2b) or today's (d.booked_current,
+    // d.billed_current, d.b2b_current). "Booked orders by month" stays frozen.
+    // An older cached answer without the _current lists falls back to the frozen ones.
     function pick(d, k) {
       return st.view === "current" && d[k + "_current"] ? d[k + "_current"] : d[k] || [];
     }
@@ -12924,7 +12925,8 @@
     function b2bHtml(d) {
       var list = [["this", "This month"], ["last", "Last month"]];
       return '<div class="fex-b2b">' + list.map(function (p) {
-        var r = (d.b2b || []).filter(function (x) { return x.period === p[0]; })[0] || {};
+        // Follows the ordered and billed card's Frozen / Current toggle (2026-12-01, on request).
+        var r = pick(d, "b2b").filter(function (x) { return x.period === p[0]; })[0] || {};
         var booked = exNum(r.booked), billed = exNum(r.billed);
         var ratio = billed ? booked / billed : null;
         return '<div class="fex-b2b__col"><h3>' + esc(p[1]) + (r.month ? ' <span class="fex-muted">' + esc(exMonthLabel(exMonthKey(r.month), true)) + "</span>" : "") + "</h3>" +
@@ -13171,9 +13173,36 @@
     return true;
   }
 
+  // Customer link (2026-12-01, on request): order-placement/?e_customer_id=<id>
+  // with nothing else (the HubSpot card's link) goes to the Customers page
+  // with that customer's panel and its orders open (customers/?open=<id>,
+  // which settles on ?hs_customer_id=<HubSpot id>&orders=1). ?e_user_id=
+  // (acting as a rep) is carried over. Not when framed, on a reload, or with
+  // any other param (products, an order, new_order, ...). &direct=1 is the
+  // Customers page's own fallback for a customer not in HubSpot: it stays
+  // here on the orders list, and the param comes off the URL.
+  function customerLinkRedirect() {
+    var params = readParams();
+    if (params.get("direct")) { setUrlParam("direct", null); return false; }
+    var id = String(params.get("e_customer_id") || "").trim();
+    if (!/^\d+$/.test(id) || fopEmbedded()) return false;
+    var extra = false;
+    params.forEach(function (v, k) { if (k !== "e_customer_id" && k !== "e_user_id") extra = true; });
+    if (extra) return false;
+    try {
+      var nav = performance.getEntriesByType("navigation")[0];
+      if (nav && nav.type === "reload") return false;
+    } catch (e) { /* no Navigation Timing: redirect */ }
+    var q = new URLSearchParams({ open: id });
+    if (params.get("e_user_id")) q.set("e_user_id", params.get("e_user_id"));
+    location.replace("customers/?" + q.toString());
+    return true;
+  }
+
   function boot() {
     var root = document.getElementById("app");
     var page = root.getAttribute("data-page");
+    if (!page && !root.getAttribute("data-layout") && customerLinkRedirect()) return;
     if (!page && !root.getAttribute("data-layout") && landingRedirect()) return;
     // Framed in the Customers orders panel: no sidebar, phone bar or
     // feedback note (CSS under html.fop-embed in styles.css).
