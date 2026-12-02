@@ -5545,6 +5545,7 @@
         '<div class="fop-table-wrap"><table class="fop-table"><thead><tr><th>Product</th><th>Description</th>' + (multi ? '<th class="fop-num">Br</th>' : "") +
         '<th class="fop-num">Qty</th><th class="fop-num">Ext</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
         confirmTotalHtml(t) +
+        stayForPrintHtml() +
         placeErrorHtml(state.placeError) +
         '<div class="fop-row fop-row--end">' +
         '<button class="fop-btn fop-btn--ghost" data-action="cancel-place"' + (state.placing ? " disabled" : "") + ">Back <span class=\"fop-key\">Esc</span></button>" +
@@ -5618,6 +5619,7 @@
         '<div class="fop-table-wrap"><table class="fop-table"><thead><tr><th>Product</th><th>Description</th>' + (multi ? '<th class="fop-num">Br</th>' : "") +
         '<th class="fop-num">Qty</th><th class="fop-num">Ext</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
         confirmTotalHtml(t) +
+        (convert ? stayForPrintHtml() : "") +
         placeErrorHtml(state.placeError) +
         '<div class="fop-row fop-row--end">' +
         '<button class="fop-btn fop-btn--ghost" data-action="cancel-place"' + (state.placing ? " disabled" : "") + ">Back <span class=\"fop-key\">Esc</span></button>" +
@@ -6510,6 +6512,24 @@
       return new Promise(function (resolve) { setTimeout(resolve, ms); });
     }
 
+    // Print Now runs place and invoice from this page; since 2026-12-02 the
+    // pick-up-now flow prints in the same run as the invoice (printer_id sent
+    // with action invoice), so the print no longer waits on the order
+    // reopening (S2744894.0002 was invoiced on 2026-11-19 with no print).
+    // Leaving before the invoice call is sent still leaves the order
+    // unprinted, so the dialog warns whenever Pick Up Now is picked, and the
+    // browser asks before the tab is closed or reloaded while `printBusy` is
+    // set (2026-12-01, on request): until the flow says the print was sent,
+    // or, on the older two-call path, until the print is settled.
+    var STAY_FOR_PRINT = "Stay on this page until it says the ticket was sent to the printer. Closing it, reloading it or going to another page before then can leave the order with nothing printed.";
+    var printBusy = false;
+    function stayForPrintHtml() {
+      return isPickUpNow() ? '<div class="fop-alert fop-alert--warning">' + esc(STAY_FOR_PRINT) + "</div>" : "";
+    }
+    window.addEventListener("beforeunload", function (e) {
+      if (printBusy) { e.preventDefault(); e.returnValue = ""; }
+    });
+
     // Print Now (Pick Up Now): place the order (create-order) or convert the
     // bid (update-bid) with status PickUpNow, wait 0.5 s, set it to Invoice
     // (pick-up-now, action invoice), reopen it with "now printing", then
@@ -6520,6 +6540,8 @@
       var printer = branchPrinters().filter(function (p) { return String(p[0]) === confirmPrinterId(); })[0];
       var ex = state.existing;
       var id = "";
+      var printing = false;
+      printBusy = true;
       state.placing = true;
       state.placeError = null;
       state.pickUpStep = mode === "convert" ? "Converting…" : "Placing…";
@@ -6536,12 +6558,25 @@
           state.pickUpStep = "Invoicing…";
           render();
           return wait(500)
-            .then(function () { return postJson(API.pickUpNow, { e_sorder_id: id, writer: user.e_user_id, action: "invoice" }); })
+            .then(function () { return postJson(API.pickUpNow, { e_sorder_id: id, writer: user.e_user_id, action: "invoice", printer_id: Number(printer[0]) }); })
             .then(function (inv) {
-              data.noticeText = "Order " + id + " updated, now printing on " + printer[1] + "…";
               data.hubspot_sync = inv.hubspot_sync;
+              // inv.print: the flow printed in this run ({ sent, error });
+              // none means an older flow, so the page prints as before.
+              var pr = inv.print || null;
+              if (pr && pr.sent) {
+                printBusy = false;
+                data.noticeText = "Order " + id + " invoiced and sent to " + printer[1] + ", waiting for Eclipse to show the print…";
+              } else if (pr) {
+                printBusy = false;
+                data.noticeText = "Order " + id + " invoiced, but the ticket did not print.";
+                data.warning = "Printing on " + printer[1] + " failed: " + (pr.error || "no reason given");
+              } else {
+                data.noticeText = "Order " + id + " updated, now printing on " + printer[1] + "… Stay on this page until it prints.";
+              }
               return reopenAfterSave(id, data).then(function () {
-                if (state.view === "order" && state.notice) printTicket(id, printer, state.notice);
+                if (pr && !pr.sent) return;
+                if (state.view === "order" && state.notice) { printing = true; printTicket(id, printer, state.notice, !!pr); }
               });
             }, function (err) {
               data.noticeText = "Order " + id + " is Pick Up Now, but it could not be invoiced, so nothing was printed.";
@@ -6553,6 +6588,8 @@
           state.placeError = placeErrorFrom(err);
         })
         .then(function () {
+          // printTicket clears printBusy itself once the print is settled.
+          if (!printing) printBusy = false;
           state.placing = false;
           state.pickUpStep = "";
           render();
@@ -6577,18 +6614,27 @@
     // "Printed … Ticket on printer …" entry shows, for up to 60 seconds.
     // The note on the order (`note`) says how it went; leaving the order
     // stops the watch.
-    function printTicket(id, printer, note) {
+    //
+    // `sent` (2026-12-02): the pick-up-now flow already printed in the
+    // invoice run, so only the watch runs. The print may already be in the
+    // log by then, so any "Printed …" entry on this generation counts (a
+    // generation that was only just invoiced has none from before).
+    function printTicket(id, printer, note, sent) {
       var here = function () { return state.notice === note; };
       var base = {};
       var start = 0;
+      // Every outcome below (printed, 60 s without it, print call failed)
+      // goes through tell(), which ends the leave warning; so does leaving
+      // the order, which ends the watch.
       function tell(text, warning) {
+        printBusy = false;
         if (!here()) return;
         note.text = text;
         note.warning = warning || "";
         render();
       }
       function poll() {
-        if (!here()) return;
+        if (!here()) { printBusy = false; return; }
         getJson(API.orderChangelog, { e_sorder_id: id })
           .then(function (log) {
             var now = printedKeys(log, id);
@@ -6601,7 +6647,8 @@
             }
           }, function () { return false; })
           .then(function (done) {
-            if (done || !here()) return;
+            if (done) return;
+            if (!here()) { printBusy = false; return; }
             if (Date.now() - start > 60000) {
               tell("Order " + id + " invoiced and sent to " + printer[1] + ".",
                 "Eclipse's change log has not shown the print after 60 seconds. Check the printer and the Change log.");
@@ -6609,6 +6656,11 @@
             }
             setTimeout(poll, 1000);
           });
+      }
+      if (sent) {
+        start = Date.now();
+        poll();
+        return;
       }
       getJson(API.orderChangelog, { e_sorder_id: id })
         .then(function (log) { base = printedKeys(log, id); }, function () {})
@@ -6811,6 +6863,8 @@
     // May the page leave the screen on show for this one?
     function navLeaveOk(to) {
       var t = navParts(to);
+      // Print Now still waiting on the ticket: ask first (2026-12-01).
+      if (printBusy && !window.confirm(STAY_FOR_PRINT + "\n\nLeave anyway?")) return false;
       if (sameOrderGen(t.id)) return true;   // another tab of the same order keeps its edits
       if (state.view === "order" && !state.existing && t.kind === "shipto") return true;   // Change ship-to keeps the lines
       if (state.view === "order" || (state.view === "shipto" && state.keepOrder)) return confirmLeave();
