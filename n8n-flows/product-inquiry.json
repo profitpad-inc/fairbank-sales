@@ -277,7 +277,7 @@
         "resource": "product",
         "pageSize": 50,
         "fieldsFilterMode": "selected",
-        "fieldsToInclude": "id,uoms,description",
+        "fieldsToInclude": "id,uoms,description,certificationCodes",
         "additionalOptions": {
           "id": "={{ $if($('Webhook').item.json.query.e_product_name.includes(\".\"), $('Webhook').item.json.query.e_product_name.replace(\".\", \"\"), \"\") }}",
           "keyword": "={{ $('Webhook').item.json.query.e_product_name }}"
@@ -324,7 +324,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={\n  \"e_products\": {{ $json.results.map(p => ({\n    \"e_product_id\": p.id,\n    \"description\": p.description,\n    \"uom\": p.uoms[0].uom?.toLowerCase(),\n  })).sort((a, b) => (a.description ?? \"\").localeCompare(b.description ?? \"\", undefined, { sensitivity: \"base\" })).toJsonString() }},\n  \"error_message\": {{ $json.error?.message?.replace(\"400 - \", \"\") ?? '\"\"' }}\n}",
+        "responseBody": "={\n  \"e_products\": {{ $json.results.map(p => ({\n    \"e_product_id\": p.id,\n    \"description\": p.description,\n    \"uom\": p.uoms[0].uom?.toLowerCase(),\n    \"cert_codes\": (p.certificationCodes ?? []).map(c => c.certificationCode).filter(Boolean),\n  })).sort((a, b) => (a.description ?? \"\").localeCompare(b.description ?? \"\", undefined, { sensitivity: \"base\" })).toJsonString() }},\n  \"error_message\": {{ $json.error?.message?.replace(\"400 - \", \"\") ?? '\"\"' }}\n}",
         "options": {
           "responseHeaders": {
             "entries": [

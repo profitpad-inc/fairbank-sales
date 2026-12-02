@@ -672,6 +672,7 @@
       cancelAsk: false,          // "Cancel this order?" dialog open
       cloneAsk: false,           // "Clone order" dialog open (cloneHtml)
       cloneError: "",            // the browser blocked the clone's new tab
+      certAsk: false,            // "Certification needed" popup open (certHtml), a place / bid click blocked by certReason()
       cancelLost: { reason: "", details: "", tried: false },   // the Cancel dialog's lost reason and details
       sidePanel: true,           // side layout only: stock / breaks box open
       detailsModal: null,        // details layout only: { r, comment } "Line details" dialog
@@ -1122,6 +1123,7 @@
       state.confirm = null;
       state.cancelAsk = false;
       state.cloneAsk = false;
+      state.certAsk = false;
       state.placeError = null;
       state.result = null;
       state.view = "order";
@@ -1157,6 +1159,7 @@
             l.description = hit ? (hit.description || "") : "";
             l.uom = hit ? (hit.uom || "") : "";
             l.notFound = !hit;
+            l.certCodes = hit ? certList(hit.cert_codes) : null;
             if (state.view === "order") refreshRow(r);
           });
         });
@@ -2062,6 +2065,7 @@
       if (!filledLines().length && !customLines().length) return "Add at least one product with a quantity.";
       var missing = state.lines.filter(function (l) { return l.productId && l.notFound; })[0];
       if (missing) return "Product " + missing.productId + " was not found. Fix or remove that line.";
+      if (certReason()) return certReason();
       if (seeInstructionReason()) return seeInstructionReason();
       if (deliCcReason()) return deliCcReason();
       if (mode === "update" || mode === "convert") {
@@ -2407,6 +2411,9 @@
         } else if (state.cloneAsk) {
           var clb = root.querySelector("[data-action=confirm-clone]");
           if (clb && !root.querySelector(".fop-modal").contains(document.activeElement)) clb.focus();
+        } else if (state.certAsk) {
+          var ctb = root.querySelector("[data-action=close-cert]");
+          if (ctb) ctb.focus();
         } else if (state.confirm) {
           // Phones and touch screens: no focus on open, since focusing the
           // order status dropdown popped its picker up straight away
@@ -3645,7 +3652,80 @@
       var autoLow = !line.priceOverride && a != null && m != null && a < m;
       var raised = (line.priceRaised || autoLow) && m != null
         ? '<span class="fop-warn-text fop-block">Price raised to the minimum, ' + (floorIsBreak(line) ? "the lowest quantity break" : floorText()) + " (" + unitMoney(m) + ")</span>" : "";
-      return esc(line.description || "") + err + raised + eclipseCommentsHtml(line);
+      return esc(line.description || "") + err + raised + certWarnHtml(line) + eclipseCommentsHtml(line);
+    }
+
+    // Product certifications (2026-12-02, on request): Eclipse refuses an
+    // order or a bid with a product whose certificationCodes (e.g. "LP") the
+    // bill-to does not hold in its productCertifications ("LP Certification
+    // Req'r for product 9793", create-order 400). The line warns as soon as
+    // the product is on it, and Place Order, Place as Bid, Update Bid and
+    // Convert to Order are blocked: a click opens the certHtml() popup
+    // (certReason() in placeBlockedReason()). Update Order (PO, notes) is not. cert_codes comes from the product search
+    // (fairbank-product-inquiry e_products) and the bill-to's from
+    // e-order-placement/customer; null (older flow, loaded order line) means
+    // unknown, so no warning.
+    function certList(v) {
+      return Array.isArray(v) ? v.map(function (c) { return String(c || "").trim().toUpperCase(); }).filter(Boolean) : null;
+    }
+    function missingCerts(line) {
+      var bt = state.customer && state.customer.bill_to;
+      var have = bt && certList(bt.cert_codes);
+      if (!line.certCodes || !line.certCodes.length || !have) return [];
+      return line.certCodes.filter(function (c) { return have.indexOf(c) < 0; });
+    }
+    function certWarnHtml(line) {
+      var miss = missingCerts(line);
+      if (!miss.length) return "";
+      var bt = state.customer.bill_to;
+      return '<span class="fop-warn-text fop-block">Needs ' + esc(miss.join(", ")) + " certification, which bill-to " +
+        esc(bt.e_customer_id) + " does not have in Eclipse, so it cannot be placed as an order or a bid. <b>Call the office</b> to have the " +
+        esc(miss.join(", ")) + " certification added to the customer.</span>";
+    }
+    // Lines whose product needs a certification the bill-to lacks:
+    // [{ productId, description, codes }], one per product.
+    function certProblems() {
+      var seen = {};
+      return state.lines.filter(function (l) {
+        if (!l.productId || seen[l.productId] || !missingCerts(l).length) return false;
+        seen[l.productId] = true;
+        return true;
+      }).map(function (l) { return { productId: l.productId, description: l.description || "", codes: missingCerts(l) }; });
+    }
+    function certReason() {
+      var p = certProblems();
+      if (!p.length) return "";
+      var codes = [];
+      p.forEach(function (x) { x.codes.forEach(function (c) { if (codes.indexOf(c) < 0) codes.push(c); }); });
+      return "The bill-to needs the " + codes.join(", ") + " certification for product" + (p.length === 1 ? " " : "s ") +
+        p.map(function (x) { return x.productId; }).join(", ") + ". Call the office to have it added.";
+    }
+    function closeCert() {
+      state.certAsk = false;
+      render();
+    }
+    function certHtml() {
+      var p = certProblems();
+      var bt = (state.customer && state.customer.bill_to) || {};
+      var codes = [];
+      p.forEach(function (x) { x.codes.forEach(function (c) { if (codes.indexOf(c) < 0) codes.push(c); }); });
+      return (
+        '<div class="fop-modal" role="dialog" aria-modal="true" aria-labelledby="fop-cert-title" aria-describedby="fop-cert-desc">' +
+        '<div class="fop-modal__box fop-modal__box--sm">' +
+        '<h2 class="fop-h2" id="fop-cert-title">Certification needed</h2>' +
+        '<div class="fop-cancel-desc fop-clone-desc" id="fop-cert-desc">' +
+        "<p>Bill-to <b>" + esc(bt.name || "") + (bt.e_customer_id ? " (" + esc(bt.e_customer_id) + ")" : "") + "</b> does not have the " +
+        esc(codes.join(", ")) + " certification in Eclipse, which " + (p.length === 1 ? "this product needs" : "these products need") + ":</p>" +
+        '<ul class="fop-clone-list">' + p.map(function (x) {
+          return "<li><b>" + esc(x.productId) + "</b> " + esc(x.description) + " (" + esc(x.codes.join(", ")) + ")</li>";
+        }).join("") + "</ul>" +
+        "<p>Eclipse will not take this as an order or a bid. <b>Call the office</b> to have the " + esc(codes.join(", ")) +
+        " certification added to the customer, or remove " + (p.length === 1 ? "that line" : "those lines") + ".</p>" +
+        "</div>" +
+        '<div class="fop-row fop-row--end">' +
+        '<button class="fop-btn" data-action="close-cert">OK <span class="fop-key fop-key--dark">Esc</span></button>' +
+        "</div></div></div>"
+      );
     }
 
     // A loaded line's Eclipse comments under its description, each on its
@@ -5319,6 +5399,7 @@
         (state.detailsModal ? detailsModalHtml() : "") +
         (state.cancelAsk ? cancelHtml() : "") +
         (state.cloneAsk ? cloneHtml() : "") +
+        (state.certAsk ? certHtml() : "") +
         (state.logModal ? changeLogHtml() : "") +
         (state.quoteModal ? quoteModalHtml() : "") +
         "</div>"
@@ -5957,6 +6038,7 @@
       line.orderUm = "";
       line.lookingUp = false;
       line.notFound = false;
+      line.certCodes = certList(product.cert_codes);
       line.priceOverride = false;
       line.keepPrice = false;
       line.price = null;
@@ -6237,6 +6319,12 @@
     function requestPlace(mode) {
       if (state.placing) return;
       var blocked = mode === "po" ? orderUpdateBlockedReason() : placeBlockedReason(mode);
+      // A certification mismatch opens a popup instead of flashing a field.
+      if (blocked && blocked === certReason()) {
+        state.certAsk = true;
+        render();
+        return;
+      }
       if (blocked) {
         flashBlockedField(blocked);
         return;
@@ -6520,8 +6608,10 @@
     // unprinted, so the dialog warns whenever Pick Up Now is picked, and the
     // browser asks before the tab is closed or reloaded while `printBusy` is
     // set (2026-12-01, on request): until the flow says the print was sent,
-    // or, on the older two-call path, until the print is settled.
-    var STAY_FOR_PRINT = "Stay on this page until it says the ticket was sent to the printer. Closing it, reloading it or going to another page before then can leave the order with nothing printed.";
+    // or, on the older two-call path, until the print is settled. Shortened
+    // on 2026-12-02, on request: with the print in the invoice run, the risk
+    // is only the few seconds before the invoice call is sent.
+    var STAY_FOR_PRINT = "Keep this page open a few seconds, until it says the ticket was sent to the printer.";
     var printBusy = false;
     function stayForPrintHtml() {
       return isPickUpNow() ? '<div class="fop-alert fop-alert--warning">' + esc(STAY_FOR_PRINT) + "</div>" : "";
@@ -6876,6 +6966,7 @@
       state.confirm = null;
       state.cancelAsk = false;
       state.cloneAsk = false;
+      state.certAsk = false;
       state.placeError = null;
       state.logModal = false;
       state.quoteModal = null;
@@ -6984,6 +7075,7 @@
       else if (state.logModal) closeChangeLog();
       else if (state.cancelAsk) closeCancel();
       else if (state.cloneAsk) closeClone();
+      else if (state.certAsk) closeCert();
       else if (state.customModal) closeCustomModal();
       else if (state.detailsModal) closeDetails(false);
       else if (state.confirm && !state.placing) { state.confirm = null; state.placeError = null; render(); }
@@ -7072,6 +7164,7 @@
         case "ask-clone": askClone(); break;
         case "close-clone": closeClone(); break;
         case "confirm-clone": confirmClone(); break;
+        case "close-cert": closeCert(); break;
         case "close-log": closeChangeLog(); break;
         case "add-log-note": addLogNote(); break;
         case "view-quote": openQuote(); break;
@@ -7195,6 +7288,7 @@
           if (line.productId && t.value.trim() !== line.productId) {
             line.productId = "";
             line.description = "";
+            line.certCodes = null;
             line.priceOverride = false;
             line.keepPrice = false;
             line.orig = null;
@@ -7459,6 +7553,13 @@
             cbtns[(ci + (e.shiftKey ? -1 : 1) + cbtns.length) % cbtns.length].focus();
           }
         }
+        return;
+      }
+
+      // Certification popup: Esc or Enter closes it; Tab stays on OK.
+      if (state.view === "order" && state.certAsk) {
+        if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); closeCert(); }
+        else if (e.key === "Tab") e.preventDefault();
         return;
       }
 
