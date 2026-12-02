@@ -83,6 +83,29 @@
   var HS_COMPANY = "https://app.hubspot.com/contacts/43793456/record/0-2/";
   var HS_DEAL = "https://app.hubspot.com/contacts/43793456/record/0-3/";
 
+  // Account application forms (GoSuppli, 2026-12-02, on request): one for a
+  // cash account without credit terms, one for a credit terms application.
+  // Only for a bill-to with no credit limit (noCreditLimit()): in the
+  // Customers panel's links once its customer data loads, and in a hover
+  // popup on the order page's Bill to card in place of credit available.
+  // No credit limit: no Eclipse / AR credit limit, or one of $0 or less.
+  function noCreditLimit(bt) {
+    var m = bt && bt.credit_limit;
+    return !m || m.value == null || !isFinite(m.value) || m.value <= 0;
+  }
+  var ACCOUNT_FORMS = [
+    ["Cash account form", "https://customer.gosuppli.com/fairbankequipment/credit_app/cash-account-activation-form"],
+    ["Credit application", "https://customer.gosuppli.com/fairbankequipment/credit_app/default-credit-app"],
+  ];
+  // The info icon after a dotted label that opens a popup (.fop-credit).
+  var INFO_ICON = '<svg class="fop-credit__icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
+    '<path d="M8 7.2v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg>';
+  function accountFormLinksHtml(cls) {
+    return ACCOUNT_FORMS.map(function (f) {
+      return '<a class="' + cls + '" target="_blank" rel="noopener" href="' + f[1] + '">' + f[0] + EXT_ICON + "</a>";
+    }).join("");
+  }
+
   // External-link icon (HubSpot's ExternalLink glyph), after every link that
   // opens in a new tab. Sized and coloured by .fop-ext in styles.css.
   var EXT_ICON = '<svg class="fop-ext" role="img" aria-label="Link opens in a new window" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" focusable="false">' +
@@ -2579,8 +2602,21 @@
     // shows a popup with credit available, credit limit and the AR terms
     // text ("NET 30 DAYS"). Any other terms, or no AR figure: just the
     // Eclipse defaultTerms (terms_code), no popup.
+    // No credit limit (2026-12-02, on request): the corner shows Terms (or
+    // "No credit limit" with no terms code) with the same dotted label and
+    // info icon as Credit available; hover / focus opens a popup with the
+    // account application form links (ACCOUNT_FORMS).
+    function acctFormsHtml(code) {
+      return '<div class="fop-party__corner fop-credit fop-acctforms" tabindex="0">' +
+        '<span class="fop-party__lbl2">' + (code ? "Terms" : "No credit limit") + INFO_ICON + "</span>" +
+        (code ? '<span class="fop-party__amt">' + esc(code) + "</span>" : "") +
+        '<div class="fop-credit__pop fop-acctforms__pop">' +
+        '<div class="fop-acctforms__note">No credit limit. Send the customer a form:</div>' +
+        '<div class="fop-acctforms__links">' + accountFormLinksHtml("fcu-link") + "</div></div></div>";
+    }
     function creditHtml(bt) {
       var code = String((bt && bt.terms_code) || "").trim();
+      if (bt && noCreditLimit(bt)) return acctFormsHtml(code);
       var avail = NET_TERMS.test(code) ? creditAmt(bt.credit_available) : "";
       if (!avail) {
         return code ? '<div class="fop-party__corner"><span class="fop-party__lbl2">Terms</span>' +
@@ -2594,9 +2630,7 @@
             '<span class="fop-credit__val">' + esc(r[1]) + "</span></div>";
         }).join("");
       return '<div class="fop-party__corner fop-credit" tabindex="0">' +
-        '<span class="fop-party__lbl2">Credit available' +
-        '<svg class="fop-credit__icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
-        '<path d="M8 7.2v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></span>' +
+        '<span class="fop-party__lbl2">Credit available' + INFO_ICON + "</span>" +
         '<span class="fop-party__amt">' + esc(avail) + "</span>" +
         '<div class="fop-credit__pop" role="tooltip">' + rows + "</div></div>";
     }
@@ -10184,6 +10218,37 @@
         });
       }, 250);
     }
+    // Fills the Terms row above Price class (2026-12-02, on request): the
+    // bill-to's terms_code; with no credit limit (noCreditLimit()) the row
+    // gets the dotted label and info icon and a hover / focus popover
+    // (.fcu-pc) with the account application form links. The customer load
+    // is the same cached call the orders pre-load makes, so it is shared,
+    // not repeated. A failed load shows "--" with no popover.
+    function loadAcctForms(r) {
+      if (!r.e_customer_id) return;
+      function paintTerms(bt) {
+        var row = panel.querySelector('[data-cell="terms"]');
+        if (!row) return;
+        var code = String((bt && bt.terms_code) || "").trim();
+        var noLimit = !!bt && noCreditLimit(bt);
+        row.className = "fcu-prop" + (noLimit ? " fcu-pc fcu-terms" : "");
+        if (noLimit) row.setAttribute("tabindex", "0"); else row.removeAttribute("tabindex");
+        row.innerHTML = '<div class="fcu-prop__lbl">' + (noLimit ? '<span class="fcu-terms__lbl">Terms' + INFO_ICON + "</span>" : "Terms") + "</div>" +
+          '<div class="fcu-prop__val">' + cell(code) + "</div>" +
+          (noLimit
+            ? '<div class="fcu-pc__pop" role="tooltip">No credit limit. Send the customer a form:' +
+              '<div class="fcu-terms__links">' + accountFormLinksHtml("fcu-link") + "</div></div>"
+            : "");
+      }
+      loadCustomerData(r.e_customer_id).then(function (d) {
+        if (kit.selected !== r) return;
+        var bt = d && d.bill_to;
+        paintTerms(bt);
+      }).catch(function () {
+        // Terms shows "--", no popover
+        if (kit.selected === r) paintTerms(null);
+      });
+    }
     function mailTabsHtml(r) {
       if (!r.hs_id) return "";
       function tab(key, label) {
@@ -10487,12 +10552,21 @@
         (r.hs_id ? editPropHtml("emails", r) : propHtml("Emails", "", cuEmailsHtml(cuParseEmails(r.email)))) +
         (r.hs_id ? editPropHtml("industry", r) : propHtml("Industry", r.industry)) +
         (r.hs_id ? editPropHtml("description", r) : propHtml("Description", "", editViewHtml("description", r))) +
+        // Terms right above Price class (2026-12-02, on request): the
+        // bill-to's Eclipse terms code, filled by loadAcctForms() once the
+        // customer data loads. No credit limit: hover / focus also opens a
+        // popover with the account form links. Needs an Eclipse id.
+        (hasId
+          ? '<div class="fcu-prop" data-cell="terms"><div class="fcu-prop__lbl">Terms</div>' +
+            '<div class="fcu-prop__val"><span class="fop-muted">…</span></div></div>'
+          : "") +
         // Price class: hover / focus shows a popover pointing at the Price
         // class change form (2026-11-26, on request: "when i hover over price
         // class, show a tooltip saying that i can submit this form to change
         // it"); same link as the one under the panel. Needs an Eclipse id.
         (hasId
-          ? '<div class="fcu-prop fcu-pc" tabindex="0"><div class="fcu-prop__lbl">Price class</div>' +
+          // Dotted label + info icon like Terms (2026-12-02, on request).
+          ? '<div class="fcu-prop fcu-pc fcu-terms" tabindex="0"><div class="fcu-prop__lbl"><span class="fcu-terms__lbl">Price class' + INFO_ICON + "</span></div>" +
             '<div class="fcu-prop__val">' + cell(r.price_class) + "</div>" +
             '<div class="fcu-pc__pop" role="tooltip">To change this customer\'s price class, submit the ' +
             '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(priceClassUrl(r)) + '">Price class change form' + EXT_ICON + "</a>.</div></div>"
@@ -10517,10 +10591,10 @@
           : "") +
         '<div data-cell="family"></div>' +
         "</div>" +
-        '<div class="fcu-panel__links">' +
-        (hasId ? '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(priceClassUrl(r)) + '">Price class change form' + EXT_ICON + "</a>" : "") +
-        (r.hs_id ? '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(HS_COMPANY + r.hs_id) + '">Open in HubSpot' + EXT_ICON + "</a>" : "") +
-        "</div>" +
+        // Links (2026-12-02, on request): only Open in HubSpot. The Price
+        // class change form and the account form links left; they are in the
+        // Price class and Terms popovers.
+        (r.hs_id ? '<div class="fcu-panel__links"><a class="fcu-link" target="_blank" rel="noopener" href="' + esc(HS_COMPANY + r.hs_id) + '">Open in HubSpot' + EXT_ICON + "</a></div>" : "") +
         // Created / Last updated footer (2026-11-27, on request: "show
         // created at and last modified at as gray at the bottom of the
         // panel", then "like this" with a ProfitPad CRM record card): a
@@ -10540,6 +10614,7 @@
       else if (r.hs_id && mailFresh(r)) mailPaintList(r);
       // Orders, then emails, in the background (2026-11-30).
       preload(r);
+      loadAcctForms(r);
       panel.querySelector('[data-action="close"]').focus({ preventScroll: true });
       // Industry labels (most HubSpot values are codes like FARMING).
       if (r.industry && !cuIndustries) {

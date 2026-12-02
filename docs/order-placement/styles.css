@@ -266,6 +266,22 @@ textarea.fop-notes { display: block; min-height: calc(2.1em + 18px); line-height
    grid column headers only. */
 .fop-party__lbl2 { font-size: 13px; font-weight: 500; color: var(--muted); }
 .fop-party__amt { font-family: 'Barlow Condensed', sans-serif; font-size: 20px; font-weight: 700; color: var(--white); line-height: 1.1; font-variant-numeric: tabular-nums; }
+/* No credit limit (2026-12-02, on request): the Bill to corner works like
+   Credit available (.fop-credit, below); its popup holds the cash account
+   and credit application form links. :focus-within keeps it open while a
+   link is tapped or tabbed to; ::before bridges the 8px gap so the pointer
+   can reach the links. */
+.fop-acctforms:focus-within .fop-credit__pop { display: block; }
+/* Two classes so it beats .fop-credit__pop's padding: 6px 0, which comes
+   later in this file. */
+.fop-acctforms .fop-acctforms__pop { padding: 12px 16px 14px; min-width: 240px; }
+.fop-acctforms__pop::before { content: ""; position: absolute; left: 0; right: 0; top: -9px; height: 9px; }
+.fop-acctforms__note {
+  margin-bottom: 10px;
+  font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--muted); white-space: nowrap;
+}
+.fop-acctforms__links { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.fop-acctforms__links .fcu-link { display: inline-flex; align-items: center; font-weight: 500; line-height: 1.3; }
 /* Credit available (2026-10-27, on request): hover, or focus (a tap on
    phones), opens a popup under it with credit available, credit limit and
    terms from the Eclipse AR inquiry. */
@@ -2493,8 +2509,14 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-pc__pop::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
 .fcu-pc:hover .fcu-pc__pop, .fcu-pc:focus-within .fcu-pc__pop { display: block; }
 .fcu-pc__pop .fcu-link { font-size: inherit; }
+/* Terms with no credit limit (2026-12-02, on request): dotted label with an
+   info icon, like Credit available on the order page; the popover lists the
+   account form links. */
+.fcu-terms { cursor: pointer; }
+.fcu-terms__lbl { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline dotted; text-underline-offset: 3px; }
+.fcu-terms:hover .fcu-terms__lbl, .fcu-terms:focus .fcu-terms__lbl { color: var(--text); }
+.fcu-terms__links { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .fcu-panel__links { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px 24px; border-top: 1px solid var(--line); }
-
 /* ── Editable properties (2026-11-27): Phones, Industry, Description,
    Project Harvest customer type. A pencil shows on hover / focus; the row
    is clickable. The pencil sits at the right end of the label line on all
