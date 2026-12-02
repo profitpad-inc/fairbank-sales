@@ -7785,6 +7785,14 @@
   // admin-user-update.json).
   var isAdmin = window.FbRail.isAdmin;
 
+  // The order-placement folder relative to this page: #app's data-base
+  // ("../" one folder down, "../order-placement/" on the root-level
+  // executive/ and harvest/ pages, moved there 2026-12-02 on request).
+  function opBase() {
+    var app = document.getElementById("app");
+    return (app && app.getAttribute("data-base")) || "";
+  }
+
   function lucideIcon(name) {
     return '<svg class="fop-rail__icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"' +
       ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + LUCIDE[name] + "</svg>";
@@ -10295,14 +10303,14 @@
         // A plain click opens it in the orders panel (openOrders()); a Cmd /
         // Ctrl / middle click still opens the full page in a new tab.
         (hasId
-          ? '<a class="fop-btn" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs("../", { e_customer_id: r.e_customer_id })) + '">' + lucideIcon("clipboardList") + "Orders</a>"
+          ? '<a class="fop-btn" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs(opBase() + "", { e_customer_id: r.e_customer_id })) + '">' + lucideIcon("clipboardList") + "Orders</a>"
           : '<button type="button" class="fop-btn" disabled title="This customer has no Eclipse id yet">' + lucideIcon("clipboardList") + "Orders</button>") +
         // New ship-to (2026-11-26, on request: "move the new shipto button to
         // below the orders button. only on billtos"; it left the framed
         // orders list). Opens the New ship-to form in the orders panel; a
         // Cmd / Ctrl / middle click opens the full page in a new tab.
         (hasId && cuIsBill(r)
-          ? '<a class="fop-btn fop-btn--ghost" data-action="new-ship-to" title="New ship-to (' + altKey("N") + ')" href="' + esc(withActAs("../new-customer/", { e_bill_to_id: r.e_customer_id })) + '">+ New ship-to</a>'
+          ? '<a class="fop-btn fop-btn--ghost" data-action="new-ship-to" title="New ship-to (' + altKey("N") + ')" href="' + esc(withActAs(opBase() + "new-customer/", { e_bill_to_id: r.e_customer_id })) + '">+ New ship-to</a>'
           : "") +
         "</div>" +
         // Details / Emails tabs (2026-11-30, on request): Details is the
@@ -10350,7 +10358,7 @@
         // request: "make clicking #orders open the orders thing"); same
         // data-action, so the panel's click handler covers it.
         propHtml("# Orders", String(r.deals || 0), hasId
-          ? '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs("../", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>"
+          ? '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs(opBase() + "", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>"
           : "") +
         '<div data-cell="family"></div>' +
         "</div>" +
@@ -10436,9 +10444,9 @@
       var shipto = what === "shipto";
       // orderId: an order to show in the frame instead of the list (a
       // refresh with ?e_sorder_id=); its back link still walks to the list.
-      var url = shipto ? withActAs("../new-customer/", { e_bill_to_id: r.e_customer_id })
-        : orderId ? withActAs("../", { e_sorder_id: orderId })
-        : withActAs("../", { e_customer_id: r.e_customer_id });
+      var url = shipto ? withActAs(opBase() + "new-customer/", { e_bill_to_id: r.e_customer_id })
+        : orderId ? withActAs(opBase() + "", { e_sorder_id: orderId })
+        : withActAs(opBase() + "", { e_customer_id: r.e_customer_id });
       var key = (shipto ? "shipto:" : "") + r.e_customer_id;
       ordersFrame.title = (shipto ? "New ship-to: " : "Orders: ") + (cuShortName(r.name) || r.e_customer_id);
       if (ordersFor !== key) {
@@ -10561,7 +10569,7 @@
         var key = String(f.e_customer_id);
         familyRows[key] = f;
         var place = [f.city, f.state].filter(Boolean).join(", ");
-        return '<li' + (extra > 0 && i >= FAMILY_SHOWN ? " hidden" : "") + '><a class="fcu-family__a" data-family="' + esc(key) + '" href="' + esc(withActAs("../customers/", { q: "." + key })) + '">' +
+        return '<li' + (extra > 0 && i >= FAMILY_SHOWN ? " hidden" : "") + '><a class="fcu-family__a" data-family="' + esc(key) + '" href="' + esc(withActAs(opBase() + "customers/", { q: "." + key })) + '">' +
           cuIdPill(f.e_customer_id) + '<span class="fcu-family__name">' + esc(cuShortName(f.name) || "Customer") + "</span>" +
           (place ? '<span class="fcu-family__place">' + esc(place) + "</span>" : "") + "</a></li>";
       }).join("") + "</ul>" +
@@ -10746,7 +10754,7 @@
       // Opens the New customer form in the right panel (2026-11-26, on
       // request); still a link, so a Cmd / Ctrl / middle click opens the
       // full page in a new tab.
-      '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs("../new-customer/")) + '">' + lucideIcon("plus") + "Create customer</a>" +
+      '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs(opBase() + "new-customer/")) + '">' + lucideIcon("plus") + "Create customer</a>" +
       "</header>" +
       '<div class="fcu-toolbar">' +
       '<label class="fcu-search">' + lucideIcon("search") +
@@ -11064,12 +11072,12 @@
         var r = (d.customers || []).filter(function (c) { return String(c.e_customer_id) === openId; })[0];
         // Not in HubSpot yet (or the user opened something else meanwhile):
         // straight to its orders list, the old behaviour, in this tab.
-        if (!r) { if (panel.hidden) window.location.replace(withActAs("../", { e_customer_id: openId, direct: "1" })); return; }
+        if (!r) { if (panel.hidden) window.location.replace(withActAs(opBase() + "", { e_customer_id: openId, direct: "1" })); return; }
         if (!panel.hidden) return;
         kit.openPanel(r);
         kit.openOrders(r);
       }).catch(function () {
-        if (panel.hidden) window.location.replace(withActAs("../", { e_customer_id: openId, direct: "1" }));
+        if (panel.hidden) window.location.replace(withActAs(opBase() + "", { e_customer_id: openId, direct: "1" }));
       });
     }
     // ?hs_customer_id= (+ orders, e_sorder_id): reopen what was open
@@ -11198,7 +11206,7 @@
       '<div class="fcu-title">' + lucideIcon("handshake") + '<h1>Orders</h1><span class="fcu-count" data-cell="count"></span></div>' +
       // New order: order placement's customer search (deals are made by
       // placing an order).
-      '<a class="fop-btn fcu-create" href="' + esc(withActAs("../")) + '">' + lucideIcon("plus") + "New order</a>" +
+      '<a class="fop-btn fcu-create" href="' + esc(withActAs(opBase() + "")) + '">' + lucideIcon("plus") + "New order</a>" +
       "</header>" +
       '<div class="fcu-toolbar">' +
       '<label class="fcu-search">' + lucideIcon("search") +
@@ -11444,7 +11452,7 @@
         var r = st.rows[Number(b.getAttribute("data-row"))];
         if (!r || !r.e_sorder_id) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) {
-          window.open(withActAs("../", { e_sorder_id: r.e_sorder_id }), "_blank", "noopener");
+          window.open(withActAs(opBase() + "", { e_sorder_id: r.e_sorder_id }), "_blank", "noopener");
           return;
         }
         openOrders(r);
@@ -11475,7 +11483,7 @@
       ordersFrame.title = r.e_sorder_id ? "Order " + r.e_sorder_id : "Orders: " + r.e_customer_id;
       if (ordersFor !== key) {
         ordersFor = key;
-        ordersFrame.src = withActAs("../", r.e_sorder_id ? { e_sorder_id: r.e_sorder_id } : { e_customer_id: r.e_customer_id });
+        ordersFrame.src = withActAs(opBase() + "", r.e_sorder_id ? { e_sorder_id: r.e_sorder_id } : { e_customer_id: r.e_customer_id });
       }
       ordersBox.hidden = false;
       navPush("orders");
@@ -12113,7 +12121,7 @@
         var r = shown[Number(b.getAttribute("data-row"))];
         if (!r || (!r.hs_id && !r.e_customer_id)) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) {
-          window.open(r.hs_id ? withActAs("../customers/", { hs_customer_id: r.hs_id }) : withActAs("../customers/", { open: r.e_customer_id }), "_blank", "noopener");
+          window.open(r.hs_id ? withActAs(opBase() + "customers/", { hs_customer_id: r.hs_id }) : withActAs(opBase() + "customers/", { open: r.e_customer_id }), "_blank", "noopener");
           return;
         }
         openCustomer(r);
@@ -12911,7 +12919,7 @@
     // the same list on the session token and answers 403 to anyone else.
     if (!window.FbRail.isExec(user)) {
       root.innerHTML = '<div class="fcu"><div class="fcu-empty-state"><strong>The Executive Dash is not available to you.</strong>' +
-        '<a class="fop-btn fop-btn--ghost fop-btn--sm" href="../">Back to order placement</a></div></div>';
+        '<a class="fop-btn fop-btn--ghost fop-btn--sm" href="' + esc(opBase()) + '">Back to order placement</a></div></div>';
       return;
     }
     var params = readParams();
@@ -12998,16 +13006,16 @@
       var bids = exChartSvg({
         title: label + "Bids by order month", seriesTitle: "# Bids", months: months,
         stacks: [
-          { label: "Converted to an order", cls: "fex-s1", values: byMonth(d.bids || [], gl, "converted") },
-          { label: "Never converted", cls: "fex-s2", values: byMonth(d.bids || [], gl, "never") },
+          { label: "Converted to an order", cls: "fex-navy", values: byMonth(d.bids || [], gl, "converted") },
+          { label: "Never converted", cls: "fex-grey", values: byMonth(d.bids || [], gl, "never") },
         ],
         line: { label: "Amount", values: byMonth(d.bids || [], gl, "amount") },
       });
       var booked = exChartSvg({
         title: "Booked " + label + "orders by month", seriesTitle: "# Booked orders", months: months,
         stacks: [
-          { label: "Converted from a bid", cls: "fex-s3", values: byMonth(d.booked || [], gl, "from_bid") },
-          { label: "Was never a bid", cls: "fex-s1", values: byMonth(d.booked || [], gl, "never_bid") },
+          { label: "Converted from a bid", cls: "fex-navy", values: byMonth(d.booked || [], gl, "from_bid") },
+          { label: "Was never a bid", cls: "fex-gold", values: byMonth(d.booked || [], gl, "never_bid") },
         ],
         line: { label: "Amount", values: byMonth(d.booked || [], gl, "amount") },
         frozen: frozenMap(d),
@@ -13019,10 +13027,10 @@
         '<div class="fex-pair">' +
         exCardHtml((gl === "ALL" ? "All bids" : gl + " bids") + " by order month",
           "Bids (quotes) by order date: count of bids that converted to an order or never did, and their amount." + glNote,
-          bids + exLegendHtml([{ cls: "fex-s1", label: "Converted to an order" }, { cls: "fex-s2", label: "Never converted" }, { cls: "fex-l", label: "Amount" }])) +
+          bids + exLegendHtml([{ cls: "fex-navy", label: "Converted to an order" }, { cls: "fex-grey", label: "Never converted" }, { cls: "fex-l", label: "Amount" }])) +
         exCardHtml("Booked " + (gl === "ALL" ? "" : gl + " ") + "orders by month",
           "Orders placed each month (anything past bid that isn't cancelled). \"Converted from a bid\" matches \"Converted to an order\" on the left." + glNote,
-          booked + exLegendHtml([{ cls: "fex-s3", label: "Converted from a bid" }, { cls: "fex-s1", label: "Was never a bid" }, { cls: "fex-l", label: "Amount" }])) +
+          booked + exLegendHtml([{ cls: "fex-navy", label: "Converted from a bid" }, { cls: "fex-gold", label: "Was never a bid" }, { cls: "fex-l", label: "Amount" }])) +
         "</div>";
     }
 
@@ -13100,8 +13108,8 @@
       // (2026-11-26, on request; was two half-width charts).
       var chart = exChartSvg({ title: "$ ordered and billed by month", months: months, money: true, grouped: true, width: 1280,
         stacks: [
-          { label: "Ordered", cls: "fex-s1", values: byMonth(pick(d, "booked"), "ALL", "amount") },
-          { label: "Billed", cls: "fex-s3", values: byMonth(pick(d, "billed"), null, "amount") },
+          { label: "Ordered", cls: "fex-navy", values: byMonth(pick(d, "booked"), "ALL", "amount") },
+          { label: "Billed", cls: "fex-blue", values: byMonth(pick(d, "billed"), null, "amount") },
         ], line: null, frozen: frozenMap(d, st.view === "current") });
       var views = [
         ["frozen", "Frozen", "Closed months as they were frozen on the 1st"],
@@ -13113,7 +13121,7 @@
         }).join("") + "</div></div>";
       return exCardHtml("$ ordered and billed by month",
         "Ordered: booked orders (open, invoiced or delivered) by order date. Billed: invoiced and delivered orders by ship date.",
-        toggle + chart + exLegendHtml([{ cls: "fex-s1", label: "Ordered" }, { cls: "fex-s3", label: "Billed" }]));
+        toggle + chart + exLegendHtml([{ cls: "fex-navy", label: "Ordered" }, { cls: "fex-blue", label: "Billed" }]));
     }
 
     function render() {
@@ -13223,7 +13231,7 @@
     if (ref && ref.origin === location.origin && !/^\/(index\.html)?$/.test(ref.pathname)) return false;
     var u = window.FB_USER || {};
     if (!(FbRail.isAdmin(u) && FbRail.isExec(u))) return false;
-    location.replace("executive/");
+    location.replace("../executive/");
     return true;
   }
 

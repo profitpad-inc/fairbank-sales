@@ -248,8 +248,10 @@
     var customers = link(base + "customers/");
     var deals = link(base + "orders/");
     var users = link(base + "users/");
-    var reports = link(base + "reports/");
-    var executive = link(base + "executive/");
+    // Project Harvest and Executive Dash live at the site root (/harvest/,
+    // /executive/; moved 2026-12-02, the old order-placement/ URLs redirect).
+    var reports = link(base + "../harvest/");
+    var executive = link(base + "../executive/");
     var outlook = link(base + "../outlook-integration/");
     var productLookup = link(base + "../product-lookup/");
     var opPage = current === "order-placement" || current === "new-customer";

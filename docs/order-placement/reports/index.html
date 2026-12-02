@@ -2,42 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <script src="../../auth.js"></script>
-  <script>
-    // Theme before first paint (no dark flash on a light page): the saved
-    // choice from the user menu toggle, else the system setting. See app.js.
-    (function () {
-      var t = null;
-      try { t = localStorage.getItem("fop-theme"); } catch (e) {}
-      if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", t);
-    })();
-  </script>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Fairbank | Reports</title>
-  <link rel="icon" href="../../favicon.png" type="image/png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=Lexend+Deca:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="../styles.css">
-  <script src="../rail.js"></script>
-  <script src="../dropdown.js"></script>
-  <script src="../app.js" defer></script>
+  <!-- Moved 2026-12-02 to /harvest/. Keeps the query and hash. -->
+  <script>location.replace("../../harvest/" + location.search + location.hash);</script>
+  <meta http-equiv="refresh" content="0; url=../../harvest/">
+  <link rel="canonical" href="https://sales.fairbankequipment.com/harvest/">
+  <title>Fairbank | Project Harvest</title>
 </head>
 <body>
-  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). -->
-  <script>window.FbRail && FbRail.mount({ current: "reports", base: "../" });</script>
-  <!--
-    Project Harvest reports (fairbank warehouse, through
-    e-order-placement/reports). Same app.js as order placement; it boots
-    into initReports() because of data-page. data-base points the sidebar
-    links one folder up.
-  -->
-  <main id="app" class="fop-app" data-page="reports" data-base="../">
-    <noscript>
-      <div class="fop-alert fop-alert--error">
-        This tool requires JavaScript. Enable JavaScript and reload the page.
-      </div>
-    </noscript>
-  </main>
+  <p>Project Harvest has moved to <a href="../../harvest/">sales.fairbankequipment.com/harvest</a>.</p>
 </body>
 </html>

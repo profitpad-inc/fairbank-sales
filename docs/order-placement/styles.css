@@ -3094,8 +3094,10 @@ select.fop-input.fdd-open { border-color: var(--gold); box-shadow: 0 0 0 2px rgb
 }
 
 /* ── Executive Dash (executive/, initExecutive() in app.js, 2026-11-26) ──
-   HubSpot dashboard 21234379 as plain SVG charts. Bars: gold = converted /
-   from a bid, steel = never converted, tint = never a bid; line = amount. */
+   HubSpot dashboard 21234379 as plain SVG charts. Fixed colours in both
+   themes (2026-12-02, on request): navy #003057 = converted to an order /
+   converted from a bid / ordered, grey #959595 = never converted, gold
+   #FFC803 = was never a bid, blue #1F6FB2 = billed and the amount line. */
 .fex-card { margin: 0 0 14px; padding: 12px 14px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .fex-card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--white); }
 .fex-card h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
@@ -3109,18 +3111,20 @@ select.fop-input.fdd-open { border-color: var(--gold); box-shadow: 0 0 0 2px rgb
 .fex-svg { display: block; width: 100%; height: auto; }
 line.fex-grid { stroke: var(--line); stroke-width: 1; }
 .fex-axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
-.fex-s1 { fill: var(--gold); }
-.fex-s2 { fill: var(--steel); }
-.fex-s3 { fill: var(--tint-label); }
-.fex-line { fill: none; stroke: var(--white); stroke-width: 2; }
-.fex-dot { fill: var(--white); }
+.fex-navy { fill: #003057; }
+.fex-grey { fill: #959595; }
+.fex-gold { fill: #FFC803; }
+.fex-blue { fill: #1F6FB2; }
+.fex-line { fill: none; stroke: #1F6FB2; stroke-width: 2; }
+.fex-dot { fill: #1F6FB2; }
 .fex-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .fex-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .fex-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-.fex-key.fex-s1 { background: var(--gold); }
-.fex-key.fex-s2 { background: var(--steel); }
-.fex-key.fex-s3 { background: var(--tint-label); }
-.fex-key.fex-l { height: 2px; background: var(--white); }
+.fex-key.fex-navy { background: #003057; }
+.fex-key.fex-grey { background: #959595; }
+.fex-key.fex-gold { background: #FFC803; }
+.fex-key.fex-blue { background: #1F6FB2; }
+.fex-key.fex-l { height: 2px; background: #1F6FB2; }
 /* Bid yield frame: one fixed height at every width, so switching owner
    groups (All has many rows, AG Plains few) never resizes the card
    (2026-11-27, on request). Short groups leave space under the Total row;
