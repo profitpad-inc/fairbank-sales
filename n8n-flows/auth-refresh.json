@@ -270,6 +270,161 @@
         2640,
         200
       ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Login record (2026-12-01, on request: \"record logins to this tool\"; the\n// user chose session renewals only, not fresh HubSpot sign-ins). Runs after\n// Respond, so the rep's renewal is already answered; a failure here (or in\n// Log login) never ends a session. No row when the renewal was refused.\nif ($input.first().json.statusCode !== 200) return [];\nconst c = $('Build session').first().json.claims || {};\nconst h = $('Webhook').first().json.headers || {};\nconst ip = String(h['x-forwarded-for'] || h['x-real-ip'] || '').split(',')[0].trim();\nreturn [{ json: {\n  event: 'renew',\n  e_user_id: String(c.e_user_id || ''),\n  hs_user_id: String(c.hs_user_id || ''),\n  hs_internal_user_id: String(c.sub || ''),\n  email: String(c.email || '').toLowerCase(),\n  name: String(c.name || ''),\n  auth_time: c.auth_time ? new Date(Number(c.auth_time) * 1000).toISOString() : null,\n  ip: ip.slice(0, 100),\n  user_agent: String(h['user-agent'] || '').slice(0, 500),\n} }];\n"
+      },
+      "id": "34eab71c-578a-44b2-8c1a-902dd0c6aa42",
+      "name": "Login row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        400
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "fairbank_sales_logins",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "event": "={{ $json.event }}",
+            "e_user_id": "={{ $json.e_user_id }}",
+            "hs_user_id": "={{ $json.hs_user_id }}",
+            "hs_internal_user_id": "={{ $json.hs_internal_user_id }}",
+            "email": "={{ $json.email }}",
+            "name": "={{ $json.name }}",
+            "auth_time": "={{ $json.auth_time }}",
+            "ip": "={{ $json.ip }}",
+            "user_agent": "={{ $json.user_agent }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "event",
+              "displayName": "event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "e_user_id",
+              "displayName": "e_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "hs_user_id",
+              "displayName": "hs_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "hs_internal_user_id",
+              "displayName": "hs_internal_user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "auth_time",
+              "displayName": "auth_time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ip",
+              "displayName": "ip",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "user_agent",
+              "displayName": "user_agent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "bfa6b68d-eb41-4d2b-a06b-e4c06304fdb5",
+      "name": "Log login",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2880,
+        400
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -409,6 +564,22 @@
         [
           {
             "node": "Respond",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Login row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Login row": {
+      "main": [
+        [
+          {
+            "node": "Log login",
             "type": "main",
             "index": 0
           }

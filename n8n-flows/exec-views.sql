@@ -124,6 +124,35 @@ CREATE INDEX IF NOT EXISTS exec_month_agg_month_idx ON exec_month_agg (month);
 -- Ever-a-Bid lookup in exec_refresh(): reads this small partial index instead of the whole e_sorders log.
 CREATE INDEX IF NOT EXISTS e_sorders_bid_order_idx ON e_sorders (split_part(e_sorder_id, '.', 1)) WHERE e_status = 'Bid';
 
+-- # Frozen months (2026-12-01, on request from Darrin via the user: "freeze the numbers at the 1st of the
+-- month"). Once a month is over, its exec_month_agg rows are copied here once and never change again;
+-- the webhook reads Booked and Billed (charts and the Last month booked-to-bill tile) for a frozen month
+-- from here. Bids and Bid yield stay live. Earlier states can't be rebuilt, so Jan 2025 to Nov 2026 were
+-- frozen with the data as of 2026-12-01 evening (user: "freeze jan 2025 to oct 2026 as well, with the
+-- current data"). Each later month is frozen by the first exec_refresh() (every 15 min) at or after
+-- 8:00 am US/Pacific on the 1st (user: "schedule the snapshots for 8am pst on the 1st of the month").
+CREATE TABLE IF NOT EXISTS exec_month_frozen (LIKE exec_month_agg INCLUDING DEFAULTS);
+ALTER TABLE exec_month_frozen ADD COLUMN IF NOT EXISTS frozen_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS exec_month_frozen_month_idx ON exec_month_frozen (month);
+
+-- From 8:00 am US/Pacific on the 1st, copies last month from exec_month_agg into exec_month_frozen, only if
+-- that month has no frozen rows yet. Returns the rows copied (0 when too early or already frozen).
+CREATE OR REPLACE FUNCTION exec_freeze_last_month() RETURNS INTEGER LANGUAGE plpgsql AS $fz$
+DECLARE pt TIMESTAMP := now() AT TIME ZONE 'America/Los_Angeles'; m DATE; n INTEGER;
+BEGIN
+  IF pt < date_trunc('month', pt) + interval '8 hours' THEN RETURN 0; END IF;
+  m := (date_trunc('month', pt) - interval '1 month')::date;
+  IF EXISTS (SELECT 1 FROM exec_month_frozen WHERE month = m) THEN RETURN 0; END IF;
+  INSERT INTO exec_month_frozen (kind, gl, owner_id, region, month, recent_date, n_bid_booked, n_bid_open,
+    n_booked_nobid, amt_bid, amt_bid_quote, amt_bid_booked, amt_booked, n_billed, amt_billed, refreshed_at, frozen_at)
+  SELECT kind, gl, owner_id, region, month, recent_date, n_bid_booked, n_bid_open,
+    n_booked_nobid, amt_bid, amt_bid_quote, amt_bid_booked, amt_booked, n_billed, amt_billed, refreshed_at, now()
+  FROM exec_month_agg WHERE month = m;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$fz$;
+
 -- work_mem for this function only: its joins and sorts fit in memory instead of temp files.
 CREATE OR REPLACE FUNCTION exec_refresh() RETURNS INTEGER LANGUAGE plpgsql SET work_mem = '64MB' AS $fn$
 DECLARE n INTEGER;
@@ -202,6 +231,8 @@ BEGIN
   GROUP BY 3, 4, 5, 6;
   -- Fresh statistics, so the webhook's plan fits the new rows.
   ANALYZE exec_month_agg;
+  -- Month-end freeze (2026-12-01): copies last month's rows into exec_month_frozen once.
+  PERFORM exec_freeze_last_month();
   RETURN n;
 END
 $fn$;

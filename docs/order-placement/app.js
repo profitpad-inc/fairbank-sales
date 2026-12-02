@@ -12094,6 +12094,9 @@
     { key: "maximum_price_decrease", label: "Maximum price decrease" },
     { key: "hs_owner_id", label: "HS owner ID" },
     { key: "outlook_sync", label: "Outlook sync" },
+    // Last login (2026-12-01, on request): the user's newest session renewal,
+    // from the fairbank_sales_logins table (admin users flow).
+    { key: "last_login", label: "Last login" },
   ];
   // Outlook sync (2026-11-27, on request): whether the user is in the Outlook
   // integration's users_to_sync list. That list is ours, not HubSpot's: the
@@ -12185,6 +12188,7 @@
     }
     function display(r, key) {
       var v = r[key];
+      if (key === "last_login") return cuDate(v, true);
       if (Array.isArray(v)) return v.map(function (x) { return optLabel(key, x); }).join(", ");
       return optLabel(key, v);
     }
@@ -12214,7 +12218,8 @@
       });
       var k = st.sort, sign = st.dir === "asc" ? 1 : -1;
       rows.sort(function (a, b) {
-        var x = display(a, k), y = display(b, k);
+        // Last login sorts on the ISO time, not the formatted text.
+        var x = k === "last_login" ? a.last_login || "" : display(a, k), y = k === "last_login" ? b.last_login || "" : display(b, k);
         // Blanks last either way.
         if (!x !== !y) return x ? -1 : 1;
         return sign * String(x).localeCompare(String(y), "en", { numeric: true, sensitivity: "base" });
@@ -12262,6 +12267,7 @@
         "<td>" + cell(display(r, "maximum_price_decrease")) + "</td>" +
         '<td class="fus-mono">' + cell(r.hs_owner_id) + "</td>" +
         "<td>" + cell(r.outlook_sync) + "</td>" +
+        '<td title="' + esc(r.logins_30d ? r.logins_30d + " in the last 30 days" : "") + '">' + cell(display(r, "last_login")) + "</td>" +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
     }
 
@@ -12282,7 +12288,7 @@
     }
 
     function render() {
-      cuPaintSortMenu(root, US_COLUMNS.map(function (c) { return { sort: c.key, label: c.label, kind: "text" }; }), st.sort, st.dir);
+      cuPaintSortMenu(root, US_COLUMNS.map(function (c) { return { sort: c.key, label: c.label, kind: c.key === "last_login" ? "date" : "text" }; }), st.sort, st.dir);
       var rows = visibleRows();
       var count = root.querySelector('[data-cell="count"]');
       count.textContent = st.loading || st.error ? "" :
@@ -12389,7 +12395,8 @@
       } else if ((b = t.closest("[data-sort]"))) {
         var s = b.getAttribute("data-sort");
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
-        else { st.sort = s; st.dir = "asc"; }
+        // Last login starts newest first.
+        else { st.sort = s; st.dir = s === "last_login" ? "desc" : "asc"; }
         render();
       } else if (t.closest('[data-action="retry"]')) {
         load();
@@ -12490,6 +12497,8 @@
         '<div class="fcu-panel__body fus-ro">' +
         propRo("Eclipse ID", u.e_user_id) + propRo("Email", u.email) + propRo("HS owner ID", u.hs_owner_id) + propRo("HS user ID", u.hs_user_id) +
         propRo("Outlook sync", u.outlook_sync == null ? "" : u.outlook_sync ? "Yes" : "No") +
+        propRo("Last login", display(u, "last_login")) +
+        propRo("Logins, last 30 days", u.last_login == null ? "" : String(u.logins_30d || 0)) +
         "</div>" +
         '<form class="fus-form" data-cell="form" novalidate>' + US_FIELDS.map(fieldHtml).join("") + "</form>" +
         // Save, Undo and the renewal note show only while there are unsaved
@@ -12784,6 +12793,9 @@
     if (many) h += '<div class="fex-tip__row fex-tip__total"><i></i><span>Total</span><b>' + esc(fmt(total)) + "</b><em></em></div>";
     if (opts.line) h += '<div class="fex-tip__row fex-tip__line"><i class="fex-key fex-l"></i><span>' + esc(opts.line.label) + "</span><b>" +
       esc(exMoney(opts.line.values[m])) + "</b>" + (many ? "<em></em>" : "") + "</div>";
+    // Frozen month (2026-12-01, on request): when its numbers were frozen.
+    var fz = opts.frozen && opts.frozen[m];
+    if (fz) h += '<div class="fex-tip__note">Frozen ' + esc(cuDate(fz, true)) + "</div>";
     return h + "</div>";
   }
 
@@ -12880,6 +12892,13 @@
       cuPaintOwners(root, st.owners, st.ownerId, "All deals");
     }
 
+    // Months whose Booked and Billed are frozen: { "2026-11": frozen_at }.
+    function frozenMap(d) {
+      var out = {};
+      ((d && d.frozen_months) || []).forEach(function (f) { if (f && f.month) out[exMonthKey(f.month)] = f.frozen_at; });
+      return out;
+    }
+
     function byMonth(rows, gl, field) {
       var out = {};
       rows.forEach(function (r) { if (!gl || r.gl === gl) out[exMonthKey(r.month)] = exNum(r[field]); });
@@ -12919,6 +12938,7 @@
           { label: "Was never a bid", cls: "fex-s1", values: byMonth(d.booked || [], gl, "never_bid") },
         ],
         line: { label: "Amount", values: byMonth(d.booked || [], gl, "amount") },
+        frozen: frozenMap(d),
       });
       var glNote = gl === "ALL" ? "" : " Orders with at least one " + gl + " line; the amount is the whole order.";
       return '<div class="fcu-toolbar"><div class="fcu-toggle frp-reports" role="group" aria-label="GL type">' +
@@ -13010,7 +13030,7 @@
         stacks: [
           { label: "Ordered", cls: "fex-s1", values: byMonth(d.booked || [], "ALL", "amount") },
           { label: "Billed", cls: "fex-s3", values: byMonth(d.billed || [], null, "amount") },
-        ], line: null });
+        ], line: null, frozen: frozenMap(d) });
       return exCardHtml("$ ordered and billed by month",
         "Ordered: booked orders (open, invoiced or delivered) by order date. Billed: invoiced and delivered orders by ship date.",
         chart + exLegendHtml([{ cls: "fex-s1", label: "Ordered" }, { cls: "fex-s3", label: "Billed" }]));

@@ -223,6 +223,28 @@
         }
       },
       "notes": "Branches only some Eclipse users (e_user_id) may use. Edit here and run setup again."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Session renewals of the sales site, one row each (2026-12-01, on request:\n-- \"record logins to this tool\"). Written by e-order-placement: session refresh,\n-- read by e-order-placement: admin users list. Safe to re-run: never drops anything.\nCREATE TABLE IF NOT EXISTS fairbank_sales_logins (\n  login_id            BIGSERIAL PRIMARY KEY,\n  logged_at           TIMESTAMPTZ NOT NULL DEFAULT now(),\n  event               TEXT NOT NULL DEFAULT 'renew',\n  e_user_id           TEXT,\n  hs_user_id          TEXT,\n  hs_internal_user_id TEXT,\n  email               TEXT,\n  name                TEXT,\n  auth_time           TIMESTAMPTZ,\n  ip                  TEXT,\n  user_agent          TEXT\n);\n\nCREATE INDEX IF NOT EXISTS fairbank_sales_logins_user_at ON fairbank_sales_logins (hs_user_id, logged_at DESC);\nCREATE INDEX IF NOT EXISTS fairbank_sales_logins_at ON fairbank_sales_logins (logged_at DESC);",
+        "options": {}
+      },
+      "id": "57158dd9-ffba-4494-9709-4b18528f1381",
+      "name": "fairbank_sales_logins table",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        224,
+        -448
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "notes": "Login log for the sales site (session renewals). Safe to re-run."
     }
   ],
   "connections": {
@@ -241,6 +263,11 @@
           },
           {
             "node": "upsert branch_users",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "fairbank_sales_logins table",
             "type": "main",
             "index": 0
           }
