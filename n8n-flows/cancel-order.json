@@ -338,7 +338,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// A change log comment on the cancelled generation: who cancelled it and\n// from where (2026-10-23, on request).\nconst writer = $('Validate').first().json.writer;\nconst comment = 'Cancelled by ' + writer + ' from the HubSpot Order Placement Webtool';\nreturn $('Check cancel').first().json.e_sorder_ids.map((id) => ({ json: { orderId: id, comment } }));\n"
+        "jsCode": "// Change log comments on the cancelled generation (2026-10-23, on request):\n// who cancelled it and from where, then (2026-12-02, on request) the lost\n// reason and the rep's message from the Cancel dialog. Two comments, so a\n// message Eclipse refuses never drops the \"Cancelled by\" entry.\nconst v = $('Validate').first().json;\nconst who = 'Cancelled by ' + v.writer + ' from the HubSpot Order Placement Webtool';\nconst why = v.writer + ': Cancel reason: ' + v.lostReason + '. ' + String(v.lostDetails || '').replace(/\\s+/g, ' ').trim();\nconst out = [];\nfor (const id of $('Check cancel').first().json.e_sorder_ids) {\n  out.push({ json: { orderId: id, comment: who } });\n  out.push({ json: { orderId: id, comment: why } });\n}\nreturn out;\n"
       },
       "id": "e418ec3b-5747-47b2-bee9-4738ea7ed66f",
       "name": "Emit changelog",
@@ -374,7 +374,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// A failed comment never fails the cancel (the status is saved); it is kept\n// here for troubleshooting. Check cancel goes on unchanged to the deal sync.\nconst ids = $('Check cancel').first().json.e_sorder_ids;\nconst errors = $input.all().map((it, i) => (it.json.error ? ids[i] + ': ' + it.json.error : '')).filter(Boolean);\nreturn [{ json: Object.assign({}, $('Check cancel').first().json, { changelog_error: errors.join('; ') }) }];\n"
+        "jsCode": "// A failed comment never fails the cancel (the status is saved); it is kept\n// here for troubleshooting. Check cancel goes on unchanged to the deal sync.\nconst sent = $('Emit changelog').all();\nconst errors = $input.all().map((it, i) => (it.json.error ? (sent[i] ? sent[i].json.orderId : '?') + ': ' + it.json.error : '')).filter(Boolean);\nreturn [{ json: Object.assign({}, $('Check cancel').first().json, { changelog_error: errors.join('; ') }) }];\n"
       },
       "id": "3b89654d-01b8-47c2-880a-32c5d15b007d",
       "name": "Check changelog",
