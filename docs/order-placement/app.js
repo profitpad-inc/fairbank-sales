@@ -12669,7 +12669,9 @@
       st.saving = true;
       st.saveError = "";
       paintPanel();
-      postJson(ADMIN_USER_UPDATE_API, { hs_user_id: u.hs_user_id, properties: ch }).then(function (d) {
+      // hs_internal_user_id is what the update matches on (HubSpot userId);
+      // the record id alone got "could not be found" (2026-12-02).
+      postJson(ADMIN_USER_UPDATE_API, { hs_user_id: u.hs_user_id, hs_internal_user_id: u.hs_internal_user_id, properties: ch }).then(function (d) {
         var back = (d && d.user) || {};
         Object.keys(ch).forEach(function (k) {
           var v = back[k] !== undefined ? back[k] : ch[k];
