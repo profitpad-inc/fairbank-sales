@@ -2095,9 +2095,9 @@
           return branchIdOf(g.ship_branch) === b && g.ship_date === s.shipDate && g.status === status;
         })[0];
         if (hit) {
-          return { branch: b, keys: ["shipDate", "requiredDate"], msg: "Eclipse keeps one " + (status === "Bid" ? "bid" : statusLabel(status)) +
-            " generation per branch and ship date, and " + hit.e_sorder_id + " already ships from branch " + b + " on " + dateText(s.shipDate) +
-            ", so the required date can't change to " + dateText(s.requiredDate) + " on its own. Change the ship date as well, or keep the required date." };
+          // Short on request (2026-12-02): the rep only needs what to do.
+          return { branch: b, keys: ["shipDate", "requiredDate"], msg: "To change the required date, you must also change the ship date" +
+            (orderBranches().length > 1 ? " for branch " + b : "") + "." };
         }
       }
       return null;
