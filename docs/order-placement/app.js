@@ -2060,6 +2060,49 @@
       return null;
     }
 
+    // Eclipse keeps one generation per ship branch, ship date and status (the
+    // required date does not count): it refuses a new generation that matches
+    // one the order already has, and merges two that come to match (tested
+    // 2026-12-02). Update Bid / Convert move lines to a new generation when a
+    // branch's required date changes (update-bid's Plan), so a new required
+    // date with the same ship date can't be saved. The message for the first
+    // branch where that would happen, else "". status: "Bid" for Update Bid,
+    // the picked order status for Convert (2026-12-02, on request; update-bid
+    // answers 409 with the same message). dupGeneration() also names the
+    // branch row, for flashBlockedField().
+    function dupGenerationReason(status) {
+      var d = dupGeneration(status);
+      return d ? d.msg : "";
+    }
+
+    function dupGeneration(status) {
+      var ex = state.existing;
+      if (!ex || !state.order || !status) return null;
+      var home = branchIdOf(ex.ship_branch);
+      var gens = (state.order.generations || []).filter(function (g) { return g.status !== "Cancel"; });
+      var bs = orderBranches();
+      for (var i = 0; i < bs.length; i++) {
+        var b = bs[i], s = shipOf(b);
+        if (!s.shipDate || !s.requiredDate) continue;
+        // The lines stay on the bid, or join another bid generation with that
+        // branch and required date: nothing new is created.
+        if (b === home && s.requiredDate === (ex.required_date || "")) continue;
+        if (gens.some(function (g) {
+          return g.status === "Bid" && String(g.generation_id) !== String(ex.generation_id) &&
+            branchIdOf(g.ship_branch) === b && g.required_date === s.requiredDate;
+        })) continue;
+        var hit = gens.filter(function (g) {
+          return branchIdOf(g.ship_branch) === b && g.ship_date === s.shipDate && g.status === status;
+        })[0];
+        if (hit) {
+          return { branch: b, keys: ["shipDate", "requiredDate"], msg: "Eclipse keeps one " + (status === "Bid" ? "bid" : statusLabel(status)) +
+            " generation per branch and ship date, and " + hit.e_sorder_id + " already ships from branch " + b + " on " + dateText(s.shipDate) +
+            ", so the required date can't change to " + dateText(s.requiredDate) + " on its own. Change the ship date as well, or keep the required date." };
+        }
+      }
+      return null;
+    }
+
     function placeBlockedReason(mode) {
       var h = state.header;
       if (!filledLines().length && !customLines().length) return "Add at least one product with a quantity.";
@@ -2078,6 +2121,7 @@
         if (shipProblem()) return shipProblem().msg;
         if (!user.e_user_id) return "Sign in again: no Eclipse user on this session.";
         if (mode === "convert") return null;
+        if (dupGenerationReason("Bid")) return dupGenerationReason("Bid");
         return bidChanges().any ? null : "No changes to save.";
       }
       if (state.existing) return "This order already exists.";
@@ -6292,7 +6336,8 @@
       var sp = shipProblem();
       var deli = deliCcRow();
       var see = seeInstructionRow();
-      var at = sp && blocked === sp.msg ? sp : deli != null && blocked === deliCcReason() ? { branch: deli, key: "shipVia" } :
+      var dup = dupGeneration("Bid");
+      var at = sp && blocked === sp.msg ? sp : dup && blocked === dup.msg ? dup : deli != null && blocked === deliCcReason() ? { branch: deli, key: "shipVia" } :
         see != null && blocked === seeInstructionReason() ? { branch: see, key: "shippingInstructions" } : null;
       if (at) {
         if (shipRows().length > 1) openShipTab(at.branch);
@@ -6815,6 +6860,13 @@
         var st = root.querySelector("#fop-confirm-status");
         flashField(st);
         if (st) st.focus();
+        return;
+      }
+      // Convert: the new generation gets the picked status, so check for a
+      // duplicate generation once it is known (dupGenerationReason()).
+      if (mode === "convert" && dupGenerationReason(h.orderStatus)) {
+        state.placeError = dupGenerationReason(h.orderStatus);
+        render();
         return;
       }
       // Pick Up Now needs a printer; blank flashes the printer box.
