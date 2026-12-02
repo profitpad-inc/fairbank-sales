@@ -12866,6 +12866,8 @@
       region: EX_REGIONS.some(function (r) { return r.key === params.get("region"); }) ? params.get("region") : "all",
       gl: EX_GLS.some(function (g) { return g.key === params.get("gl"); }) ? params.get("gl") : "ALL",
       group: EX_YIELD_GROUPS.some(function (g) { return g.key === params.get("yield"); }) ? params.get("yield") : "all",
+      // Frozen (default) or Current numbers for closed months (?view=current).
+      view: params.get("view") === "current" ? "current" : "frozen",
       owners: [], data: null, loading: false, error: "", req: 0,
     };
 
@@ -12879,6 +12881,10 @@
       cuOwnerSelectHtml("All deals") +
       '<div class="fcu-toggle" role="group" aria-label="Branch region">' +
       EX_REGIONS.map(function (r) { return '<button type="button" data-region="' + r.key + '">' + esc(r.label) + "</button>"; }).join("") +
+      "</div>" +
+      '<div class="fcu-toggle" role="group" aria-label="Closed months">' +
+      '<button type="button" data-view="frozen" title="Booked and Billed for closed months as they were frozen on the 1st">Frozen</button>' +
+      '<button type="button" data-view="current" title="Booked and Billed for closed months as they are today, with later invoices, conversions and cancels">Current</button>' +
       "</div></div>" +
       '<p class="frp-desc">Each generation of an order counts as its own order. A "Booked" order is one that is at least in the process of shipping. Amounts exclude non-revenue GL types.</p>' +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
@@ -12891,14 +12897,27 @@
       root.querySelectorAll("[data-region]").forEach(function (b) {
         b.setAttribute("aria-pressed", b.getAttribute("data-region") === st.region ? "true" : "false");
       });
+      root.querySelectorAll("[data-view]").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-view") === st.view ? "true" : "false");
+      });
       cuPaintOwners(root, st.owners, st.ownerId, "All deals");
     }
 
     // Months whose Booked and Billed are frozen: { "2026-11": frozen_at }.
+    // Empty in the Current view, so the popups don't say "Frozen".
     function frozenMap(d) {
       var out = {};
+      if (st.view === "current") return out;
       ((d && d.frozen_months) || []).forEach(function (f) { if (f && f.month) out[exMonthKey(f.month)] = f.frozen_at; });
       return out;
+    }
+
+    // Frozen / Current toggle (2026-12-01, on request): Booked, Billed and
+    // booked-to-bill come from the frozen numbers (d.booked, d.billed, d.b2b)
+    // or from today's (d.booked_current, ...). An older cached answer without
+    // the _current lists falls back to the frozen ones.
+    function pick(d, k) {
+      return st.view === "current" && d[k + "_current"] ? d[k + "_current"] : d[k] || [];
     }
 
     function byMonth(rows, gl, field) {
@@ -12910,7 +12929,7 @@
     function b2bHtml(d) {
       var list = [["this", "This month"], ["last", "Last month"]];
       return '<div class="fex-b2b">' + list.map(function (p) {
-        var r = (d.b2b || []).filter(function (x) { return x.period === p[0]; })[0] || {};
+        var r = pick(d, "b2b").filter(function (x) { return x.period === p[0]; })[0] || {};
         var booked = exNum(r.booked), billed = exNum(r.billed);
         var ratio = billed ? booked / billed : null;
         return '<div class="fex-b2b__col"><h3>' + esc(p[1]) + (r.month ? ' <span class="fex-muted">' + esc(exMonthLabel(exMonthKey(r.month), true)) + "</span>" : "") + "</h3>" +
@@ -12936,10 +12955,10 @@
       var booked = exChartSvg({
         title: "Booked " + label + "orders by month", seriesTitle: "# Booked orders", months: months,
         stacks: [
-          { label: "Converted from a bid", cls: "fex-s3", values: byMonth(d.booked || [], gl, "from_bid") },
-          { label: "Was never a bid", cls: "fex-s1", values: byMonth(d.booked || [], gl, "never_bid") },
+          { label: "Converted from a bid", cls: "fex-s3", values: byMonth(pick(d, "booked"), gl, "from_bid") },
+          { label: "Was never a bid", cls: "fex-s1", values: byMonth(pick(d, "booked"), gl, "never_bid") },
         ],
-        line: { label: "Amount", values: byMonth(d.booked || [], gl, "amount") },
+        line: { label: "Amount", values: byMonth(pick(d, "booked"), gl, "amount") },
         frozen: frozenMap(d),
       });
       var glNote = gl === "ALL" ? "" : " Orders with at least one " + gl + " line; the amount is the whole order.";
@@ -13030,8 +13049,8 @@
       // (2026-11-26, on request; was two half-width charts).
       var chart = exChartSvg({ title: "$ ordered and billed by month", months: months, money: true, grouped: true, width: 1280,
         stacks: [
-          { label: "Ordered", cls: "fex-s1", values: byMonth(d.booked || [], "ALL", "amount") },
-          { label: "Billed", cls: "fex-s3", values: byMonth(d.billed || [], null, "amount") },
+          { label: "Ordered", cls: "fex-s1", values: byMonth(pick(d, "booked"), "ALL", "amount") },
+          { label: "Billed", cls: "fex-s3", values: byMonth(pick(d, "billed"), null, "amount") },
         ], line: null, frozen: frozenMap(d) });
       return exCardHtml("$ ordered and billed by month",
         "Ordered: booked orders (open, invoiced or delivered) by order date. Billed: invoiced and delivered orders by ship date.",
@@ -13097,6 +13116,11 @@
         st.region = b.getAttribute("data-region");
         setUrlParam("region", st.region === "all" ? null : st.region);
         load();
+      } else if (b.hasAttribute("data-view")) {
+        // Both sets come in one answer, so switching is local (no reload).
+        st.view = b.getAttribute("data-view");
+        setUrlParam("view", st.view === "current" ? "current" : null);
+        render();
       } else if (b.hasAttribute("data-gl")) {
         st.gl = b.getAttribute("data-gl");
         setUrlParam("gl", st.gl === "ALL" ? null : st.gl);
