@@ -120,11 +120,91 @@
   function rawShipId(ex) {
     return String((ex && (ex.ship_to_id || ex.bill_to_id)) || "");
   }
+  // The tab's page (later on 2026-12-03, on request: "can this be in an
+  // editor where i can fold objects?"): a self-contained HTML page, no
+  // library, laid out like a code editor (later the same day, on request:
+  // "the headerish thing like this, and line numbers", with a VS Code
+  // screenshot): one row per line of the indented JSON with its line number,
+  // a fold arrow on every object and array (click the arrow or the number),
+  // and a sticky header naming the scopes the top line sits in. It opens
+  // with the top-level keys folded. Buttons: Expand all, Collapse all, Copy
+  // JSON (indented; its lines match the numbers). The data sits in a JSON script tag ("<" escaped) and is
+  // only ever written with textContent.
+  var RAW_JSON_VIEW_CSS =
+    "html,body{height:100%}body{margin:0;display:flex;flex-direction:column;font:13px/20px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#fff;color:#1f2328}" +
+    ".bar{flex:none;display:flex;gap:8px;align-items:center;padding:8px 12px;background:#f6f8fa;border-bottom:1px solid #d0d7de}" +
+    ".bar b{margin-right:auto;font-weight:600}" +
+    "button{font:inherit;padding:1px 10px;border:1px solid #d0d7de;border-radius:6px;background:#fff;color:inherit;cursor:pointer}" +
+    "#w{position:relative;flex:1;min-height:0}#t{height:100%;overflow:auto}" +
+    "#st{position:absolute;top:0;left:0;right:14px;z-index:2;overflow:hidden;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.2)}#st:empty{display:none}#st .l{cursor:pointer}#st .h{display:none}" +
+    ".l{display:flex;height:20px;white-space:pre;width:max-content;min-width:100%}.l:hover{background:#f6f8fa}" +
+    ".g{flex:none;width:6ch;padding-right:1ch;text-align:right;color:#8c959f;user-select:none;cursor:pointer}" +
+    ".f{flex:none;width:2ch;text-align:center;color:#8c959f;user-select:none;cursor:pointer}.l:not(.z) .h{display:none}" +
+    ".k{color:#0550ae}.s{color:#0a3069}.num{color:#953800}.b{color:#8250df}.n,.h{color:#6e7781}" +
+    "@media (prefers-color-scheme:dark){body,#st{background:#0d1117;color:#e6edf3}.bar{background:#161b22;border-color:#30363d}" +
+    "button{background:#21262d;border-color:#30363d}.l:hover{background:#161b22}#st{box-shadow:0 2px 4px rgba(0,0,0,.6)}" +
+    ".k{color:#79c0ff}.s{color:#a5d6ff}.num{color:#ffa657}.b{color:#d2a8ff}.n,.h{color:#8b949e}}";
+  // L: one entry per line of the indented JSON (d depth, p the line that
+  // opens its parent, k key; an opener also has o bracket, c its closing
+  // line, n child count, z folded). R: the rows. V: the lines now shown, in
+  // order (every row is 20px tall, so V[scrollTop / 20] is the top line).
+  var RAW_JSON_VIEW_JS =
+    "(function(){var data=JSON.parse(document.getElementById('d').textContent);" +
+    "var t=document.getElementById('t'),st=document.getElementById('st'),H=20,MAX=6,L=[],R=[],V=[],key='';" +
+    "function el(tag,c,x){var e=document.createElement(tag);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}" +
+    "function prim(v){if(v===null)return el('span','n','null');var y=typeof v;return el('span',y==='string'?'s':y==='number'?'num':'b',y==='string'?JSON.stringify(v):String(v));}" +
+    "function walk(k,v,d,p,last){var comma=last?'':',';var arr=Array.isArray(v);var keys=v&&typeof v==='object'?(arr?v:Object.keys(v)):null;" +
+    "if(!keys||!keys.length){L.push({d:d,p:p,k:k,v:v,e:keys?(arr?'[]':'{}'):null,t:comma});return;}" +
+    "var i=L.length;var o={d:d,p:p,k:k,o:arr?'[':'{',n:keys.length,a:arr,t:comma};L.push(o);" +
+    "for(var j=0;j<keys.length;j++)walk(arr?null:keys[j],arr?v[j]:v[keys[j]],d+1,i,j===keys.length-1);" +
+    "o.c=L.length;L.push({d:d,p:p,x:(arr?']':'}')+comma});}" +
+    "walk(null,data,0,-1,true);" +
+    "function content(o){var s=el('span','x');s.style.paddingLeft=(o.d*2)+'ch';" +
+    "if(o.k!=null){s.appendChild(el('span','k',JSON.stringify(o.k)));s.appendChild(document.createTextNode(': '));}" +
+    "if(o.x)s.appendChild(document.createTextNode(o.x));" +
+    "else if(o.o){s.appendChild(document.createTextNode(o.o));s.appendChild(el('span','h',' '+o.n+(o.a?(o.n===1?' item ':' items '):(o.n===1?' key ':' keys '))+(o.a?']':'}')+o.t));}" +
+    "else if(o.e)s.appendChild(document.createTextNode(o.e+o.t));" +
+    "else{s.appendChild(prim(o.v));s.appendChild(document.createTextNode(o.t));}return s;}" +
+    "function mk(i){var o=L[i];var r=el('div','l');r._i=i;r.appendChild(el('span','g',String(i+1)));r.appendChild(el('span','f',o.o?'\\u25be':''));r.appendChild(content(o));return r;}" +
+    "var frag=document.createDocumentFragment();for(var i=0;i<L.length;i++){R.push(mk(i));frag.appendChild(R[i]);}t.appendChild(frag);" +
+    "function mark(i,z){L[i].z=z;R[i].classList.toggle('z',z);R[i].children[1].textContent=z?'\\u25b8':'\\u25be';}" +
+    "function layout(){V=[];for(var i=0;i<L.length;i++){R[i].style.display='';V.push(i);var o=L[i];if(o.o&&o.z){for(var j=i+1;j<=o.c;j++)R[j].style.display='none';i=o.c;}}key='-';upd();}" +
+    "function all(z){for(var i=1;i<L.length;i++)if(L[i].o)mark(i,z);layout();}" +
+    "function anc(i){var a=[],p=L[i].p;while(p>0){a.unshift(p);p=L[p].p;}return a;}" +
+    // The sticky header: the openers of the scopes around the first line
+    // below it (the root brace left out), at most MAX, like an editor's
+    // sticky scroll. A click on one scrolls to it.
+    "function upd(){var top=Math.floor(t.scrollTop/H),n=0,a=[];" +
+    "for(var it=0;it<12;it++){var i=V[top+n];if(i==null){a=[];break;}a=anc(i).slice(0,MAX);if(a.length===n)break;n=a.length;}" +
+    "var k=a.join(',');if(k===key)return;key=k;st.textContent='';" +
+    "a.forEach(function(i,pos){var r=mk(i);r.children[1].textContent='';r.onclick=function(){t.scrollTop=Math.max(0,(V.indexOf(i)-pos)*H);};st.appendChild(r);});}" +
+    "t.addEventListener('scroll',upd);" +
+    "t.addEventListener('click',function(e){var c=e.target;if(!c.classList||!(c.classList.contains('g')||c.classList.contains('f')))return;" +
+    "var i=c.parentNode._i;if(L[i].o){mark(i,!L[i].z);layout();}});" +
+    "for(var q=1;q<L.length;q++)if(L[q].o&&L[q].d===1)mark(q,true);layout();" +
+    "document.getElementById('x').onclick=function(){all(false);};" +
+    "document.getElementById('c').onclick=function(){all(true);};" +
+    "document.getElementById('y').onclick=function(){var b=this;navigator.clipboard.writeText(JSON.stringify(data,null,2)).then(function(){b.textContent='Copied';},function(){b.textContent='Copy failed';});setTimeout(function(){b.textContent='Copy JSON';},1200);};" +
+    "})();";
+  function rawJsonViewHtml(title, data) {
+    return '<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + "</title><style>" + RAW_JSON_VIEW_CSS + "</style></head><body>" +
+      '<div class="bar"><b>' + esc(title) + '</b><button id="x" type="button">Expand all</button><button id="c" type="button">Collapse all</button><button id="y" type="button">Copy JSON</button></div>' +
+      '<div id="w"><div id="st"></div><div id="t"></div></div><script type="application/json" id="d">' + JSON.stringify(data).replace(/</g, "\\u003c") + "<\/script>" +
+      "<script>" + RAW_JSON_VIEW_JS + "<\/script></body></html>";
+  }
   function rawJsonShow(w, title, text) {
     var out = text;
-    try { out = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { /* not JSON: show it as it came */ }
+    var blob;
     try {
-      w.location.replace(URL.createObjectURL(new Blob([out], { type: "application/json" })));
+      var data = JSON.parse(text);
+      out = JSON.stringify(data, null, 2);
+      blob = new Blob([rawJsonViewHtml(title, data)], { type: "text/html;charset=utf-8" });
+    } catch (e) {
+      // not JSON: show it as it came
+      blob = new Blob([out], { type: "text/plain;charset=utf-8" });
+    }
+    try {
+      w.location.replace(URL.createObjectURL(blob));
     } catch (e) {
       try { w.document.title = title; w.document.body.innerHTML = "<pre></pre>"; w.document.body.firstChild.textContent = out; } catch (e2) { /* tab closed */ }
     }
@@ -150,6 +230,13 @@
           var v = d && d[k];
           if (v && Array.isArray(v.results) && v.results.length === 1) d[k] = v.results[0];
         });
+        // Shown as "sorder" (2026-12-03, on request); the flow still sends
+        // "order". Rebuilt key by key so it keeps its place.
+        if (d && typeof d === "object" && !Array.isArray(d) && "order" in d) {
+          var named = {};
+          Object.keys(d).forEach(function (k) { named[k === "order" ? "sorder" : k] = d[k]; });
+          d = named;
+        }
         text = JSON.stringify(d);
       } catch (e) { /* not JSON: show it as it came */ }
       rawJsonShow(w, title, text);
