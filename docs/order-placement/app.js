@@ -14366,6 +14366,17 @@
       sizeHead();
       paintMap();
     }
+    // The "Show all customers" button names the owner picked (2026-12-03, on
+    // request: "Show all of Dave's customers"), by first name.
+    function showAllLabel() {
+      if (st.ownerId === "none") return "Show all customers with no owner";
+      if (st.ownerId) {
+        var o = (st.owners || []).filter(function (x) { return String(x.id) === st.ownerId; })[0];
+        var first = o && String(o.name || "").trim().split(/\s+/)[0];
+        return first ? "Show all of " + first + "'s customers" : "Show all of this owner's customers";
+      }
+      return st.owner === "mine" ? "Show all of my customers" : "Show all customers";
+    }
     function renderSide() {
       var d = st.data;
       var say = cell("say"), totals = cell("totals"), links = cell("links");
@@ -14378,7 +14389,7 @@
         else frame.innerHTML = '<div class="fcu-empty-state">' + lucideIcon("route") + "<div>" +
           (st.points.length === 1 ? "Now pick where the drive ends." : "Pick where the drive starts: " + (GMAPS_JS_KEY ? "click the map, or type an address above." : "type an address above.")) +
           '</div><div class="fop-muted">Then every customer and prospect near the drive is listed here.</div>' +
-          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="show-all" title="List the customers for the owner picked above, without a drive">Show all customers</button></div>';
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="show-all" title="List the customers for the owner picked above, without a drive">' + esc(showAllLabel()) + "</button></div>";
         return;
       }
       var allMode = !!d.all;   // "Show all customers": no drive, so no stops, ticks or distances
@@ -14484,13 +14495,16 @@
         x.rows.forEach(function (r, j) { info[r.hs_id] = { n: x.n, first: j === 0, leg: legs && i > 0 ? legs[i - 1] : null, how: x.how, partial: x.partial }; });
       });
       // Once planned, the list follows the plan: ticked rows by stop number,
-      // an unticked row after the ticked one it followed.
+      // an unticked row after the ticked one it followed. Unticked rows from
+      // "not along the route" stay last, under their heading (2026-12-03, on
+      // request: with an optimized plan whose order differs from the drive's,
+      // they were put after stop 6 and stops 7 and 8 ended up below them).
       if (legs) {
         var lastN = 0;
         rows = rows.map(function (r, i) {
           var x = info[r.hs_id];
           if (x) lastN = x.n;
-          return { r: r, k: x ? x.n : lastN + 0.5, i: i };
+          return { r: r, k: x ? x.n : r.extra ? Infinity : lastN + 0.5, i: i };
         }).sort(function (a, b) { return a.k - b.k || a.i - b.i; }).map(function (o) { return o.r; });
       }
       if (allMode && !rows.length) {
@@ -14728,7 +14742,8 @@
           var isPicked = list.some(function (r) { return r.hs_id === st.picked; });
           var m = new AM({
             map: map, position: pos, zIndex: isPicked ? 20 : on ? 10 : 1, gmpClickable: true,
-            content: pinEl("fbz-pin fbz-pin--" + (!on ? "off" : cust ? "customer" : "prospect"), on ? numByKey[k] : ""),
+            // "Show all customers": the grey dot's size, still in its colour (2026-12-03, on request).
+            content: pinEl("fbz-pin fbz-pin--" + (!on ? "off" : cust ? "customer" : "prospect") + (d.all ? " fbz-pin--dot" : ""), on && !d.all ? numByKey[k] : ""),
             title: list.map(function (r) { return cuShortName(r.name) || r.name; }).join("\n") + (placeByKey[k] ? "" : d.all ? "\n(placed near its ZIP code's centre)" : "\n(placed near its ZIP code's centre until the drive is planned)"),
           });
           m.addEventListener("gmp-click", function () {
@@ -15121,6 +15136,7 @@
       if (!d.owners || !d.owners.length) return;
       st.owners = d.owners; st.ownersLoaded = true;
       paintWho();
+      if (!st.data && !st.loading) renderSide();   // the Show all button names the owner
     }).catch(function () { /* the drive's answer fills it */ });
 
     paintPoints();
