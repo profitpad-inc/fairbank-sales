@@ -2372,9 +2372,28 @@ body > .fop-feedback { margin-top: auto; }
 .fcu-title { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--white); }
 .fcu-title > svg { color: var(--muted); width: 20px; height: 20px; }
 .fcu-title h1 { margin: 0; font-size: 22px; font-weight: 600; color: var(--white); }
+/* Project Harvest: "Project " hides when the title would wrap (fitTitle(), app.js). */
+.frp-title--short .frp-title__pre { display: none; }
 .fcu-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* The title's text sits low in its box, so a count centred on the box reads
+   high; drop it to the middle of the title's letters (2026-12-02, on request). */
+.fcu-title > .fcu-count { position: relative; top: 2px; }
 .fcu-create { padding: 8px 16px; font-size: 15px; }
 .fcu-create svg { width: 16px; height: 16px; }
+/* Phones (2026-12-02, on request): Create / Add customer is a round +
+   button (Customers, Project Harvest); the label stays as aria-label. */
+@media (max-width: 767px) {
+  .fcu-create[data-action="create"] { flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 999px; }
+  .fcu-create[data-action="create"] svg { width: 20px; height: 20px; margin: 0; }
+  .fcu-create[data-action="create"] .fcu-create__lbl { display: none; }
+  /* Project Harvest: the + on the title's line, top right; no "Revenue
+     as of" line. */
+  .fcu-head:has(.frp-head-end) { flex-wrap: nowrap; }
+  .fcu-head:has(.frp-head-end) .fcu-title { flex: 1 1 0; }
+  .frp-head-end > [data-cell="fresh"] { display: none; }
+}
+/* Project Harvest: "Revenue as of" and Add customer, together on the right (2026-12-02). */
+.frp-head-end { display: flex; align-items: center; gap: 12px; margin-left: auto; }
 
 .fcu-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 12px; }
 .fcu-search {
@@ -2414,6 +2433,29 @@ select.fop-input.fcu-owner {
 select.fop-input.fcu-owner.fcu-owner--on { border-color: var(--gold); color: var(--text); }
 @media (max-width: 767px) {
   select.fop-input.fcu-owner { flex: 1 1 100%; max-width: none; height: 38px; font-size: 16px; }
+}
+/* Mine | All | Pick (2026-12-02, on request): Customers and Project
+   Harvest wrap the toggle and the owner picker in .fcu-who (cuWhoHtml()).
+   Desktop: no box of its own, layout as before. Phones: one segmented
+   control on one line, the picker its third part, pressed-looking once an
+   owner is picked. */
+.fcu-who { display: contents; }
+.fcu-who__sm { display: none; }
+@media (max-width: 767px) {
+  .fcu-who {
+    display: flex; flex: 1 1 100%; min-width: 0; padding: 2px; gap: 2px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head);
+  }
+  .fcu-who__lg { display: none; }
+  .fcu-who__sm { display: inline; }
+  .fcu-who .fcu-toggle { flex: none; padding: 0; border: 0; border-radius: 0; background: none; gap: 2px; }
+  .fcu-who .fcu-toggle button { flex: none; height: 34px; padding: 0 16px; font-size: 15px; }
+  .fcu-who select.fop-input.fcu-owner {
+    flex: 1 1 0; min-width: 0; max-width: none; height: 34px; padding-left: 12px;
+    border: 0; border-radius: 6px; background-color: transparent; box-shadow: none;
+    font-size: 16px; font-weight: 500; color: var(--muted); text-overflow: ellipsis;
+  }
+  .fcu-who select.fop-input.fcu-owner.fcu-owner--on { background-color: var(--card-bg); color: var(--white); box-shadow: 0 1px 2px var(--shadow); }
 }
 
 .fcu-warn { margin-bottom: 10px; font-size: 13px; color: var(--warning); }
@@ -2508,6 +2550,9 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 }
 .fcu-pc__pop::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
 .fcu-pc:hover .fcu-pc__pop, .fcu-pc:focus-within .fcu-pc__pop { display: block; }
+/* Closed by a click (2026-12-02): stays shut while hovered, until the mouse
+   leaves or the next click (see the customers panel's click handler). */
+.fcu-pc.fcu-pc--shut .fcu-pc__pop { display: none; }
 .fcu-pc__pop .fcu-link { font-size: inherit; }
 /* Terms with no credit limit (2026-12-02, on request): dotted label with an
    info icon, like Credit available on the order page; the popover lists the
@@ -2532,6 +2577,22 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-prop--edit:hover .fcu-prop__pen, .fcu-prop__pen:focus-visible { opacity: 1; }
 .fcu-prop__pen:hover { color: var(--text); background: var(--row-hover); }
 @media (hover: none) { .fcu-prop__pen { opacity: 1; } }
+/* Copy and Open in Google Maps buttons in the customer panel (2026-12-02):
+   shown on hover of their property or the title. */
+.fcu-copy {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; margin: -4px 0 -4px 4px;
+  vertical-align: middle; border: 0; border-radius: 4px; background: none; color: var(--muted);
+  cursor: pointer; opacity: 0; text-decoration: none;
+}
+.fcu-copy svg { width: 14px; height: 14px; }
+.fcu-prop:hover .fcu-copy, .fcu-panel__title:hover .fcu-copy, .fcu-copy:focus-visible, .fcu-copy--done { opacity: 1; }
+.fcu-copy:hover { color: var(--text); background: var(--row-hover); }
+.fcu-copy--done { color: var(--text); }
+/* Address: its buttons sit top right of the label line, like the pencil. */
+.fcu-prop--btns .fcu-prop__lbl { display: flex; align-items: center; gap: 6px; }
+.fcu-prop__btns { display: flex; gap: 2px; margin: -4px 0 -4px auto; }
+.fcu-prop__btns .fcu-copy { margin: 0; }
+@media (hover: none) { .fcu-copy { opacity: 1; } }
 .fcu-ed { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .fcu-ed .fop-input { width: 100%; box-sizing: border-box; font-size: 14px; }
 .fcu-ed__text { resize: vertical; min-height: 84px; font-family: inherit; line-height: 1.45; }
@@ -3021,6 +3082,11 @@ body.fop-frame-modal .fdl-drawer__x::after {
 /* ── Reports: Project Harvest (reports/, initReports() in app.js, 2026-11-26) ── */
 .frp-reports { flex-wrap: wrap; }
 .frp-reports__short { display: none; }
+/* Less space between the report switch and the search row (2026-12-02). */
+.frp-bar { margin-bottom: 0; }
+.frp-bar + .fcu-toolbar { margin-top: 8px; }
+/* Rows load 100 at a time; this sits under the last one (2026-12-02). */
+.frp-more { display: flex; justify-content: center; padding: 16px 0; }
 .frp-desc { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 /* Column header tooltip (app.js, initReports): fixed on <body> so the
    scrolling table frame does not clip it; sits just above the header. */

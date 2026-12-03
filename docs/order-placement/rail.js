@@ -79,6 +79,7 @@
     "hollim@fairbankequipment.com",     // Holli McCormick
     "brians@fairbankequipment.com",     // Brian Snyder (SNYBRI)
     "blaineh@fairbankequipment.com",    // Blaine Hutson
+    "natem@fairbankequipment.com",      // Nate Meile (MEINAT), added 2026-12-02
     "chris.becher@profitpad.com",       // Chris Becher (BECCHR)
     "ali.ismail@profitpad.com",         // Ali Ismail (ISMALI)
     "vitaly@profitpad.com",             // Vitaly Kan
@@ -106,7 +107,11 @@
     mail: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+    circlePlay: '<circle cx="12" cy="12" r="10"/><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/>',
   };
+
+  // The tutorial video (Loom), linked from the rail's bottom group.
+  var TUTORIAL_URL = "https://www.loom.com/share/ca0ee66a4e2c436696a2a30e279e2620";
 
   // The theme row's icons (shows the theme a click switches to).
   var SUN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>';
@@ -303,6 +308,9 @@
       "</div>" +
       '<div class="fop-rail__bottom">' +
       item("button", "panelLeftOpen", "Expand", 'type="button" data-side="toggle"') +
+      // Tutorial video (2026-12-02, on request): between Collapse and
+      // Settings, opens the Loom video in a new tab.
+      item("a", "circlePlay", "Tutorial Video", 'href="' + esc(TUTORIAL_URL) + '" target="_blank" rel="noopener"') +
       item("button", "settings", "Settings", 'type="button" data-side="settings" aria-haspopup="true" aria-expanded="false"') +
       "</div>";
 

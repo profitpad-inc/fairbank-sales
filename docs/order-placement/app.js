@@ -81,6 +81,8 @@
     inquiry: N8N + "fairbank-product-inquiry",
   };
   var HS_COMPANY = "https://app.hubspot.com/contacts/43793456/record/0-2/";
+  // Customer panel's Open in Google Maps (2026-12-02): + the address.
+  var GMAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
   var HS_DEAL = "https://app.hubspot.com/contacts/43793456/record/0-3/";
 
   // Account application forms (GoSuppli, 2026-12-02, on request): one for a
@@ -7963,6 +7965,10 @@
     image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
     // Users panel "Open user in HubSpot" (2026-12-02).
     externalLink: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    // Customer panel copy and Google Maps buttons (2026-12-02).
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    mapPin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -9231,6 +9237,29 @@
   function cuOwnerSelectHtml(blankLabel) {
     return '<select class="fop-input fcu-owner" data-cell="owner" aria-label="Owner"><option value="">' + esc(blankLabel || "Pick an owner") + "</option></select>";
   }
+  // My / All toggle and owner picker in one wrapper (2026-12-02, on request:
+  // "Mine|All|Pick v" on phones). Desktop: .fcu-who is display: contents,
+  // so the layout is as before. Phones: one segmented control, the picker
+  // its third part, labelled "Pick" until an owner is picked (cuPickLabel()).
+  // Customers and Project Harvest.
+  var CU_NARROW = window.matchMedia ? window.matchMedia("(max-width: 767px)") : null;
+  function cuWhoHtml() {
+    return '<div class="fcu-who"><div class="fcu-toggle" role="group" aria-label="Whose customers">' +
+      '<button type="button" data-owner="mine"><span class="fcu-who__lg">My customers</span><span class="fcu-who__sm">Mine</span></button>' +
+      '<button type="button" data-owner="all"><span class="fcu-who__lg">All customers</span><span class="fcu-who__sm">All</span></button></div>' +
+      cuOwnerSelectHtml() + "</div>";
+  }
+  function cuPickLabel(sel, blankLabel) {
+    return !blankLabel && CU_NARROW && CU_NARROW.matches && sel.closest(".fcu-who") ? "Pick" : (blankLabel || "Pick an owner");
+  }
+  // Crossing the phone width relabels the blank option in place.
+  if (CU_NARROW && CU_NARROW.addEventListener) {
+    CU_NARROW.addEventListener("change", function () {
+      document.querySelectorAll(".fcu-who select").forEach(function (sel) {
+        if (sel.options[0]) sel.options[0].textContent = cuPickLabel(sel);
+      });
+    });
+  }
   function cuPaintOwners(root, owners, ownerId, blankLabel) {
     var sel = root.querySelector('[data-cell="owner"]');
     if (!sel) return;
@@ -9240,7 +9269,7 @@
     if (ownerId && ownerId !== "none" && !list.some(function (o) { return o.id === ownerId; })) {
       list.unshift({ id: ownerId, name: "Owner " + ownerId });
     }
-    var html = '<option value="">' + esc(blankLabel || "Pick an owner") + '</option><option value="none">No owner</option>' +
+    var html = '<option value="">' + esc(cuPickLabel(sel, blankLabel)) + '</option><option value="none">No owner</option>' +
       list.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name) + "</option>"; }).join("");
     if (sel.getAttribute("data-html") !== html) { sel.innerHTML = html; sel.setAttribute("data-html", html); }
     sel.value = ownerId || "";
@@ -9656,11 +9685,16 @@
   }
   // As ProfitPad CRM's MultiValueTable: number left, label right in small
   // muted text, a "Primary" pill on the first when there are several.
-  function cuPhonesHtml(list) {
+  // Copy button (2026-12-02, on request): copies `text`; the customers
+  // panel's click handler does the copying (data-action="copy").
+  function cuCopyBtn(text, what) {
+    return '<button type="button" class="fcu-copy" data-action="copy" data-copy="' + esc(text) + '" title="Copy ' + esc(what) + '" aria-label="Copy ' + esc(what) + '">' + lucideIcon("copy") + "</button>";
+  }
+  function cuPhonesHtml(list, what) {
     if (!list.length) return '<span class="fcu-empty">--</span>';
     return '<table class="fcu-mv"><tbody>' + list.map(function (p, i) {
       return "<tr><td class=\"fcu-mv__value\"><span>" + esc(p.number) + "</span>" +
-        (i === 0 && list.length > 1 ? '<span class="fcu-mv__primary">Primary</span>' : "") + "</td>" +
+        (i === 0 && list.length > 1 ? '<span class="fcu-mv__primary">Primary</span>' : "") + cuCopyBtn(p.number, what || "phone") + "</td>" +
         '<td class="fcu-mv__label">' + esc(p.label) + "</td></tr>";
     }).join("") + "</tbody></table>";
   }
@@ -9690,7 +9724,7 @@
     }).filter(function (e) { return e && e.address; });
   }
   function cuEmailsHtml(list) {
-    return cuPhonesHtml(list.map(function (e) { return { number: e.address, label: e.label }; }));
+    return cuPhonesHtml(list.map(function (e) { return { number: e.address, label: e.label }; }), "email");
   }
   function cuNewEmailRow() { return { address: "", label: "", custom: false }; }
   // Labels are read-only (2026-12-01, on request: "let's just not allow
@@ -10122,6 +10156,24 @@
       return false;
     }
 
+    function cuCopy(b) {
+      var text = b.getAttribute("data-copy") || "";
+      function done(ok) {
+        b.innerHTML = lucideIcon(ok ? "check" : "x");
+        b.classList.add("fcu-copy--done");
+        b.setAttribute("title", ok ? "Copied" : "Could not copy");
+        clearTimeout(b._t);
+        b._t = setTimeout(function () {
+          b.innerHTML = lucideIcon("copy");
+          b.classList.remove("fcu-copy--done");
+          b.setAttribute("title", b.getAttribute("aria-label"));
+        }, 1200);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else done(false);
+    }
+
     function priceClassUrl(r) {
       var p = new URLSearchParams();
       p.set("hs_customer_id", r.hs_id || "");
@@ -10134,7 +10186,8 @@
     function headHtml(r) {
       return '<div class="fcu-panel__head"><div class="fcu-panel__titlewrap">' +
         '<div class="fcu-panel__pills">' + cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag) + "</div>" +
-        '<h2 class="fcu-panel__title">' + esc(cuShortName(r.name) || "Customer") + "</h2></div>" +
+        '<h2 class="fcu-panel__title">' + esc(cuShortName(r.name) || "Customer") +
+        (cuShortName(r.name) ? cuCopyBtn(cuShortName(r.name), "name") : "") + "</h2></div>" +
         '<button type="button" class="fcu-panel__x" data-action="close" aria-label="Close">' + lucideIcon("x") + "</button></div>";
     }
 
@@ -10541,7 +10594,15 @@
         // Order (2026-11-26, on request): the name is only in the header;
         // Bill to / Ship-tos sit last, above the links.
         propHtml("Owner", r.owner_name || (r.owner_id ? "Owner " + r.owner_id : "")) +
-        propHtml("Address", cuAddress(r)) +
+        // Copy and Open in Google Maps (2026-12-02, on request): Maps top
+        // right of the label line like the editable properties' pencil,
+        // copy right after the address like the phones and emails.
+        (cuAddress(r)
+          ? '<div class="fcu-prop fcu-prop--btns"><div class="fcu-prop__lbl">Address<span class="fcu-prop__btns">' +
+            '<a class="fcu-copy" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open in Google Maps" href="' +
+            esc(GMAPS_SEARCH + encodeURIComponent(cuAddress(r))) + '">' + lucideIcon("mapPin") + "</a>" +
+            '</span></div><div class="fcu-prop__val">' + esc(cuAddress(r)) + cuCopyBtn(cuAddress(r), "address") + "</div></div>"
+          : propHtml("Address", "")) +
         // Editable (2026-11-27, on request): Phones, Industry, Description
         // here and Project Harvest customer type below Price class; see
         // editPropHtml(). A record with no HubSpot id shows them read-only.
@@ -10872,6 +10933,23 @@
     panel.addEventListener("click", function (e) {
       var t = e.target;
       var b;
+      // Copy buttons (2026-12-02): before onEditClick, so a copy on Phones
+      // or Emails does not open the editor.
+      if ((b = t.closest('[data-action="copy"]'))) { cuCopy(b); return; }
+      // Terms / Price class popovers (2026-12-02, on request): a click
+      // toggles them. Open (from hover or an earlier click) → shut; shut →
+      // open. Links inside the popover work as before.
+      if ((b = t.closest(".fcu-pc")) && !t.closest(".fcu-pc__pop")) {
+        if (b._wasOpen) {
+          b.classList.add("fcu-pc--shut");
+          if (b.contains(document.activeElement)) document.activeElement.blur();
+        } else {
+          b.classList.remove("fcu-pc--shut");
+          b.focus({ preventScroll: true });
+        }
+        b._wasOpen = null;
+        return;
+      }
       if (onEditClick(e)) return;
       if ((b = t.closest('[data-action^="mail-"]'))) { onMailClick(b); return; }
       if (t.closest('[data-action="orders"]')) {
@@ -10903,6 +10981,23 @@
         e.preventDefault();
         openPanel(familyRows[b.getAttribute("data-family")]);
       }
+    });
+
+    // Whether a Terms / Price class popover was open before this press (the
+    // press itself focuses the row, which would open it): a mouse reads
+    // what shows now (hover); touch reads focus, since a tap sets both.
+    panel.addEventListener("pointerdown", function (e) {
+      var pc = e.target.closest(".fcu-pc");
+      if (!pc || e.target.closest(".fcu-pc__pop")) return;
+      var pop = pc.querySelector(".fcu-pc__pop");
+      pc._wasOpen = e.pointerType === "mouse"
+        ? !!pop && getComputedStyle(pop).display !== "none"
+        : pc.contains(document.activeElement) && !pc.classList.contains("fcu-pc--shut");
+    });
+    // A popover shut by a click opens on hover again once the mouse leaves.
+    panel.addEventListener("mouseout", function (e) {
+      var pc = e.target.closest(".fcu-pc");
+      if (pc && !pc.contains(e.relatedTarget)) pc.classList.remove("fcu-pc--shut");
     });
 
     document.addEventListener("keydown", function (e) {
@@ -10984,7 +11079,7 @@
       // Opens the New customer form in the right panel (2026-11-26, on
       // request); still a link, so a Cmd / Ctrl / middle click opens the
       // full page in a new tab.
-      '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs(opBase() + "new-customer/")) + '">' + lucideIcon("plus") + "Create customer</a>" +
+      '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs(opBase() + "new-customer/")) + '" title="Create customer" aria-label="Create customer">' + lucideIcon("plus") + '<span class="fcu-create__lbl">Create customer</span></a>' +
       "</header>" +
       '<div class="fcu-toolbar">' +
       '<label class="fcu-search">' + lucideIcon("search") +
@@ -10992,11 +11087,8 @@
       ' title="Searches name, domain and phone; .12345 finds an Eclipse customer id">' +
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear search" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
-      '<div class="fcu-toggle" role="group" aria-label="Whose customers">' +
-      // My customers first (2026-11-26, on request).
-      '<button type="button" data-owner="mine">My customers</button>' +
-      '<button type="button" data-owner="all">All customers</button></div>' +
-      cuOwnerSelectHtml() +
+      // My customers first (2026-11-26, on request); see cuWhoHtml().
+      cuWhoHtml() +
       "</div>" +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
       '<div class="fcu-frame" data-cell="frame"></div>' +
@@ -11854,6 +11946,10 @@
     { key: "equipment", label: "Equipment Prospects", short: "Equipment", desc: "Project Harvest type \"Equipment Prospect\" (set in HubSpot), by last year's revenue to date." },
     { key: "parts", label: "Parts Prospects", short: "Parts", desc: "Project Harvest type \"Parts Prospect\" (set in HubSpot), by last year's revenue to date." },
     { key: "top", label: "Top Customers", short: "Top", desc: "Customers by this year's revenue." },
+    // All Customers (2026-12-02, on request: "add a tab for all customers,
+    // to the right of top customers"): every account, with or without
+    // revenue, Top Customers' columns, biggest this year first.
+    { key: "all", label: "All Customers", short: "All", desc: "Every customer, sorted by this year's revenue." },
   ];
   // short: the button's label on phones (2026-11-27, on request: "on mobile
   // it should be New, Leaky, Equipment, Parts, Top"), so all five fit
@@ -11930,7 +12026,8 @@
     ]),
   };
   // HubSpot's sorts: the prospects sort on the segment's last year YTD.
-  var RP_DEFAULT_SORT = { top: ["ty_ytd", "desc"], leaky: ["variance_ly", "asc"], new: ["hs_created_at", "desc"], equipment: ["ly_ytd_equipment", "desc"], parts: ["ly_ytd_parts", "desc"] };
+  RP_COLUMNS.all = RP_COLUMNS.top;
+  var RP_DEFAULT_SORT = { top: ["ty_ytd", "desc"], all: ["ty_ytd", "desc"], leaky: ["variance_ly", "asc"], new: ["hs_created_at", "desc"], equipment: ["ly_ytd_equipment", "desc"], parts: ["ly_ytd_parts", "desc"] };
 
   function rpColumns(report) { return RP_COLUMNS[report] || RP_COLUMNS.top; }
   function rpIsNum(kind) { return kind === "money" || kind === "var" || kind === "num" || kind === "pct"; }
@@ -12039,10 +12136,16 @@
     root.innerHTML =
       '<div class="fcu fcu--full">' +
       '<header class="fcu-head">' +
-      '<div class="fcu-title">' + lucideIcon("chartColumn") + '<h1>Project Harvest</h1><span class="fcu-count" data-cell="count"></span></div>' +
-      '<span class="fcu-count" data-cell="fresh"></span>' +
+      // "Project " drops when the title would wrap (2026-12-02, on request):
+      // fitTitle() below hides it once "Harvest" falls to a second line.
+      '<div class="fcu-title">' + lucideIcon("chartColumn") + '<h1 class="frp-title"><span class="frp-title__pre">Project </span><span class="frp-title__main">Harvest</span></h1><span class="fcu-count" data-cell="count"></span></div>' +
+      // Add customer, top right (2026-12-02, on request): the Customers
+      // page's New customer form in the right panel (openCreate()); still a
+      // link, so a Cmd / Ctrl / middle click opens the full page in a new tab.
+      '<div class="frp-head-end"><span class="fcu-count" data-cell="fresh"></span>' +
+      '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs(opBase() + "new-customer/")) + '" title="Add customer" aria-label="Add customer">' + lucideIcon("plus") + '<span class="fcu-create__lbl">Add customer</span></a></div>' +
       "</header>" +
-      '<div class="fcu-toolbar">' +
+      '<div class="fcu-toolbar frp-bar">' +
       '<div class="fcu-toggle frp-reports" role="group" aria-label="Report">' +
       RP_REPORTS.map(function (x) { return '<button type="button" data-report="' + x.key + '" aria-label="' + esc(x.label) + '">' +
         '<span class="frp-reports__full">' + esc(x.label) + '</span><span class="frp-reports__short">' + esc(x.short) + "</span></button>"; }).join("") +
@@ -12052,16 +12155,26 @@
       '<input type="search" id="frp-q" placeholder="Filter customers" aria-label="Filter customers" autocomplete="off">' +
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
-      '<div class="fcu-toggle" role="group" aria-label="Whose customers">' +
-      '<button type="button" data-owner="mine">My customers</button>' +
-      '<button type="button" data-owner="all">All customers</button></div>' +
-      cuOwnerSelectHtml() +
+      cuWhoHtml() +
       "</div>" +
       '<p class="frp-desc" data-cell="desc"></p>' +
       '<div class="frp-totals" data-cell="totals"></div>' +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
       '<div class="fcu-frame" data-cell="frame"></div>' +
       "</div>";
+
+    // Hide "Project " when "Harvest" would sit on a second line; checked
+    // with the full title each time the header is resized.
+    var titleEl = root.querySelector(".frp-title");
+    function fitTitle() {
+      titleEl.classList.remove("frp-title--short");
+      var pre = titleEl.querySelector(".frp-title__pre");
+      var main = titleEl.querySelector(".frp-title__main");
+      if (main.offsetTop > pre.offsetTop + 2) titleEl.classList.add("frp-title--short");
+    }
+    fitTitle();
+    if (window.ResizeObserver) new ResizeObserver(fitTitle).observe(root.querySelector(".fcu-head"));
+    else window.addEventListener("resize", fitTitle);
 
     var qBox = root.querySelector("#frp-q");
     var clearBtn = root.querySelector('[data-action="clear"]');
@@ -12079,7 +12192,66 @@
         }
         return -1;
       },
+      // The Add customer form, same hooks as the Customers page.
+      reset: function () { var was = !!ncForm; ncForm = null; return was; },
+      busy: function () { return !!(ncForm && ncForm.dirty()); },
+      leave: function () { return leaveCreate(); },
+      closed: function (wasCreate, fromForm) {
+        if (!wasCreate && !fromForm) return false;
+        var cb = root.querySelector('[data-action="create"]');
+        if (cb) cb.focus({ preventScroll: true });
+        return true;
+      },
     });
+    var panel = kit.panel;
+
+    // ── Add customer in the panel (the Customers page's openCreate()) ──
+    // ncForm: the open form (initNewCustomer's { dirty }), null otherwise.
+    var ncForm = null;
+    function leaveCreate() {
+      if (!ncForm || !ncForm.dirty()) return true;
+      return window.confirm("Discard this new customer? What you typed is not saved.");
+    }
+    function openCreate() {
+      if (ncForm) { var f0 = panel.querySelector("#nc-name"); if (f0) f0.focus(); return; }
+      kit.closeOrders();
+      kit.selected = null;
+      root.querySelectorAll(".fcu-picked").forEach(function (el) { el.classList.remove("fcu-picked"); });
+      panel.innerHTML = '<div class="fcu-nc"></div>';
+      panel.classList.add("fcu-panel--wide");
+      panel.hidden = false;
+      document.body.classList.add("fcu-panel-open", "fcu-panel-wide");
+      kit.navPush("panel");
+      kit.syncUrl();
+      var form = ncForm = initNewCustomer(panel.firstChild, user, {
+        embedded: true,
+        onClose: function () { if (leaveCreate()) kit.closePanel(true); },
+        // The new customer's panel opens in place of the done view, looked
+        // up by hs_id, else the Eclipse id, up to 6 tries 2 s apart (HubSpot
+        // search lags a new company). The reports come from the warehouse,
+        // so the table is not reloaded: a new customer shows there only
+        // after the warehouse refresh.
+        onCreated: function (d, showDone) {
+          var hsId = d.hs_id ? String(d.hs_id) : "";
+          var eId = d.e_customer_id ? String(d.e_customer_id) : "";
+          if (!hsId && !eId) { showDone(); return; }
+          var q = hsId ? { hs_id: hsId } : { q: "." + eId };
+          var tries = 0;
+          (function lookUp() {
+            tries++;
+            getJson(CUSTOMERS_API, Object.assign({ owner: "all", e_user_id: user.e_user_id || "" }, q), LOAD_TIMEOUT_MS).then(function (res) {
+              if (ncForm !== form) return;
+              var c = (res.customers || []).filter(function (x) {
+                return hsId ? String(x.hs_id) === hsId : String(x.e_customer_id) === eId;
+              })[0];
+              if (c) { kit.openPanel(c); return; }
+              if (tries < 6) { setTimeout(lookUp, 2000); return; }
+              showDone();
+            }).catch(function () { if (ncForm === form) showDone(); });
+          })();
+        },
+      });
+    }
     // A report row's customer: the panel opens at once with the row's pills
     // and name, then fills in from e-order-placement/customers (by hs_id,
     // else by Eclipse id), the same record the Customers table has.
@@ -12104,6 +12276,12 @@
     // customers or one picked owner every row has the same owner. A sort on
     // Owner falls back to the report's default once the column is hidden.
     function showOwner() { return st.owner === "all" && !st.ownerId; }
+    // All Customers searches on the server, the same fields as the Customers
+    // page (2026-12-02, on request: "it should be doing the search the same
+    // way the regular customers tab does it"): name, domain and phone, and
+    // .12345 for an Eclipse customer id, over every account, not only the
+    // 2,000 rows loaded. The reports flow does it in SQL (Build).
+    function serverSearch() { return st.report === "all"; }
     function shownCols() {
       var list = rpColumns(st.report);
       return showOwner() ? list : list.filter(function (c) { return c.key !== "owner_name"; });
@@ -12134,11 +12312,13 @@
     // The rows the filter box leaves, sorted by the picked column.
     function visibleRows() {
       var q = st.q.toLowerCase();
-      var list = !q ? st.rows.slice() : st.rows.filter(function (r) {
+      var list = !q || serverSearch() ? st.rows.slice() : st.rows.filter(function (r) {
         return [r.name, r.e_customer_id, r.city, r.state, r.owner_name, r.ph_notes, r.ph_notes_parts, r.ph_notes_equipment].some(function (v) {
           return String(v || "").toLowerCase().indexOf(q) !== -1;
         });
       });
+      // All Customers comes sorted from the server, page by page.
+      if (serverSearch()) return list;
       var col = shownCols().filter(function (c) { return c.key === st.sort; })[0] || { kind: "text" };
       var dir = st.dir === "asc" ? 1 : -1;
       list.sort(function (a, b) {
@@ -12200,13 +12380,65 @@
     }
 
     var shown = [];
+    // 100 rows at a time (2026-12-02, on request): render() draws the first
+    // st.limit of shown, then a spinner row (.frp-more); when it scrolls
+    // into view (the frame on desktop, the page on phones) 100 more are
+    // drawn. A new report, owner, filter or sort starts again at 100. The
+    // other reports have all their rows loaded already; All Customers pages
+    // on the server instead (later on 2026-12-02, on request): the flow
+    // sends 100 rows sorted by the picked column (sort, dir) from an offset,
+    // and loadMore() fetches the next 100 when the spinner comes near, until
+    // every customer (totals.count) is loaded. Its search asks the server too.
+    var RP_PAGE = 100;
+    st.limit = RP_PAGE;
+    st.moreLoading = false;
+    st.moreError = false;
+    var pageSig = "";
+    var moreObs = window.IntersectionObserver ? new IntersectionObserver(function (entries) {
+      if (!entries.some(function (en) { return en.isIntersecting; })) return;
+      if (serverSearch()) { loadMore(); return; }
+      st.limit += RP_PAGE;
+      render();
+    }, { rootMargin: "600px 0px" }) : null;
+    // All Customers: more rows on the server than loaded.
+    function hasMore() {
+      var total = rpNum(st.totals.count);
+      return serverSearch() && !st.error && total != null && st.rows.length < total;
+    }
+    function loadMore() {
+      if (st.loading || st.moreLoading || !hasMore()) return;
+      var id = st.req;
+      st.moreLoading = true;
+      st.moreError = false;
+      getJson(REPORTS_API, reportQuery(st.rows.length), 30000).then(function (d) {
+        if (id !== st.req) return;
+        var seen = {};
+        st.rows.forEach(function (r) { if (r.hs_id) seen[r.hs_id] = true; });
+        var add = (d.rows || []).filter(function (r) { return !r.hs_id || !seen[r.hs_id]; });
+        st.rows = st.rows.concat(add);
+        // A page with nothing new (the data changed under us): stop here.
+        if (!add.length) st.totals.count = st.rows.length;
+      }).catch(function () {
+        if (id !== st.req) return;
+        st.moreError = true;
+      }).then(function () {
+        if (id !== st.req) return;
+        st.moreLoading = false;
+        render();
+      });
+    }
     function render() {
       var meta = RP_REPORTS.filter(function (x) { return x.key === st.report; })[0];
       fixSort();
+      var sig = [st.report, st.owner, st.ownerId, st.q, st.sort, st.dir, st.rows.length].join("|");
+      if (sig !== pageSig) { pageSig = sig; st.limit = RP_PAGE; }
       var cols = shownCols();
       cuPaintSortMenu(root, cols.map(function (c) { return { sort: c.key, label: c.label, kind: rpIsNum(c.kind) ? "num" : c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
       paintToggles();
       root.querySelector('[data-cell="desc"]').textContent = meta.desc;
+      qBox.placeholder = serverSearch() ? "Search customers" : "Filter customers";
+      qBox.setAttribute("aria-label", qBox.placeholder);
+      qBox.title = serverSearch() ? "Searches name, domain and phone; .12345 finds an Eclipse customer id" : "";
       var total = rpNum(st.totals.count);
       root.querySelector('[data-cell="count"]').textContent = total == null ? "" : total.toLocaleString("en-US") + (total === 1 ? " customer" : " customers");
       root.querySelector('[data-cell="fresh"]').textContent = st.refreshedAt ? "Revenue as of " + cuDate(st.refreshedAt, true) : "";
@@ -12226,10 +12458,16 @@
       warn.hidden = !warnings.length;
       warn.textContent = warnings.join(" ");
       shown = visibleRows();
+      var page = moreObs && !serverSearch() ? shown.slice(0, st.limit) : shown;
       var html = "";
-      if (shown.length) {
-        html = cuIsPhone() ? cuCardsHtml(shown.map(cardItem))
-          : '<table class="fcu-grid"><thead>' + headHtml(cols) + "</thead><tbody>" + shown.map(function (r, i) { return rowHtml(cols, r, i); }).join("") + "</tbody></table>";
+      if (page.length) {
+        html = cuIsPhone() ? cuCardsHtml(page.map(cardItem))
+          : '<table class="fcu-grid"><thead>' + headHtml(cols) + "</thead><tbody>" + page.map(function (r, i) { return rowHtml(cols, r, i); }).join("") + "</tbody></table>";
+      }
+      if (serverSearch() ? hasMore() && page.length : page.length < shown.length) {
+        html += st.moreError
+          ? '<div class="frp-more"><button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="more">Could not load more. Retry</button></div>'
+          : '<div class="frp-more" data-cell="more"><div class="fop-spinner"></div></div>';
       }
       if (st.error) {
         html += '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
@@ -12239,9 +12477,15 @@
       } else if (!shown.length) {
         html += '<div class="fcu-empty-state"><strong>' +
           (st.q ? "No customers match “" + esc(st.q) + "”" : st.ownerId ? "No customers for this owner" : st.owner === "mine" ? "None of your customers are in this report" : "No customers in this report") +
-          "</strong>" + (st.q || st.ownerId ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
+          "</strong>" + (st.q && serverSearch() ? '<span class="fop-muted">The search looks at name, domain and phone. Type .12345 for an Eclipse customer id.</span>' : "") +
+          (st.q || st.ownerId ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
       }
       frame.innerHTML = html;
+      if (moreObs) {
+        moreObs.disconnect();
+        var more = frame.querySelector('[data-cell="more"]');
+        if (more) moreObs.observe(more);
+      }
     }
 
     function apply(d) {
@@ -12255,13 +12499,27 @@
 
     // The last answer for these filters shows at once (viewCacheGet), then the
     // fresh one replaces it; a failed refresh keeps the cached rows on screen.
+    // The flow's query; All Customers adds its search, sort and page offset.
+    function reportQuery(offset) {
+      var q = { report: st.report, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      if (serverSearch()) {
+        if (st.q) q.q = st.q;
+        q.sort = st.sort;
+        q.dir = st.dir;
+        if (offset) q.offset = offset;
+      }
+      return q;
+    }
     function load() {
       var id = ++st.req;
-      var q = { report: st.report, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      fixSort();
+      var q = reportQuery(0);
       var key = viewCacheKey("reports", q);
       var cached = viewCacheGet(key);
       st.loading = true;
       st.error = "";
+      st.moreLoading = false;
+      st.moreError = false;
       if (cached) apply(cached);
       else { st.rows = []; st.totals = {}; st.rowLimit = null; }
       frame.scrollTop = 0;
@@ -12281,29 +12539,33 @@
       });
     }
 
-    var filterSoon = debounce(function () {
+    // The other reports filter their loaded rows on the page; All Customers
+    // asks the server (refilter()), so 350 ms like the Customers search.
+    function refilter() { if (serverSearch()) load(); else render(); }
+    function typed() {
       var q = qBox.value.trim();
       if (q === st.q) return;
       st.q = q;
       setUrlParam("q", q || null);
-      render();
-    }, 150);
-    qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; filterSoon(); });
+      refilter();
+    }
+    var filterSoon = debounce(typed, 150);
+    var searchSoon = debounce(typed, 350);
+    qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; (serverSearch() ? searchSoon : filterSoon)(); });
     var rowKeys = cuRowKeys(root, qBox);
     qBox.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && qBox.value) { e.stopPropagation(); clearFilter(); }
       if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
-        st.q = qBox.value.trim();
-        setUrlParam("q", st.q || null);
-        render();
+        var q = qBox.value.trim();
+        if (q !== st.q) { st.q = q; setUrlParam("q", q || null); refilter(); }
         rowKeys.enter(st.loading);
       }
     });
     function clearFilter() {
       qBox.value = "";
       clearBtn.hidden = true;
-      if (st.q) { st.q = ""; setUrlParam("q", null); render(); }
+      if (st.q) { st.q = ""; setUrlParam("q", null); refilter(); }
       qBox.focus();
     }
 
@@ -12333,7 +12595,15 @@
         var col = rpColumns(st.report).filter(function (c) { return c.key === s; })[0] || {};
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         else { st.sort = s; st.dir = col.kind === "text" || col.kind === "notes" ? "asc" : "desc"; }
-        render();
+        // All Customers sorts on the server, from the first page again.
+        if (serverSearch()) load(); else render();
+      } else if (t.closest('[data-action="more"]')) {
+        st.moreError = false;
+        loadMore();
+      } else if (t.closest('[data-action="create"]')) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        openCreate();
       } else if (t.closest('[data-action="retry"]')) {
         load();
       } else if (t.closest('[data-action="clear"]')) {
@@ -12343,7 +12613,7 @@
         clearBtn.hidden = true;
         st.q = "";
         setUrlParam("q", null);
-        if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else render();
+        if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else refilter();
       } else if ((b = t.closest("[data-row]"))) {
         // A click anywhere on the row opens the customer in the right panel
         // here, like the Customers table (was: off to the Customers page).
@@ -12354,6 +12624,7 @@
           window.open(r.hs_id ? withActAs(opBase() + "customers/", { hs_customer_id: r.hs_id }) : withActAs(opBase() + "customers/", { open: r.e_customer_id }), "_blank", "noopener");
           return;
         }
+        if (!leaveCreate()) return;
         openCustomer(r);
       }
     });
