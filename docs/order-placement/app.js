@@ -9276,7 +9276,7 @@
   function cuWhoHtml() {
     return '<div class="fcu-who"><div class="fcu-toggle" role="group" aria-label="Whose customers">' +
       '<button type="button" data-owner="mine"><span class="fcu-who__lg">My customers</span><span class="fcu-who__sm">Mine</span></button>' +
-      '<button type="button" data-owner="all"><span class="fcu-who__lg">All customers</span><span class="fcu-who__sm">All</span></button></div>' +
+      '<button type="button" data-owner="all"><span class="fcu-who__lg">All owners</span><span class="fcu-who__sm">All</span></button></div>' +
       cuOwnerSelectHtml() + "</div>";
   }
   function cuPickLabel(sel, blankLabel) {
@@ -10216,8 +10216,8 @@
     function headHtml(r) {
       return '<div class="fcu-panel__head"><div class="fcu-panel__titlewrap">' +
         '<div class="fcu-panel__pills">' + cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag, true) + "</div>" +
-        '<h2 class="fcu-panel__title">' + esc(cuShortName(r.name) || "Customer") +
-        (cuShortName(r.name) ? cuCopyBtn(cuShortName(r.name), "name") : "") + "</h2></div>" +
+        // No copy button on the name (2026-12-03, on request).
+        '<h2 class="fcu-panel__title">' + esc(cuShortName(r.name) || "Customer") + "</h2></div>" +
         '<button type="button" class="fcu-panel__x" data-action="close" aria-label="Close">' + lucideIcon("x") + "</button></div>";
     }
 
@@ -10598,7 +10598,9 @@
       document.body.classList.remove("fcu-editing");
       mailTab = "details";
       var hasId = !!r.e_customer_id;
-      panel.innerHTML = headHtml(r) +
+      // Header and buttons pinned while the rest scrolls (2026-12-03, on
+      // request: "everything above the details/email tabs, be fixed").
+      panel.innerHTML = '<div class="fcu-panel__top">' + headHtml(r) +
         '<div class="fcu-panel__actions">' +
         // Orders (2026-11-26, on request, was Place order): order placement's
         // orders list for this customer (Bill to / Ship to cards, New order,
@@ -10618,7 +10620,8 @@
         "</div>" +
         // Details / Emails tabs (2026-11-30, on request): Details is the
         // panel as before; Emails lists this record's emails (mailTabHtml()).
-        mailTabsHtml(r) +
+        // Pinned with the header (2026-12-03, on request).
+        mailTabsHtml(r) + "</div>" +
         '<div class="fcu-pane" data-pane="details"' + (r.hs_id && mailTab === "emails" ? " hidden" : "") + ">" +
         '<div class="fcu-panel__body">' +
         // Order (2026-11-26, on request): the name is only in the header;
@@ -14380,6 +14383,16 @@
       }
       var allMode = !!d.all;   // "Show all customers": no drive, so no stops, ticks or distances
       var rows = visible();
+      // A ticked customer from "not along the route" is part of the drive:
+      // it moves up out of that section to where it falls on the drive
+      // (2026-12-03, on request: a numbered row left among the grey ones was
+      // hard to follow). Unticked ones stay under the heading.
+      if (!allMode && rows.some(function (r) { return r.extra; })) {
+        var topRows = [], restRows = [];
+        rows.forEach(function (r, i) { (r.extra && st.off[r.hs_id] ? restRows : topRows).push({ r: r, i: i }); });
+        topRows.sort(function (a, b) { return (Number(a.r.along_miles) || 0) - (Number(b.r.along_miles) || 0) || a.i - b.i; });
+        rows = topRows.concat(restRows).map(function (o) { return o.r; });
+      }
       var on = ticked();
       var plan = planned();
       var seq = plan.seq;
@@ -14457,7 +14470,9 @@
           '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="copy-links" title="Copy ' + (ml.length > 1 ? "all " + ml.length + " links" : "the link") + '">Copy</button>'
         : "") +
         // The owner's other customers, on request (see placeExtras()).
-        (st.extraLoading ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" disabled>Loading customers…</button>'
+        // Only on a drive (a start and an end): never in "Show all customers".
+        (allMode ? ""
+          : st.extraLoading ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" disabled>Loading customers…</button>'
           : '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="extra" title="' +
             (st.extra ? "Back to only the customers along the drive" : "Adds the rest of the customers for the owner picked above to the list, unticked, closest to the drive first") + '">' +
             (st.extra ? "Hide customers not along the route" : "Show customers not along the route") + "</button>") +
@@ -14713,7 +14728,7 @@
           var isPicked = list.some(function (r) { return r.hs_id === st.picked; });
           var m = new AM({
             map: map, position: pos, zIndex: isPicked ? 20 : on ? 10 : 1, gmpClickable: true,
-            content: pinEl("fbz-pin fbz-pin--" + (!on ? "off" : cust ? "customer" : "prospect") + (isPicked ? " fbz-pin--picked" : ""), on ? numByKey[k] : ""),
+            content: pinEl("fbz-pin fbz-pin--" + (!on ? "off" : cust ? "customer" : "prospect"), on ? numByKey[k] : ""),
             title: list.map(function (r) { return cuShortName(r.name) || r.name; }).join("\n") + (placeByKey[k] ? "" : d.all ? "\n(placed near its ZIP code's centre)" : "\n(placed near its ZIP code's centre until the drive is planned)"),
           });
           m.addEventListener("gmp-click", function () {
@@ -14748,7 +14763,7 @@
       frame.querySelectorAll("tr[data-hs]").forEach(function (x) { if (x.getAttribute("data-hs") === hsId) tr = x; });
       if (tr) { tr.classList.add("fcu-picked"); if (fromMap) tr.scrollIntoView({ block: "center" }); }
       if (fromMap || !map) return;
-      var r = ((st.data && st.data.rows) || []).filter(function (x) { return x.hs_id === hsId; })[0];
+      var r = visible().filter(function (x) { return x.hs_id === hsId; })[0];
       var hit = r && markerByKey[bzKey(r)];
       if (!hit) return;
       map.panTo(markerPos(hit.marker));
@@ -15025,8 +15040,23 @@
         return;
       }
       if (t.matches("[data-check]")) {
-        if (t.checked) delete st.off[t.getAttribute("data-check")]; else st.off[t.getAttribute("data-check")] = true;
+        var chk = t.getAttribute("data-check");
+        if (t.checked) delete st.off[chk]; else st.off[chk] = true;
+        // An off-route customer changes section when ticked or unticked:
+        // highlight it (row and pin) and keep its row on screen, so the
+        // eye can follow where it went.
+        var moved = visible().filter(function (r) { return r.extra && String(r.hs_id) === chk; })[0];
+        if (moved) st.picked = moved.hs_id;
         render();
+        if (moved) {
+          var movedTr = null;
+          Array.prototype.forEach.call(root.querySelectorAll('[data-cell="frame"] tr[data-hs]'), function (tr) { if (tr.getAttribute("data-hs") === chk) movedTr = tr; });
+          if (movedTr) {
+            var mr = movedTr.getBoundingClientRect();
+            var topEdge = parseFloat(fbzEl.style.getPropertyValue("--fbz-top")) || 0;
+            if (mr.top < topEdge + 48 || mr.bottom > window.innerHeight - 8) movedTr.scrollIntoView({ block: "center", behavior: "smooth" });
+          }
+        }
       }
     });
 

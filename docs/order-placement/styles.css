@@ -2533,6 +2533,8 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-panel__actions .fop-btn { width: 100%; justify-content: center; }
 .fcu-panel__actions svg { width: 18px; height: 18px; }
 .fcu-panel__body { padding: 8px 20px; }
+/* Customer panel: header, buttons and Details / Emails tabs pinned while the rest scrolls (2026-12-03). */
+.fcu-panel__top { position: sticky; top: 0; z-index: 3; flex: none; background: var(--panel); }
 .fcu-prop { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .fcu-prop:last-child { border-bottom: 0; }
 .fcu-prop__lbl { font-size: 12.5px; color: var(--muted); margin-bottom: 3px; }
@@ -3407,6 +3409,9 @@ body.fbz-on.fcu-panel-open, body.fbz-on.fcu-panel-open.fcu-panel-wide { padding-
 /* Address: street on one line, city / state / ZIP on the next, never wrapped. */
 /* Popup's bottom row: Customer / Prospect chip, then the route button. */
 .fbz-info .fbz-info__foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+/* The popup keeps 20px clear on the right for its close button; the bottom
+   row reaches past that, so the route button sits in the bottom right corner. */
+.fbz-map .fbz-info .fbz-info__foot { margin-right: -20px; }
 .fbz-info .fbz-info__kind { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #fff; }
 .fbz-info .fbz-info__kind--customer { background: #9a7420; }
 .fbz-info .fbz-info__kind--prospect { background: #4a80c4; }
@@ -3461,6 +3466,10 @@ html[data-theme="light"] { --fbz-cover: #f5f8fa; }
 .fbz-namecell__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fbz-grid tr.fbz-off td { opacity: .55; }
 .fbz-grid tr.fbz-off td.fbz-check { opacity: 1; }
+/* The picked row (a click on a row or its pin) is a shade darker here than
+   on the Customers page: a wash over the usual tint. */
+.fbz-grid tbody tr.fcu-picked td { background-image: linear-gradient(rgba(255, 255, 255, .07), rgba(255, 255, 255, .07)); }
+html[data-theme="light"] .fbz-grid tbody tr.fcu-picked td { background-image: linear-gradient(rgba(14, 34, 69, .08), rgba(14, 34, 69, .08)); }
 /* Heading row above the customers added from off the route. */
 .fbz-grid tr.fbz-sep td { padding: 14px 12px 6px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--muted); background: transparent; }
 .fbz-grid tr.fbz-sep:hover td { background: transparent; }
@@ -3501,8 +3510,6 @@ html.fbz-noscroll { overflow: hidden; }
 .fbz-pin:hover { transform: translateY(50%) scale(1.15); }
 .fbz-pin--prospect { background: #4a80c4; color: #fff; }
 .fbz-pin--off { min-width: 12px; width: 12px; height: 12px; padding: 0; border-width: 1.5px; border-color: rgba(14, 34, 69, .55); background: #9aa7b8; opacity: .75; box-shadow: none; }
-.fbz-pin--picked { transform: translateY(50%) scale(1.3); box-shadow: 0 0 0 3px #fff, 0 2px 8px rgba(9, 21, 41, .6); }
-.fbz-pin--picked:hover { transform: translateY(50%) scale(1.3); }
 /* Start, end and via points: a navy teardrop with a gold letter, its tip on the point. */
 .fbz-pt { display: grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px; margin-bottom: 7px; border-radius: 50% 50% 50% 0;
   border: 2px solid #c8962a; background: #0e2245; box-shadow: 0 2px 6px rgba(9, 21, 41, .5); transform: rotate(-45deg); cursor: grab; }
