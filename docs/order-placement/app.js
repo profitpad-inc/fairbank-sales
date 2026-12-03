@@ -61,6 +61,9 @@
     updatePo: N8N + "e-order-placement/update-po",
     pickUpNow: N8N + "e-order-placement/pick-up-now",
     customer: N8N + "e-order-placement/customer",
+    // Every Eclipse field of an order, its ship-to and bill-to, or of a
+    // customer and its bill-to; admins only (Raw JSON links, 2026-12-03).
+    raw: N8N + "e-order-placement/raw",
     customerOrders: N8N + "e-order-placement/customer-orders",
     orderChangelog: N8N + "e-order-placement/order-changelog",
     orderChangelogComment: N8N + "e-order-placement/order-changelog-comment",
@@ -99,9 +102,11 @@
   // (BECCHR), checked on the page's user like Sales Blitz, so it is hidden
   // while acting as another rep. A click opens a blank tab at once (so the
   // popup blocker lets it through), GETs the webhook fresh (no cache) and
-  // shows the answer there, indented. Kinds: "customer" (customer-lookup by
-  // Eclipse id; a record with no Eclipse id shows its customers-list row,
-  // kept in rawJsonRows by HubSpot id) and "order" (order-lookup).
+  // shows the answer there, indented. Kinds: "customer" (by Eclipse id; a
+  // record with no Eclipse id shows its customers-list row, kept in
+  // rawJsonRows by HubSpot id) and "order"; both read the raw-records flow.
+  // data-raw-ship (rawShipId()) is no longer read: the flow finds the
+  // order's ship-to itself.
   function rawJsonOn() {
     return !!(window.FbRail && FbRail.isAdmin && FbRail.isAdmin(window.FB_USER || {}));
   }
@@ -130,34 +135,23 @@
     if (!w) return;
     try { w.document.title = title; w.document.body.textContent = "Loading…"; } catch (e) { /* still opens */ }
     if (kind === "customer-row") { rawJsonShow(w, title, JSON.stringify(rawJsonRows[id] || null)); return; }
-    // An order with its ship-to known (2026-12-03, on request: "return the
-    // shipto as one object, billto as another, and the order as another"):
-    // { ship_to, bill_to, order }. The first two come from customer-lookup on
-    // the ship-to (its `customer` and `bill_to`); a part that fails to load
-    // is { error } and the rest still shows.
-    if (kind === "order" && shipId) {
-      var part = function (url, key, val) {
-        var pu = new URL(url);
-        pu.searchParams.set(key, val);
-        return fetch(pu.toString()).then(function (res) { return res.text(); }).then(function (text) {
-          try { return JSON.parse(text); } catch (e) { return text; }
-        }, function (err) { return { error: (err && err.message) || "Request failed" }; });
-      };
-      Promise.all([part(API.customer, "e_customer_id", shipId), part(API.order, "e_sorder_id", id)]).then(function (a) {
-        var c = a[0];
-        var split = c && typeof c === "object" && (c.customer || c.bill_to);
-        rawJsonShow(w, title, JSON.stringify({
-          ship_to: split ? c.customer || null : c,
-          bill_to: split ? c.bill_to || null : c,
-          order: a[1],
-        }));
-      });
-      return;
-    }
-    var u = new URL(kind === "order" ? API.order : API.customer);
+    // Every Eclipse field (later on 2026-12-03, on request: "fetch literally
+    // every field for the 2 customers and the sorder"): the raw-records flow
+    // (n8n-flows/raw-records.json, admins only) reads the full Eclipse
+    // records. An order answers { ship_to, bill_to, order, request }, a
+    // customer { customer, bill_to, request }. Eclipse wraps each record as
+    // { metadata, results: [record] }; a single result is shown as the record.
+    var u = new URL(API.raw);
     u.searchParams.set(kind === "order" ? "e_sorder_id" : "e_customer_id", id);
-    // The response as sent, error answers included.
     fetch(u.toString()).then(function (res) { return res.text(); }).then(function (text) {
+      try {
+        var d = JSON.parse(text);
+        ["ship_to", "customer", "bill_to", "order"].forEach(function (k) {
+          var v = d && d[k];
+          if (v && Array.isArray(v.results) && v.results.length === 1) d[k] = v.results[0];
+        });
+        text = JSON.stringify(d);
+      } catch (e) { /* not JSON: show it as it came */ }
       rawJsonShow(w, title, text);
     }, function (err) {
       rawJsonShow(w, title, JSON.stringify({ error: (err && err.message) || "Request failed" }));

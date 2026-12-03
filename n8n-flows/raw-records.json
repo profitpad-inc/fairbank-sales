@@ -1,0 +1,368 @@
+{
+  "name": "e-order-placement: raw records",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "e-order-placement/raw",
+        "authentication": "jwtAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        144
+      ],
+      "webhookId": "175ff255-2e77-4346-8c11-2119ce0a191c",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// GET ?e_sorder_id=S1234567.0001 (or S1234567) and / or ?e_customer_id=12345.\n// Admins only (Eclipse user ids, upper case; keep in step with ADMIN_USERS\n// in docs/order-placement/rail.js). The Webhook's JWT auth has already\n// checked the token's signature and expiry, so the claims are only read here.\nconst ADMINS = ['BECCHR'];\nconst item = $input.first().json || {};\nconst q = item.query || {};\nconst fail = (statusCode, error) => ({ ok: false, statusCode, body: { success: false, error, step: 'validate' } });\n\nlet claims = {};\ntry {\n  const tok = String((item.headers || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n  const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n  claims = JSON.parse(Buffer.from(part, 'base64').toString('utf8')) || {};\n} catch (e) {\n  claims = {};\n}\nif (!ADMINS.includes(String(claims.e_user_id || '').toUpperCase())) return fail(403, 'Admins only.');\n\nconst rawOrder = String(q.e_sorder_id || '').trim().toUpperCase();\nconst cid = String(q.e_customer_id || '').trim();\nconst m = rawOrder.match(/^S?(\\d+)(?:\\.(\\d{1,4}))?$/);\nif (rawOrder && !m) return fail(400, 'Invalid e_sorder_id (expected S1234567 or S1234567.0001).');\nif (cid && !/^\\d+$/.test(cid)) return fail(400, 'Invalid e_customer_id (expected digits).');\nif (!m && !cid) return fail(400, 'Send e_sorder_id or e_customer_id.');\n\nreturn {\n  ok: true,\n  oid: m ? 'S' + m[1] : '',\n  genId: m && m[2] ? String(Number(m[2])) : '',\n  cid,\n};\n"
+      },
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "raw-valid-1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        448,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "raw-order-1",
+              "leftValue": "={{ !!$json.oid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Order?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        672,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "salesOrder",
+        "operation": "get",
+        "salesOrderId": "={{ $json.oid }}"
+      },
+      "name": "Eclipse: get order",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        896,
+        0
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Which customer to read first: ?e_customer_id, else the ship-to of the\n// order's generation (the one in the id, else the first; its bill-to when\n// it has no ship-to). billHint: the generation's bill-to, when known.\nconst v = $('Validate').first().json;\nconst val = (x) => (x && typeof x === 'object') ? String(x.id || x.shipToId || x.billToId || '') : (x == null ? '' : String(x));\nlet gen = null;\nif (v.oid) {\n  const env = $input.first().json || {};\n  const so = (Array.isArray(env.results) ? env.results[0] : env) || {};\n  const gens = Array.isArray(so.generations) ? so.generations : [];\n  gen = (v.genId ? gens.find((g) => String(Number(g.generationId)) === v.genId) : null) || gens[0] || null;\n}\nconst genShip = gen ? val(gen.shipToId) : '';\nconst genBill = gen ? val(gen.billToId) : '';\nreturn {\n  shipId: v.cid || genShip || genBill,\n  billHint: v.cid ? '' : genBill,\n};\n"
+      },
+      "name": "Ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "customer",
+        "operation": "get",
+        "customerId": "={{ $json.shipId }}"
+      },
+      "name": "Eclipse: get ship-to",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        80
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The bill-to: the order generation's, else the customer's own billToId\n// (itself when it is a bill-to or has none).\nconst plan = $('Ids').first().json;\nconst env = $input.first().json || {};\nconst c = (Array.isArray(env.results) ? env.results[0] : env) || {};\nconst val = (x) => (x && typeof x === 'object') ? String(x.id || x.shipToId || x.billToId || '') : (x == null ? '' : String(x));\nconst own = c.error ? '' : (c.isBillTo ? '' : val(c.billToId));\nreturn {\n  billId: plan.billHint || own || plan.shipId,\n};\n"
+      },
+      "name": "Bill-to id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "customer",
+        "operation": "get",
+        "customerId": "={{ $json.billId }}"
+      },
+      "name": "Eclipse: get bill-to",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        1792,
+        80
+      ],
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Every field, exactly as the Eclipse node returned it (an Eclipse error\n// comes through as that node's { error, ... }). With an order: ship_to,\n// bill_to, order. Without: customer, bill_to.\nconst v = $('Validate').first().json;\nconst plan = $('Ids').first().json;\nconst billId = $('Bill-to id').first().json.billId;\nconst shipTo = $('Eclipse: get ship-to').first().json;\nconst billTo = $input.first().json;\nconst body = {};\nbody[v.oid ? 'ship_to' : 'customer'] = shipTo;\nbody.bill_to = billTo;\nif (v.oid) body.order = $('Eclipse: get order').first().json;\nbody.request = {\n  e_sorder_id: v.oid ? v.oid + (v.genId ? '.' + String(v.genId).padStart(4, '0') : '') : '',\n  ship_to_id: plan.shipId,\n  bill_to_id: billId,\n};\nreturn {\n  ok: true,\n  statusCode: 200,\n  body,\n};\n"
+      },
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2240,
+        144
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Order?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get order": {
+      "main": [
+        [
+          {
+            "node": "Ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ids": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get ship-to",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get ship-to": {
+      "main": [
+        [
+          {
+            "node": "Bill-to id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bill-to id": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get bill-to",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get bill-to": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": false
+}
