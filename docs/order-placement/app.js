@@ -92,6 +92,54 @@
     return !!(window.FbRail && FbRail.isExec && FbRail.isExec(window.FB_USER || {}));
   }
 
+  // Raw JSON links (2026-12-03, on request: "for me specifically, can i have
+  // a button below 'open in HubSpot' that just opens a new tab displaying the
+  // raw JSON response of the full customer? and then add the same button to
+  // orders for the full order response"). Only for ADMIN_USERS in rail.js
+  // (BECCHR), checked on the page's user like Sales Blitz, so it is hidden
+  // while acting as another rep. A click opens a blank tab at once (so the
+  // popup blocker lets it through), GETs the webhook fresh (no cache) and
+  // shows the answer there, indented. Kinds: "customer" (customer-lookup by
+  // Eclipse id; a record with no Eclipse id shows its customers-list row,
+  // kept in rawJsonRows by HubSpot id) and "order" (order-lookup).
+  function rawJsonOn() {
+    return !!(window.FbRail && FbRail.isAdmin && FbRail.isAdmin(window.FB_USER || {}));
+  }
+  var rawJsonRows = {};
+  function rawJsonAttrs(kind, id) {
+    return 'href="#" data-raw-json="' + esc(kind) + '" data-raw-id="' + esc(id) + '"';
+  }
+  function rawJsonShow(w, title, text) {
+    var out = text;
+    try { out = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { /* not JSON: show it as it came */ }
+    try {
+      w.location.replace(URL.createObjectURL(new Blob([out], { type: "application/json" })));
+    } catch (e) {
+      try { w.document.title = title; w.document.body.innerHTML = "<pre></pre>"; w.document.body.firstChild.textContent = out; } catch (e2) { /* tab closed */ }
+    }
+  }
+  function openRawJson(kind, id) {
+    var title = "Raw JSON: " + kind + " " + id;
+    var w = window.open("", "_blank");
+    if (!w) return;
+    try { w.document.title = title; w.document.body.textContent = "Loading…"; } catch (e) { /* still opens */ }
+    if (kind === "customer-row") { rawJsonShow(w, title, JSON.stringify(rawJsonRows[id] || null)); return; }
+    var u = new URL(kind === "order" ? API.order : API.customer);
+    u.searchParams.set(kind === "order" ? "e_sorder_id" : "e_customer_id", id);
+    // The response as sent, error answers included.
+    fetch(u.toString()).then(function (res) { return res.text(); }).then(function (text) {
+      rawJsonShow(w, title, text);
+    }, function (err) {
+      rawJsonShow(w, title, JSON.stringify({ error: (err && err.message) || "Request failed" }));
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest && e.target.closest("[data-raw-json]");
+    if (!a) return;
+    e.preventDefault();
+    if (rawJsonOn()) openRawJson(a.getAttribute("data-raw-json"), a.getAttribute("data-raw-id"));
+  });
+
   // Account application forms (GoSuppli, 2026-12-02, on request): one for a
   // cash account without credit terms, one for a credit terms application.
   // Only for a bill-to with no credit limit (noCreditLimit()): in the
@@ -608,7 +656,7 @@
     function paintHeader() {
       // The feedback note only on a new or existing order.
       feedback.show(state.view === "order");
-      header.querySelector('[data-cell="hdr-links"]').innerHTML = dealLinkHtml() + customerLinkHtml();
+      header.querySelector('[data-cell="hdr-links"]').innerHTML = dealLinkHtml() + customerLinkHtml() + rawOrderLinkHtml();
       // In the Settings panel, which initHeader() moves to <body>.
       document.querySelector('[data-cell="hdr-feedback"]').href =
         feedbackUrl(user, pricingCustomerId(), state.existing && state.existing.e_sorder_id);
@@ -3005,6 +3053,15 @@
         (state.existing.hs_deal_name ? ' aria-label="' + esc("HS Deal: " + state.existing.hs_deal_name) + '"' : ""));
     }
 
+    // Existing order: the full order-lookup answer as raw JSON in a new tab
+    // (2026-12-03, on request; rawJsonOn(): BECCHR only). In the sidebar
+    // under HS Deal / HS Customer.
+    function rawOrderLinkHtml() {
+      var id = state.existing && (state.existing.e_sorder_id || state.orderId);
+      if (!id || !rawJsonOn()) return "";
+      return sideItemHtml("a", "file", "Raw JSON", rawJsonAttrs("order", id));
+    }
+
     // Escaped text with every http(s) URL turned into a link (new tab).
     // Only http:// and https:// match, so nothing else becomes clickable;
     // trailing punctuation stays outside the link.
@@ -4392,7 +4449,13 @@
     // link above the title replaces it.)
     function topBtnsHtml() {
       return '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="ask-clone">Clone order</button>' +
-        '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-log">Change log</button>';
+        '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-log">Change log</button>' +
+        // Raw JSON (2026-12-03, on request; BECCHR only): here too, since the
+        // sidebar (rawOrderLinkHtml()) is hidden when the order is framed in
+        // the Orders drawer or the Customers orders panel.
+        (rawJsonOn() && state.existing
+          ? '<a class="fop-btn fop-btn--ghost fop-btn--sm" ' + rawJsonAttrs("order", state.existing.e_sorder_id || state.orderId) + ">Raw JSON" + EXT_ICON + "</a>"
+          : "");
     }
 
     // ── Back link (2026-11-26, on request) ──────────────────────────────────
@@ -10598,6 +10661,8 @@
       document.body.classList.remove("fcu-editing");
       mailTab = "details";
       var hasId = !!r.e_customer_id;
+      // The Raw JSON link of a record with no Eclipse id shows this row.
+      if (!hasId) rawJsonRows[r.hs_id || ""] = r;
       // Header and buttons pinned while the rest scrolls (2026-12-03, on
       // request: "everything above the details/email tabs, be fixed").
       panel.innerHTML = '<div class="fcu-panel__top">' + headHtml(r) +
@@ -10688,7 +10753,17 @@
         // Links (2026-12-02, on request): only Open in HubSpot. The Price
         // class change form and the account form links left; they are in the
         // Price class and Terms popovers.
-        (r.hs_id && hsLinks() ? '<div class="fcu-panel__links"><a class="fcu-link" target="_blank" rel="noopener" href="' + esc(HS_COMPANY + r.hs_id) + '">Open in HubSpot' + EXT_ICON + "</a></div>" : "") +
+        // Raw JSON under it (2026-12-03, on request, rawJsonOn(): BECCHR
+        // only): the customer-lookup answer, or the list row when the record
+        // has no Eclipse id.
+        ((r.hs_id && hsLinks()) || rawJsonOn()
+          ? '<div class="fcu-panel__links">' +
+            (r.hs_id && hsLinks() ? '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(HS_COMPANY + r.hs_id) + '">Open in HubSpot' + EXT_ICON + "</a>" : "") +
+            (rawJsonOn()
+              ? '<a class="fcu-link" ' + (hasId ? rawJsonAttrs("customer", r.e_customer_id) : rawJsonAttrs("customer-row", r.hs_id || "")) + ">Raw JSON" + EXT_ICON + "</a>"
+              : "") +
+            "</div>"
+          : "") +
         // Created / Last updated footer (2026-11-27, on request: "show
         // created at and last modified at as gray at the bottom of the
         // panel", then "like this" with a ProfitPad CRM record card): a
