@@ -1,0 +1,451 @@
+{
+  "name": "e-order-placement: sales blitz legs",
+  "nodes": [
+    {
+      "id": "58702492-6e27-51aa-9def-41b9427acd43",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "e-order-placement/sales-blitz/legs",
+        "responseMode": "responseNode",
+        "authentication": "jwtAuth",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "fc630940-1f6c-523f-938b-52e9e8b8ec9d",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "id": "a0f3b0a0-20a2-51e5-91a7-ece757dc94d2",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Sales Blitz (docs/sales-blitz/, 2026-12-03): plans the drive through the\n// stops the rep kept. Read-only (fairbank warehouse, Google Routes API).\n//   ?points=a;b;c;...   2 to 150 items in drive order. Each is either\n//                       lat,lng (the start, the end, a via point) or\n//                       h<HubSpot company id> (a stop).\n//   &optimize=0         keep the stops in the order sent (default: Google\n//                       puts the stops of each request in the best order)\n// A stop is routed by its street address from hs_customers. Its warehouse\n// latitude / longitude is only the ZIP code's centre, so that is used only\n// when the stop has no usable street address, or Google cannot route to it.\nconst p = $input.first().json.query || {};\nconst bad = (msg) => ({ \"ok\": false, \"statusCode\": 400, \"body\": { \"error\": msg } });\nconst parts = String(p.points || '').split(/[;|]/).map((x) => x.trim()).filter(Boolean);\nif (parts.length < 2) return bad('At least two points.');\nif (parts.length > 150) return bad('At most 150 points.');\nconst points = [];\nconst ids = [];\nfor (const s of parts) {\n  const h = /^h(\\d{1,20})$/i.exec(s);\n  if (h) { points.push({ kind: 'hs', id: h[1] }); ids.push(h[1]); continue; }\n  const m = /^(-?\\d{1,2}(?:\\.\\d{1,7})?),(-?\\d{1,3}(?:\\.\\d{1,7})?)$/.exec(s);\n  if (!m) return bad('Bad points');\n  const lat = Number(m[1]), lng = Number(m[2]);\n  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return bad('Bad points');\n  points.push({ kind: 'pt', lat, lng });\n}\nreturn {\n  \"ok\": true,\n  \"points\": points,\n  \"ids\": ids.join('|'),\n  \"optimize\": String(p.optimize == null ? '1' : p.optimize).trim() !== '0'\n};\n"
+      }
+    },
+    {
+      "id": "0b586bce-e4a7-5c22-bbf0-87e7c2d807e7",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0022a665-3933-549e-8e3e-0a508753a5f2",
+      "name": "Postgres: addresses",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- The stops' street addresses. $1 = HubSpot company ids joined with | (or - for none).\nSELECT coalesce(json_agg(t), '[]'::json) AS rows FROM (\n  SELECT c.hs_id, c.name, c.address, c.city, coalesce(nullif(c.state_2char, ''), c.state) AS state, c.zip,\n    c.latitude AS lat, c.longitude AS lng\n  FROM hs_customers c\n  WHERE c.hs_id::text = ANY(string_to_array($1, '|'))\n) t;",
+        "options": {
+          "queryReplacement": "={{ $('Validate').first().json.ids || '-' }}"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "id": "d736074b-f234-5b26-925a-0a90d8d2e2dc",
+      "name": "Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One item per Google request. The list is cut at every via point (a lat,lng\n// item between the start and the end), and into requests of at most 10 stops\n// between two ends (Google bills more above 10). So every stop in between is a\n// company, and Google may put those in the best order (optimizeWaypointOrder;\n// billed at a higher rate than a plain route). `alt` is the same request with\n// each street address replaced by the company's ZIP-centre coordinates, used\n// by Collect when Google cannot route the addresses.\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst fail = (code, msg) => ({ \"ok\": false, \"statusCode\": code, \"body\": { \"error\": msg } });\nif (r.error) return fail(502, 'Database query failed: ' + String(r.error.message || r.error).slice(0, 300));\nconst asJson = (x) => { if (typeof x !== 'string') return x; try { return JSON.parse(x); } catch (e) { return null; } };\nconst list = asJson(r.rows);\nconst byId = {};\nfor (const x of (Array.isArray(list) ? list : [])) byId[String(x.hs_id)] = x;\nconst num = (x) => (x == null || x === '' || !isFinite(Number(x)) ? null : Number(x));\nconst ll = (lat, lng) => ({ location: { latLng: { latitude: lat, longitude: lng } } });\nconst pts = [];\nfor (const q of v.points) {\n  if (q.kind === 'pt') { pts.push({ how: 'point', wp: ll(q.lat, q.lng), alt: null, fixed: true }); continue; }\n  const x = byId[q.id];\n  if (!x) return fail(404, 'Company ' + q.id + ' is not in the warehouse.');\n  const lat = num(x.lat), lng = num(x.lng);\n  const alt = lat != null && lng != null ? ll(lat, lng) : null;\n  const street = String(x.address || '').trim();\n  const city = String(x.city || '').trim();\n  const state = String(x.state || '').trim();\n  const zip = (/\\d{5}/.exec(String(x.zip || '')) || [''])[0];\n  const usable = street && (city || zip) && !/\\bp\\.?\\s*o\\.?\\s*box\\b/i.test(street);\n  if (usable) pts.push({ how: 'address', wp: { address: [street, city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ') }, alt });\n  else if (alt) pts.push({ how: 'zip', wp: alt, alt: null });\n  else return fail(404, 'No address or location for ' + (x.name || 'company ' + q.id) + '. Untick it.');\n}\nconst body = (piece, useAlt, optimize) => {\n  const w = (q) => (useAlt && q.how === 'address' ? q.alt : q.wp);\n  const b = {\n    origin: w(piece[0]),\n    destination: w(piece[piece.length - 1]),\n    intermediates: piece.slice(1, -1).map(w),\n    travelMode: 'DRIVE',\n    routingPreference: 'TRAFFIC_UNAWARE',\n    regionCode: 'US',\n  };\n  if (optimize && b.intermediates.length >= 2) b.optimizeWaypointOrder = true;\n  return b;\n};\nconst MAX = 11;   // legs per request: two ends and 10 stops between them\nconst out = [];\nlet s = 0;\nwhile (s < pts.length - 1) {\n  let e = s + 1;\n  while (e < pts.length - 1 && e - s < MAX && !pts[e].fixed) e++;\n  const piece = pts.slice(s, e + 1);\n  const hasAddress = piece.some((q) => q.how === 'address');\n  const canAlt = hasAddress && piece.every((q) => q.how !== 'address' || q.alt);\n  out.push({ json: {\n    ok: true, from: s, to: e,\n    hows: piece.map((q) => q.how),\n    body: body(piece, false, v.optimize),\n    alt: canAlt ? body(piece, true, false) : null,\n  } });\n  s = e;\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "f2594a6b-6830-5995-be7c-ac66e608e982",
+      "name": "Built?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8a4069b6-94bb-56a7-8f72-01823b8089e4",
+      "name": "Google: legs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://routes.googleapis.com/directions/v2:computeRoutes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "routes.legs.distanceMeters,routes.legs.duration,routes.legs.startLocation,routes.legs.endLocation,routes.optimizedIntermediateWaypointIndex,routes.polyline.encodedPolyline,geocodingResults"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "s5mkj2P7i9AEvAea",
+          "name": "fairbank gmaps auth"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7ad29045-a957-5877-8b43-067a3fdfebe3",
+      "name": "Collect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The requests Google could not route by street address go round once more\n// with the ZIP-centre coordinates (Build's `alt`). One item per retry, or a\n// single { retry: false } when there is nothing to retry.\nconst chunks = $('Build').all().map((i) => i.json);\nconst res = $input.all().map((i) => i.json || {});\nconst retry = [];\nchunks.forEach((c, n) => {\n  const route = ((res[n] || {}).routes || [])[0];\n  const good = !!route && Array.isArray(route.legs) && route.legs.length === c.to - c.from;\n  if (!good && c.alt) retry.push({ json: { retry: true, n, body: c.alt } });\n});\nif (retry.length) return retry;\nreturn { \"retry\": false };\n"
+      }
+    },
+    {
+      "id": "a781f154-ed9d-5d09-9aa1-4d74ef15ecde",
+      "name": "Retry?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.retry }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8c751449-3913-5ed8-b11c-50a4e5122a91",
+      "name": "Google: retry",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://routes.googleapis.com/directions/v2:computeRoutes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "routes.legs.distanceMeters,routes.legs.duration,routes.legs.startLocation,routes.legs.endLocation,routes.optimizedIntermediateWaypointIndex,routes.polyline.encodedPolyline,geocodingResults"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "s5mkj2P7i9AEvAea",
+          "name": "fairbank gmaps auth"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d169b36d-27e8-526e-93ab-24ac7f44812a",
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, order, legs: [{ seconds, miles }], places: [{ lat, lng, how, partial }],\n//   polylines, total_seconds, total_miles, zip_stops }\n// order[i] is the index (in the points sent) of the i-th place to drive to;\n// legs[i] is the drive from order[i] to order[i + 1]; places[i] is where Google\n// put order[i]. how: point (a start, end or via point), address (the street\n// address), zip (the ZIP code's centre: no usable address, or Google could\n// not route to it). polylines: Google's encoded line of each request, in\n// drive order, for the page to draw the drive through every stop.\nconst chunks = $('Build').all().map((i) => i.json);\nconst first = $('Google: legs').all().map((i) => i.json || {});\nconst col = $('Collect').all().map((i) => i.json || {});\nconst second = {};\nif (col.length && col[0].retry) {\n  const rr = $('Google: retry').all().map((i) => i.json || {});\n  col.forEach((c, k) => { second[c.n] = rr[k] || {}; });\n}\nconst secs = (d) => Math.round(Number(String(d || '0').replace(/s$/, '')) || 0);\nconst miles = (m) => Math.round((Number(m) || 0) / 1609.344 * 10) / 10;\nconst routeOf = (g, c) => {\n  const route = ((g || {}).routes || [])[0];\n  return route && Array.isArray(route.legs) && route.legs.length === c.to - c.from ? route : null;\n};\nconst gmsg = (e) => String((e && (e.message || e.description)) || (typeof e === 'string' ? e : '') || '').slice(0, 300);\nconst place = (loc, how, partial) => {\n  const q = (loc && loc.latLng) || {};\n  const ok = isFinite(Number(q.latitude)) && isFinite(Number(q.longitude)) && q.latitude != null && q.longitude != null;\n  return {\n    lat: ok ? Math.round(Number(q.latitude) * 1e6) / 1e6 : null,\n    lng: ok ? Math.round(Number(q.longitude) * 1e6) / 1e6 : null,\n    how, partial: !!partial,\n  };\n};\nconst order = [], legs = [], places = [], polylines = [];\nfor (let n = 0; n < chunks.length; n++) {\n  const c = chunks[n];\n  let g = first[n] || {};\n  let route = routeOf(g, c);\n  let approx = false;\n  if (!route && second[n]) { g = second[n]; route = routeOf(g, c); approx = true; }\n  if (!route) {\n    const e = (second[n] && second[n].error) || (first[n] || {}).error;\n    if (e) return { \"statusCode\": 502, \"body\": { \"error\": 'Google route failed: ' + (gmsg(e) || 'no answer') } };\n    return {\n      \"statusCode\": 404,\n      \"body\": { \"error\": 'Google found no drive between stops ' + (c.from + 1) + ' and ' + (c.to + 1) + '.', \"from\": c.from, \"to\": c.to }\n    };\n  }\n  polylines.push(String((route.polyline && route.polyline.encodedPolyline) || ''));\n  const k = c.to - c.from - 1;\n  const opt = route.optimizedIntermediateWaypointIndex;\n  const sorted = Array.isArray(opt) ? opt.slice().sort((a, z) => a - z) : [];\n  const valid = Array.isArray(opt) && sorted.length === k && sorted.every((x, i) => x === i);\n  const local = [0].concat(valid ? opt.map((i) => i + 1) : Array.from({ length: k }, (_, i) => i + 1), [k + 1]);\n  const partial = {};\n  const gr = approx ? {} : (g.geocodingResults || {});\n  if (gr.origin && gr.origin.partialMatch) partial[0] = true;\n  if (gr.destination && gr.destination.partialMatch) partial[k + 1] = true;\n  (gr.intermediates || []).forEach((x, i) => {\n    const idx = x.intermediateWaypointRequestIndex == null ? i : x.intermediateWaypointRequestIndex;\n    if (x.partialMatch) partial[idx + 1] = true;\n  });\n  const how = (j) => (approx && c.hows[j] === 'address' ? 'zip' : c.hows[j]);\n  if (n === 0) {\n    order.push(c.from);\n    places.push(place(route.legs[0].startLocation, how(0), partial[0]));\n  }\n  route.legs.forEach((l, i) => {\n    const j = local[i + 1];\n    order.push(c.from + j);\n    places.push(place(l.endLocation, how(j), partial[j]));\n    legs.push({ seconds: secs(l.duration), miles: miles(l.distanceMeters) });\n  });\n}\nreturn {\n  \"statusCode\": 200,\n  \"body\": {\n    success: true,\n    order, legs, places, polylines,\n    total_seconds: legs.reduce((a, l) => a + l.seconds, 0),\n    total_miles: Math.round(legs.reduce((a, l) => a + l.miles, 0) * 10) / 10,\n    zip_stops: places.filter((x) => x.how === 'zip').length,\n  }\n};\n"
+      }
+    },
+    {
+      "id": "58ab2c0f-36ff-5a5b-89af-4ea58cb57377",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Postgres: addresses",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres: addresses": {
+      "main": [
+        [
+          {
+            "node": "Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build": {
+      "main": [
+        [
+          {
+            "node": "Built?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Built?": {
+      "main": [
+        [
+          {
+            "node": "Google: legs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google: legs": {
+      "main": [
+        [
+          {
+            "node": "Collect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect": {
+      "main": [
+        [
+          {
+            "node": "Retry?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry?": {
+      "main": [
+        [
+          {
+            "node": "Google: retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google: retry": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

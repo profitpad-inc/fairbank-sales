@@ -85,6 +85,15 @@
     "vitaly@profitpad.com",             // Vitaly Kan
     "josh.koh@profitpad.com",           // Joshua Koh
     "mshappee@bigwsales.com",           // Mia Shappee
+    "toms@fairbankequipment.com",       // Tom Swarm (SWATOM), added 2026-12-03
+    "justinm@fairbankequipment.com",    // Justin Moore (MOOJUS), added 2026-12-03
+    "dane@fairbankequipment.com",       // Dan Eilers (EILDAN), added 2026-12-03
+    "chrisb@fairbankequipment.com",     // Chris Buggeln (BUGCHR), added 2026-12-03
+    "brendeno@fairbankequipment.com",   // Brenden Osborn (OSBBRE), added 2026-12-03
+    "brads@fairbankequipment.com",      // Brad Sloan (SLOBRA), added 2026-12-03
+    "davev@fairbankequipment.com",      // Dave Vorce (VORDAV), added 2026-12-03
+    "erice@fairbankequipment.com",      // Eric Eldridge (ELDERI), added 2026-12-03
+    "czbecher@gmail.com",               // Chris Becher, personal, added 2026-12-03
   ];
 
   function isExec(user) {
@@ -107,6 +116,7 @@
     mail: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+    route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
     circlePlay: '<circle cx="12" cy="12" r="10"/><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/>',
   };
 
@@ -211,7 +221,7 @@
   // (the same check as fopEmbedded() in app.js).
   function embedded() {
     try {
-      return window.parent !== window && !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"]');
+      return window.parent !== window && !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="blitz"]');
     } catch (e) { return false; }
   }
 
@@ -239,6 +249,8 @@
       built.panel.querySelector('[data-cell="user-rows"]').innerHTML = userRowsHtml(user);
       var execItem = built.rail.querySelector('[data-cell="exec-item"]');
       if (execItem) execItem.hidden = !isExec(user);
+      var blitzItem = built.rail.querySelector('[data-cell="blitz-item"]');
+      if (blitzItem) blitzItem.hidden = !isAdmin(user);
       if (opts.feedbackUrl) built.panel.querySelector('[data-cell="hdr-feedback"]').href = opts.feedbackUrl;
       Array.prototype.forEach.call(built.tabbar.querySelectorAll("a.fop-tabbar__item"), function (a) { a.remove(); });
       built.tabbar.insertAdjacentHTML("afterbegin", built.tabLinksHtml(user));
@@ -257,6 +269,7 @@
     // /executive/; moved 2026-12-02, the old order-placement/ URLs redirect).
     var reports = link(base + "../harvest/");
     var executive = link(base + "../executive/");
+    var blitz = link(base + "../sales-blitz/");
     var outlook = link(base + "../outlook-integration/");
     var productLookup = link(base + "../product-lookup/");
     var opPage = current === "order-placement" || current === "new-customer";
@@ -295,6 +308,14 @@
       // Labelled "Executive Dash" since 2026-11-30 (on request).
       item("a", "trendingUp", "Executive Dash", 'href="' + esc(executive) + '" data-cell="exec-item"' +
         (isExec(user) ? "" : " hidden") + currentAttr(current === "executive")) +
+      // Sales Blitz (route planner, 2026-12-03), under Executive Dash and for
+      // ADMIN_USERS only (BECCHR) since later that day (on request: "put
+      // sales blitz below the exec dash, and have it only be visible to
+      // me"); hidden otherwise, build() re-checks it like the exec item. Only
+      // the menu item is hidden: the page still opens from its URL. Desktop
+      // only, so it is not on the phone bottom bar.
+      item("a", "route", "Sales Blitz", 'href="' + esc(blitz) + '" data-cell="blitz-item"' +
+        (admin ? "" : " hidden") + currentAttr(current === "blitz")) +
       // Users and Outlook Sync: admins only (2026-11-26, on request: "only
       // becchr should be able to see the users menu and the outlook
       // integration"), and each shows in the rail only on its own page
@@ -378,18 +399,41 @@
     // Expand / Collapse: the label says what a click does; the icon is the
     // CRM's (PanelLeftOpen collapsed, PanelLeftClose expanded).
     var toggle = rail.querySelector('[data-side="toggle"]');
-    function setExpanded(on) {
+    function setExpanded(on, keep) {
       document.documentElement.classList.toggle("fop-rail-x", on);
       var label = on ? "Collapse" : "Expand";
       toggle.title = label;
       toggle.innerHTML = icon(on ? "panelLeftClose" : "panelLeftOpen") + '<span class="fop-rail__label">' + label + "</span>";
+      if (keep) return;   // a peek (below): the saved choice stays as it is
       try { localStorage.setItem(SIDE_KEY, on ? "1" : "0"); } catch (e) { /* private mode: not saved */ }
     }
     // Expanded by default (2026-11-30, on request); a saved "0" keeps it collapsed.
     var saved = true;
     try { saved = localStorage.getItem(SIDE_KEY) !== "0"; } catch (e) { /* private mode */ }
-    setExpanded(saved);
-    toggle.addEventListener("click", function () { setExpanded(!document.documentElement.classList.contains("fop-rail-x")); });
+    // Sales Blitz needs the width for its map and list (2026-12-03, on
+    // request): someone who keeps the rail expanded gets it collapsed on
+    // that page, and it opens over the page (html.fop-rail-peek: the page
+    // does not move) while the pointer or the keyboard focus is in it.
+    // Nothing is saved, so other pages stay expanded. A click on Expand /
+    // Collapse ends the peek and works as on any page (and is saved).
+    var peek = current === "blitz" && saved;
+    setExpanded(peek ? false : saved, peek);
+    // No Expand / Collapse button on Sales Blitz at all (2026-12-03, on
+    // request). The rail stays collapsed there; with the rail saved as
+    // expanded it still opens over the page on hover (the peek below).
+    if (current === "blitz") toggle.style.display = "none";
+    if (peek) {
+      document.documentElement.classList.add("fop-rail-peek");
+      var peekOpen = function (on) { if (peek) setExpanded(on, true); };
+      rail.addEventListener("mouseenter", function () { peekOpen(true); });
+      rail.addEventListener("mouseleave", function () { if (!rail.contains(document.activeElement)) peekOpen(false); });
+      rail.addEventListener("focusin", function () { peekOpen(true); });
+      rail.addEventListener("focusout", function (e) { if (!rail.contains(e.relatedTarget) && !rail.matches(":hover")) peekOpen(false); });
+    }
+    toggle.addEventListener("click", function () {
+      if (peek) { peek = false; document.documentElement.classList.remove("fop-rail-peek"); }
+      setExpanded(!document.documentElement.classList.contains("fop-rail-x"));
+    });
 
     built = { rail: rail, tabbar: tabbar, panel: panel, current: current, tabLinksHtml: tabLinksHtml,
       links: { customers: customers, deals: deals, "order-placement": home } };

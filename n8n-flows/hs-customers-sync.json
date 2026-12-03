@@ -35,6 +35,28 @@
       }
     },
     {
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "id": "5a1e5b11-7200-4000-8000-00000000c001",
+      "name": "setup coordinates",
+      "position": [
+        350,
+        180
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Sales Blitz (2026-12-03): latitude / longitude columns for the route planner\n-- (e-order-placement/sales-blitz/route). A trigger fills them from props (HubSpot company\n-- latitude / longitude), so hs_customers_upsert() stays as it is. Safe to re-run.\nALTER TABLE hs_customers\n  ADD COLUMN IF NOT EXISTS latitude NUMERIC,\n  ADD COLUMN IF NOT EXISTS longitude NUMERIC;\nCREATE OR REPLACE FUNCTION hs_customers_set_latlng()\nRETURNS TRIGGER AS $$\nBEGIN\n  NEW.latitude = hs_num(NEW.props->>'latitude');\n  NEW.longitude = hs_num(NEW.props->>'longitude');\n  RETURN NEW;\nEND;\n$$ LANGUAGE plpgsql;\nDROP TRIGGER IF EXISTS trg_hs_customers_latlng ON hs_customers;\nCREATE TRIGGER trg_hs_customers_latlng BEFORE INSERT OR UPDATE ON hs_customers\nFOR EACH ROW EXECUTE FUNCTION hs_customers_set_latlng();\nCREATE INDEX IF NOT EXISTS hs_customers_latlng_idx ON hs_customers (latitude, longitude) WHERE latitude IS NOT NULL;\nSELECT count(*) AS hs_customers, count(latitude) AS with_latitude FROM hs_customers;\n",
+        "options": {}
+      }
+    },
+    {
       "name": "HubSpot: start export",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -57,7 +79,7 @@
         "nodeCredentialType": "hubspotApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"e_ship_to_ids\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"e_home_branch\", \"e_default_price_class\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"industry\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"purchasing_power\", \"scale_of_customer___total\", \"scale_of_customer___equipment\", \"this_year_s_budget\", \"this_year_s_budget_ytd\", \"this_year_s_target___total\", \"this_year_s_target_ytd___total\", \"this_year_s_target___equipment\", \"this_year_s_target_ytd___equipment\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}",
+        "jsonBody": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"e_ship_to_ids\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"latitude\", \"longitude\", \"e_home_branch\", \"e_default_price_class\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"all_phones\", \"industry\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"purchasing_power\", \"scale_of_customer___total\", \"scale_of_customer___equipment\", \"this_year_s_budget\", \"this_year_s_budget_ytd\", \"this_year_s_target___total\", \"this_year_s_target_ytd___total\", \"this_year_s_target___equipment\", \"this_year_s_target_ytd___equipment\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}",
         "options": {
           "response": {
             "response": {
@@ -539,12 +561,15 @@
           "state",
           "zip",
           "state_2_char_drop_down",
+          "latitude",
+          "longitude",
           "e_home_branch",
           "e_default_price_class",
           "createdate",
           "hs_lastmodifieddate",
           "domain",
           "phone",
+          "all_phones",
           "industry",
           "project_harvest",
           "project_harvest___new_prospect",
@@ -618,7 +643,7 @@
       "main": [
         [
           {
-            "node": "HubSpot: start export",
+            "node": "setup coordinates",
             "type": "main",
             "index": 0
           }
@@ -863,6 +888,17 @@
         [
           {
             "node": "upsert changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "setup coordinates": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: start export",
             "type": "main",
             "index": 0
           }

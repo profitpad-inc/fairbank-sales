@@ -2811,7 +2811,18 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 }
 /* The name sizes to its text (an auto track; minmax(0, 1fr) would let the
    1px cell squeeze it to nothing), capped with an ellipsis. */
-.fcu-namecell { grid-template-columns: 58px 30px 80px auto; }
+/* 44px flag slot since 2026-12-03: the pills are now "Bill", "Ship" and the
+   split "B | S" (was 80px for "Bill | Ship"). */
+.fcu-namecell { grid-template-columns: 58px 30px 44px auto; }
+/* Every Bill / Ship pill is as wide as "Ship" (2026-12-03, on request), the
+   split one in two equal halves; AG / LP are both 30px (.fcu-slot--kind). */
+.fcu-slot--flag .fcu-pill { width: 42px; justify-content: center; padding: 0; }
+.fcu-slot--flag .fcu-pill--both .fcu-pill__half { flex: 1 1 0; padding: 0; justify-content: center; text-align: center; }
+/* The letters were centred in their halves by measurement, but each half's
+   outer end is rounded, so they looked pushed outwards (reported
+   2026-12-03). 2px on the rounded side moves each 1px towards the seam. */
+.fcu-slot--flag .fcu-pill--both .fcu-pill__half:first-child { padding-left: 2px; }
+.fcu-slot--flag .fcu-pill--both .fcu-pill__half:last-child { padding-right: 2px; }
 .fcu-namecell .fcu-name { max-width: 360px; }
 @media (max-width: 767px) {
   .fcu-namecell .fcu-name { max-width: calc(80vw - 210px); }
@@ -3340,3 +3351,238 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
   .fcu-mail { padding: 8px 16px 24px; }
 }
 .fcu-panel__actions:has(+ .fcu-tabs) { border-bottom: 0; padding-bottom: 8px; }
+
+/* ── Sales Blitz (docs/sales-blitz/, 2026-12-03): map on the left, the
+   stops along the drive on the right. Desktop only. ── */
+.fbz-addr .fcu-search { width: 340px; }
+select.fop-input.fbz-min { width: auto; height: 34px; padding-top: 0; padding-bottom: 0; font-size: 14px; }
+.fbz-points { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.fbz-points:empty { display: none; }
+.fbz-point {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 420px; height: 30px; padding: 0 4px 0 10px;
+  border: 1px solid var(--border); border-radius: 15px; background: var(--surface-head); color: var(--text); font-size: 13px; white-space: nowrap;
+}
+.fbz-point b { color: var(--gold-lt); font-weight: 600; }
+.fbz-point button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.fbz-point button:hover { color: var(--text); background: var(--row-hover); }
+.fbz-point button svg { width: 13px; height: 13px; }
+/* The list on the left, the map on the right (2026-12-03, on request). The
+   markup order is map, handle, list, so `order` places them. */
+.fbz-body { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(240px, var(--fbz-split, 42%)); gap: 0; align-items: start; }
+.fbz-side { order: 1; }
+.fbz-split { order: 2; }
+.fbz-mapwrap { order: 3; }
+/* The handle between the map and the list: drag it left or right. */
+.fbz-split { align-self: stretch; display: flex; justify-content: center; cursor: col-resize; touch-action: none; user-select: none; outline: none; }
+.fbz-split::before { content: ""; position: sticky; top: calc(50vh - 28px); width: 4px; height: 56px; border-radius: 2px; background: var(--border); transition: background .12s; }
+.fbz-split:hover::before, .fbz-split:focus-visible::before, .fbz-split--drag::before { background: var(--gold); }
+.fbz-body--drag { cursor: col-resize; user-select: none; }
+.fbz-body--drag .fbz-map { pointer-events: none; }
+.fbz-mapwrap { position: sticky; top: 16px; }
+.fbz-map {
+  height: calc(100vh - 230px); min-height: 420px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  background: var(--surface-head); color: #1a2433;
+}
+.fbz-map .fcu-empty-state { position: static; height: 100%; justify-content: center; color: var(--text); }
+.fbz-map .fcu-empty-state svg { width: 28px; height: 28px; color: var(--muted); }
+.fbz-legend { display: flex; gap: 16px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.fbz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fbz-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.25px solid var(--navy-dark); }
+.fbz-dot--off { background: #9aa7b8; opacity: .6; }
+.fbz-info { font: 13px/1.4 Barlow, sans-serif; color: #1a2433; max-width: 280px; }
+.fbz-info > div + div { margin-top: 8px; padding-top: 8px; border-top: 1px solid #d5dbe5; }
+.fbz-info span { color: #5b6b82; font-size: 12px; }
+/* Customer drawer on Sales Blitz (2026-12-03, on request): the Customers
+   page's panel, but it lies over the page instead of moving it over. */
+body.fbz-on.fcu-panel-open, body.fbz-on.fcu-panel-open.fcu-panel-wide { padding-right: 0; }
+/* Google's popup keeps an empty 48px header row for its close button. Here
+   the button sits in the top right corner over the text instead, so the
+   popup is only as tall as its text (2026-12-03, on request). */
+.fbz-map .gm-style-iw-c { padding: 10px 12px !important; }
+.fbz-map .gm-style-iw-d { overflow: auto !important; padding: 0 !important; }
+.fbz-map .gm-style-iw-chr { position: absolute; top: 0; right: 0; z-index: 1; }
+.fbz-map .gm-style-iw-chr button.gm-ui-hover-effect { width: 28px !important; height: 28px !important; }
+.fbz-map .gm-style-iw-chr button.gm-ui-hover-effect > span { width: 16px !important; height: 16px !important; margin: 6px !important; }
+.fbz-map .fbz-info { padding-right: 20px; max-width: none; }
+/* Address: street on one line, city / state / ZIP on the next, never wrapped. */
+/* Popup's bottom row: Customer / Prospect chip, then the route button. */
+.fbz-info .fbz-info__foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.fbz-info .fbz-info__kind { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #fff; }
+.fbz-info .fbz-info__kind--customer { background: #9a7420; }
+.fbz-info .fbz-info__kind--prospect { background: #4a80c4; }
+.fbz-info .fbz-info__btn { margin-left: auto; padding: 2px 9px; border: 1px solid #0e2245; border-radius: 999px; background: #fff; color: #0e2245; font: 600 11.5px/1.4 Barlow, sans-serif; cursor: pointer; white-space: nowrap; }
+.fbz-info .fbz-info__btn:hover { background: #0e2245; color: #fff; }
+.fbz-info .fbz-info__none { display: block; white-space: nowrap; font-size: 13px; }
+.fbz-info .fbz-info__l { display: block; white-space: nowrap; color: inherit; font-size: inherit; }
+.fbz-side { min-width: 0; }
+.fbz-say { margin: 0 0 12px; font-size: 15px; line-height: 1.5; color: var(--text); }
+.fbz-say:empty { display: none; }
+.fbz-say b { color: var(--white); font-weight: 600; }
+.fbz-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.fbz-links:empty { display: none; }
+.fbz-links__l { font-size: 13px; color: var(--muted); }
+.fbz-links .fop-ext { margin-left: .35em; }
+/* The list grows with the page (one scrollbar, 2026-12-03 on request); it
+   only scrolls sideways, for the columns that do not fit. */
+.fbz-frame { max-height: none; height: auto; min-height: 300px; overflow-x: auto; overflow-y: hidden; }
+/* The header row lives in a bar above the list that sticks to the top of
+   the window (plain CSS sticky, sized by sizeHead() in initSalesBlitz). Its
+   16px of padding is the same gap the sticky map keeps, and it is painted in
+   the page colour so no rows show above the header. The list's own header
+   (.fbz-ghost) is flattened: it only sets the column widths. */
+:root { --fbz-cover: #0a1a33; }
+html[data-theme="light"] { --fbz-cover: #f5f8fa; }
+.fbz-headbar { position: sticky; top: 0; z-index: 5; margin-top: -12px; padding-top: 16px; background: var(--fbz-cover); }
+.fbz-headbar[hidden] { display: none; }
+.fbz-headbar__in {
+  overflow: hidden; border: 1px solid var(--border); border-bottom: 0; border-radius: 10px 10px 0 0;
+  background: linear-gradient(var(--surface-head), var(--surface-head)), var(--fbz-cover);
+}
+.fbz-grid--head { table-layout: fixed; min-width: 0; }
+.fbz-grid--head th { background: none; overflow: hidden; text-overflow: ellipsis; }
+.fbz-frame.fbz-frame--headed { border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; min-height: 0; }
+.fbz-grid thead.fbz-ghost th { height: 0; padding-top: 0; padding-bottom: 0; line-height: 0; border: 0; visibility: hidden; overflow: hidden; }
+.fbz-frame .fcu-empty-state svg { width: 28px; height: 28px; color: var(--muted); }
+.fbz-grid tbody tr { cursor: default; }
+.fbz-grid .fbz-check { width: 1px; padding-left: 12px; padding-right: 0; }
+.fbz-grid .fbz-check input { width: 16px; height: 16px; accent-color: var(--gold); cursor: pointer; }
+.fbz-grid td.fbz-name { white-space: nowrap; max-width: none; overflow: visible; }
+/* The Customers table's slots (id, AG / LP, Bill / Ship), then Customer /
+   Prospect + PH, then the name (2026-12-03, on request). */
+.fbz-namecell { display: grid; grid-template-columns: 58px 30px 44px 72px 250px; gap: 6px; align-items: center; }
+/* Customer / Prospect and PH each fill their slot, text centred, so they
+   line up down the list like the other chips. */
+.fbz-slot--type .fcu-pill { width: 72px; justify-content: center; padding: 0; }
+.fbz-slot--ph .fcu-pill { width: 30px; justify-content: center; padding: 0; }
+/* The name, then PH right after it (2026-12-03, on request); a long name
+   gives way with an ellipsis and PH stays in view. */
+.fbz-namecell__end { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fbz-namecell__end .fbz-slot--ph { flex: none; }
+.fbz-namecell__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbz-grid tr.fbz-off td { opacity: .55; }
+.fbz-grid tr.fbz-off td.fbz-check { opacity: 1; }
+/* Heading row above the customers added from off the route. */
+.fbz-grid tr.fbz-sep td { padding: 14px 12px 6px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--muted); background: transparent; }
+.fbz-grid tr.fbz-sep:hover td { background: transparent; }
+.fbz-pill--customer { background: #9a7420; }
+.fbz-pill--prospect { background: #4a80c4; }
+.fbz-pill--ph { background: #4e8a3e; }
+
+.fbz-links__note { flex-basis: 100%; }
+.fbz-legend { flex-wrap: wrap; }
+/* Sales Blitz: the "i" beside the count lists who is left out (hover, focus or click). */
+.fbz-ign { position: relative; display: inline-flex; align-items: center; }
+.fbz-ign__btn { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.fbz-ign__btn:hover, .fbz-ign__btn:focus-visible, .fbz-ign--open .fbz-ign__btn { color: var(--gold-lt); background: var(--row-hover); }
+.fbz-ign__btn svg { width: 17px; height: 17px; }
+.fbz-ign__pop {
+  display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 280px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--navy-dark); color: var(--text);
+  font: 400 13.5px/1.45 Barlow, sans-serif; text-transform: none; letter-spacing: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+.fbz-ign:hover .fbz-ign__pop, .fbz-ign:focus-within .fbz-ign__pop, .fbz-ign--open .fbz-ign__pop { display: block; }
+.fbz-ign__pop b { display: block; margin-bottom: 4px; color: var(--white); font-weight: 600; }
+.fbz-ign__pop ul { margin: 0 0 6px; padding-left: 18px; }
+.fbz-ign__pop [data-cell="ignored"] { color: var(--muted); }
+.fbz-ign__pop [data-cell="ignored"]:empty { display: none; }
+/* Sales Blitz map buttons (fill the window, my location), styled like Google's own. */
+.fbz-ctls { display: flex; flex-direction: column; gap: 8px; margin: 10px; }
+.fbz-ctl { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 2px; background: #fff; color: #555; cursor: pointer; box-shadow: 0 1px 4px -1px rgba(0, 0, 0, .3); }
+.fbz-ctl:hover { color: #111; }
+.fbz-ctl svg { width: 20px; height: 20px; }
+/* !important: Google Maps sets position: relative inline on the map element. */
+.fbz-map.fbz-map--full { position: fixed !important; inset: 0; z-index: 4000; width: 100vw; height: 100vh; max-height: none; border: 0; border-radius: 0; }
+html.fbz-noscroll { overflow: hidden; }
+/* Sales Blitz map markers (Google advanced markers, HTML elements). Fixed
+   colours: they sit on Google's light map in both themes. */
+.fbz-pin { display: grid; place-items: center; box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px;
+  border: 2px solid #0e2245; background: #c8962a; color: #0e2245; font: 700 12.5px/1 "Barlow Condensed", Barlow, sans-serif; letter-spacing: .2px;
+  box-shadow: 0 1px 4px rgba(9, 21, 41, .45); transform: translateY(50%); cursor: pointer; transition: transform .12s, box-shadow .12s; }
+.fbz-pin:hover { transform: translateY(50%) scale(1.15); }
+.fbz-pin--prospect { background: #4a80c4; color: #fff; }
+.fbz-pin--off { min-width: 12px; width: 12px; height: 12px; padding: 0; border-width: 1.5px; border-color: rgba(14, 34, 69, .55); background: #9aa7b8; opacity: .75; box-shadow: none; }
+.fbz-pin--picked { transform: translateY(50%) scale(1.3); box-shadow: 0 0 0 3px #fff, 0 2px 8px rgba(9, 21, 41, .6); }
+.fbz-pin--picked:hover { transform: translateY(50%) scale(1.3); }
+/* Start, end and via points: a navy teardrop with a gold letter, its tip on the point. */
+.fbz-pt { display: grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px; margin-bottom: 7px; border-radius: 50% 50% 50% 0;
+  border: 2px solid #c8962a; background: #0e2245; box-shadow: 0 2px 6px rgba(9, 21, 41, .5); transform: rotate(-45deg); cursor: grab; }
+.fbz-pt span { transform: rotate(45deg); color: #e0aa38; font: 700 15px/1 "Barlow Condensed", Barlow, sans-serif; }
+/* Legend dots match the markers. */
+.fbz-legend .fbz-dot { border: 2px solid #0e2245; }
+.fbz-me { box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 3px solid #fff; background: #1a73e8; box-shadow: 0 1px 4px rgba(9, 21, 41, .5); transform: translateY(50%); cursor: pointer; }
+/* Sales Blitz map buttons in the look of Google Maps' own (2026-12-03, on
+   request): white rounded squares, dark icons, + and − joined in one pill. */
+.fbz-ctls { gap: 8px; margin: 10px; }
+.fbz-ctl { width: 36px; height: 36px; border-radius: 10px; color: #1f1f1f; box-shadow: 0 1px 3px rgba(60, 64, 67, .3), 0 4px 8px 3px rgba(60, 64, 67, .15); }
+.fbz-ctl:hover { color: #000; background: #f1f3f4; }
+.fbz-ctl svg { width: 19px; height: 19px; stroke-width: 2.25; }
+.fbz-zoom { display: flex; flex-direction: column; border-radius: 10px; background: #fff; box-shadow: 0 1px 3px rgba(60, 64, 67, .3), 0 4px 8px 3px rgba(60, 64, 67, .15); overflow: hidden; }
+.fbz-zoom .fbz-ctl { border-radius: 0; box-shadow: none; }
+/* Trash can: drop a start, end or via pin on it to remove the point. */
+.fbz-trash { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 0 16px 16px; border-radius: 50%; background: #fff; color: #b3261e; box-shadow: 0 1px 3px rgba(60, 64, 67, .3), 0 4px 8px 3px rgba(60, 64, 67, .15); transition: transform .12s ease, background-color .12s ease, color .12s ease; }
+.fbz-trash[hidden] { display: none; }
+.fbz-trash svg { width: 24px; height: 24px; stroke-width: 2.25; }
+.fbz-trash--on { transform: scale(1.15); }
+.fbz-trash--hot { transform: scale(1.35); background: #b3261e; color: #fff; }
+.fbz-zoom .fbz-ctl + .fbz-ctl { position: relative; }
+.fbz-zoom .fbz-ctl + .fbz-ctl::before { content: ""; position: absolute; top: 0; left: 8px; right: 8px; height: 1px; background: #e0e0e0; }
+/* Sales Blitz summary block (tidied 2026-12-03): the cities on their own quiet
+   line, the tiles sharing one even row, and one compact action row. */
+.fbz-say__cities { display: block; margin-top: 2px; font-size: 13.5px; color: var(--muted); }
+.fbz-say__cities b { color: var(--text); }
+/* ── Pinned top section (2026-12-03, on request: "the map on the right
+   should never scroll up or down"). .fbz-top (title, filters, sentence,
+   Start / End) sticks where it sits on an unscrolled page (--fbz-pad), so it
+   never moves; the map and the list's header row stick right under it
+   (--fbz-top, both set by sizeTop() in app.js). Only the list scrolls. The
+   shadow covers the strip above it, where rows would otherwise show. ── */
+.fbz-top {
+  position: sticky; top: var(--fbz-pad, 0px); z-index: 6; display: flow-root;
+  background: var(--fbz-cover); box-shadow: 0 -64px 0 var(--fbz-cover);
+}
+.fbz .fbz-mapwrap { top: var(--fbz-top, 16px); display: flex; flex-direction: column; height: calc(100vh - var(--fbz-top, 16px) - var(--fbz-bot, 25px)); }
+.fbz .fbz-mapwrap > .fbz-map { flex: 1 1 auto; height: auto; min-height: 200px; }
+.fbz .fbz-legend { flex: none; }
+.fbz .fbz-headbar { top: calc(var(--fbz-top, 16px) - 16px); }
+/* The sentence on the left, Start / End on the right. wrap-reverse: chips
+   too wide to sit beside the sentence take the whole row and the sentence
+   drops under them. (The cross axis is flipped, so flex-end is the top.) */
+.fbz-bar { display: flex; flex-wrap: wrap-reverse; align-items: flex-end; gap: 8px 16px; margin-bottom: 12px; }
+.fbz-bar:not(:has(> :not(:empty))) { display: none; }
+/* Chips that fit above the map hang under the pinned section, on the right,
+   and take no room in it: the list (and its sentence) starts level with them. */
+.fbz--lift .fbz-bar { position: absolute; top: 100%; right: 0; margin: 0; flex-wrap: nowrap; }
+.fbz--lift .fbz-bar .fbz-points { flex-wrap: nowrap; }
+.fbz--lift .fbz-mapwrap { box-sizing: border-box; padding-top: var(--fbz-hang, 0px); }
+.fbz-bar .fbz-say { flex: 1 1 320px; min-width: 0; margin: 0; }
+.fbz-bar .fbz-points { flex: 0 1 auto; max-width: 100%; margin: 0 0 0 auto; justify-content: flex-end; }
+.fbz .frp-totals { flex-wrap: wrap; }
+/* Each tile is at least as wide as its text (flex-basis auto; a fixed 96px
+   basis let "6 h 32 min 363.4 mi" run out of its box, reported 2026-12-03)
+   and they share what is left; a tile that does not fit drops to a new row. */
+.fbz .frp-tile { flex: 1 1 auto; min-width: 96px; }
+.fbz .frp-tile__v { white-space: nowrap; }
+.fbz .frp-tile__v small { margin-left: 2px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.fbz-links { row-gap: 6px; }
+.fbz-links__l { margin-left: 6px; }
+.fbz-links > .fbz-links__l:first-child { margin-left: 0; }
+.fbz-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.fbz-chips .fop-btn { padding-left: 10px; padding-right: 10px; }
+.fbz-done { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--text); background: var(--surface-head); border: 1px solid var(--border); }
+.fbz-done svg { width: 15px; height: 15px; color: var(--gold-lt); }
+/* One fixed height for everything in the action row (2026-12-03, reported:
+   Optimize, Open route and Copy looked like three heights). */
+.fbz-links .fop-btn, .fbz-links .fbz-done {
+  box-sizing: border-box; height: 30px; padding-top: 0; padding-bottom: 0;
+  display: inline-flex; align-items: center; line-height: 1; border-width: 1px; border-style: solid; box-shadow: none;
+}
+.fbz-links .fop-btn:not(.fop-btn--ghost) { border-color: transparent; }
+.fbz-chips { align-items: center; }
+/* Sidebar peek (Sales Blitz, rail.js): the rail is collapsed and opens over
+   the page while hovered or focused, so the page keeps the collapsed gutter. */
+html.fop-rail-peek body.fop-has-rail { padding-left: 64px; }
+html.fop-rail-peek .fop-rail { transition: width .12s ease; }
+html.fop-rail-peek.fop-rail-x .fop-rail { box-shadow: 6px 0 24px rgba(0, 0, 0, .28); }
+/* Peek: the items keep the collapsed rail's 10px top and bottom padding when
+   it opens, so the icons do not move as it opens and closes on hover. */
+html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }

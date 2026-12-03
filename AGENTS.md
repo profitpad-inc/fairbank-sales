@@ -21,6 +21,7 @@ Read [HANDOFF.md](HANDOFF.md) first. It describes what this project does, how it
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/admin/users` (Users page; needs an admin's session token). Its partner `e-order-placement/admin/user-update` is a POST that writes HubSpot user settings, so it is off limits.
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/reports?report=top&owner=all` (Project Harvest reports; read-only; needs a session token; `report` = top, new, leaky, equipment or parts)
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/executive?owner=all&region=all` (Executive Dash; read-only; needs a session token; `owner=mine|all`, `owner_id=<id>|none`, `region=all|plains|west|none`)
+  - `https://n8n.fairbankequipment.com/webhook/e-order-placement/sales-blitz/route?points=lat,lng;lat,lng&width=5` and `.../sales-blitz/legs?points=lat,lng;lat,lng;...` (Sales Blitz; read-only; need a session token; each call is one or more billed Google Routes requests)
   - `https://n8n.fairbankequipment.com/webhook/fairbank-product-inquiry?...` (customer search: `e_customer_name=<text>`; `e_customer_id` alone does not work)
 - **Do not send POST, PUT, PATCH or DELETE requests** to any webhook. A POST to `outlook-dash` overwrites the live sync settings in production; a POST to `e-order-placement/*` or `update-hs-deal` writes to live Eclipse orders or HubSpot deals.
 - Keep the existing navy and gold colour scheme, the Barlow and Barlow Condensed fonts, and the visual style unless the user asks otherwise.
@@ -34,6 +35,7 @@ Read [HANDOFF.md](HANDOFF.md) first. It describes what this project does, how it
 - Yes: `docs/outlook-integration/*`
 - Yes: `docs/product-lookup/*` (added 2026-10-23, on request)
 - Yes: `docs/sales-outreach/*` (added 2026-10-29, on request)
+- Yes: `docs/sales-blitz/*` (added 2026-12-03, on request)
 - Yes: `docs/auth.js`, `README.md`, `HANDOFF.md`, `AGENTS.md`
 - One line only: the `auth.js` script tag in `docs/index.html` and `docs/product-inquiry/index.html`
 - No: `eclipse-branch-selector/*` (symlink to the original HubSpot project, read-only reference)

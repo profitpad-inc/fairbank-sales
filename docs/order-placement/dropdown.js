@@ -61,6 +61,15 @@
       var rest = all.filter(function (o) { return exact.indexOf(o) < 0 && labelOf(o).toLowerCase().indexOf(q) >= 0; });
       return exact.concat(rest).map(function (o) { return { o: o }; });
     }
+    // Owner pickers (select.fcu-owner; 2026-12-03, on request): the picked
+    // owner is first in the open list, above the fixed choices, so it is in
+    // view without scrolling. Not for the blank choice or All / My / No
+    // owner, which are already at the top. The <select> itself is untouched.
+    var pickedOpt = select.options[select.selectedIndex];
+    if (select.classList.contains("fcu-owner") && pickedOpt && ["", "all", "mine", "none"].indexOf(pickedOpt.value) === -1) {
+      all.splice(all.indexOf(pickedOpt), 1);
+      all.unshift(pickedOpt);
+    }
     var lastGroup = null;
     all.forEach(function (o) {
       var g = o.parentNode && o.parentNode.tagName === "OPTGROUP" ? o.parentNode : null;

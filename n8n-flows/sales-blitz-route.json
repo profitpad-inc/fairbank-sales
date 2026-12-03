@@ -1,0 +1,361 @@
+{
+  "name": "e-order-placement: sales blitz route",
+  "nodes": [
+    {
+      "id": "6d607524-9edd-5ad0-b4f0-3cf91a647402",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "e-order-placement/sales-blitz/route",
+        "responseMode": "responseNode",
+        "authentication": "jwtAuth",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "7781101e-3c4c-5a6c-bd4c-a1b305797a97",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      }
+    },
+    {
+      "id": "885140d3-83f6-564f-9516-a7d6709db999",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Sales Blitz (docs/sales-blitz/, 2026-12-03): the drive between the points the\n// rep clicked on the map, and every customer and prospect near it. Read-only:\n// Google Routes API (computeRoutes) for the line, the fairbank warehouse\n// (hs_customers with latitude / longitude, ph_revenue) for the companies.\n//   ?points=lat,lng;lat,lng;...   2 to 10 points: start, via points, end\n//   &width=2|5|10|25    miles either side of the drive (default 5)\n//   &owner=mine|all     all (default) = every company; mine = the rep's HubSpot owner (from e_user_id)\n//   &owner_id=N|none    one HubSpot owner, or companies with no owner; replaces mine\n//   &e_user_id=X        the rep (the page's FB_USER, so acting as a rep works)\n//   ?all=1              no drive: every customer for the owner filter (the 1,500 with\n//                       the highest sales), no points and no width (2026-12-03)\nconst p = $input.first().json.query || {};\nconst bad = (msg) => ({ \"ok\": false, \"statusCode\": 400, \"body\": { \"error\": msg } });\nconst all = String(p.all || '').trim() === '1';\nconst parts = all ? [] : String(p.points || '').split(/[;|]/).map((x) => x.trim()).filter(Boolean);\nif (!all && parts.length < 2) return bad('Pick a start and an end.');\nif (parts.length > 10) return bad('At most 10 points (start, 8 via points, end).');\nconst points = [];\nfor (const s of parts) {\n  const m = /^(-?\\d{1,2}(?:\\.\\d{1,7})?),(-?\\d{1,3}(?:\\.\\d{1,7})?)$/.exec(s);\n  if (!m) return bad('Bad points');\n  const lat = Number(m[1]), lng = Number(m[2]);\n  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return bad('Bad points');\n  points.push({ lat, lng });\n}\nconst width = all ? 0 : Number(String(p.width || '5').trim());\nif (!all && ![2, 5, 10, 25].includes(width)) return bad('Bad width');\nconst ownerId = String(p.owner_id || '').trim().toLowerCase();\nif (ownerId && !/^(\\d{1,15}|none)$/.test(ownerId)) return bad('Bad owner_id');\nconst eUserId = String(p.e_user_id || '').trim().toUpperCase();\nif (eUserId && !/^[A-Z0-9._-]{1,30}$/.test(eUserId)) return bad('Bad e_user_id');\nconst mine = String(p.owner || 'all').toLowerCase() === 'mine' && !ownerId;\nif (mine && !eUserId) return bad('My customers needs your Eclipse user id (e_user_id).');\nconst wp = (x) => ({ location: { latLng: { latitude: x.lat, longitude: x.lng } } });\n// TRAFFIC_UNAWARE with at most 10 intermediates: the basic Routes SKU.\nconst body = all ? null : {\n  origin: wp(points[0]),\n  destination: wp(points[points.length - 1]),\n  intermediates: points.slice(1, -1).map(wp),\n  travelMode: 'DRIVE',\n  routingPreference: 'TRAFFIC_UNAWARE',\n  polylineQuality: 'OVERVIEW',\n  polylineEncoding: 'ENCODED_POLYLINE',\n};\nreturn {\n  \"ok\": true,\n  \"all\": all,\n  \"points\": points,\n  \"width\": width,\n  \"mine\": mine,\n  \"ownerId\": ownerId,\n  \"eUserId\": eUserId,\n  \"body\": body\n};\n"
+      }
+    },
+    {
+      "id": "18ab6bc4-e450-53b3-b15f-f122318fc841",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c9ad37c0-6744-52ea-8ac3-7143157eb4be",
+      "name": "Google: route",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://routes.googleapis.com/directions/v2:computeRoutes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,routes.legs.distanceMeters,routes.legs.duration"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "s5mkj2P7i9AEvAea",
+          "name": "fairbank gmaps auth"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "acab42ec-7b03-56bd-b446-6d3cd14def17",
+      "name": "cache: owners",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- The rep's HubSpot owner and the owner list, from the cache filled every 15 minutes\n-- by workflow `hs owners cache` (the same query as e-order-placement: reports).\nSELECT\n  (SELECT coalesce(json_agg(json_build_object('id', id, 'userId', user_id, 'firstName', first_name,\n     'lastName', last_name, 'email', email, 'archived', archived) ORDER BY id), '[]') FROM hs_owners) AS owners,\n  (SELECT o.id FROM hs_users u JOIN hs_owners o ON o.user_id = u.hs_internal_user_id\n   WHERE upper(btrim(u.e_user_id)) = upper(btrim($1)) LIMIT 1) AS my_owner_id;",
+        "options": {
+          "queryReplacement": "={{ $('Validate').first().json.eUserId || '-' }}"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "id": "30435ff7-fc76-5817-a43d-4eb535f5c29b",
+      "name": "Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Google's route -> the line as points, then the SQL for the companies that\n// could be near it. The line is cut into up to 40 pieces; each piece's\n// bounding box, padded by the corridor width, goes into the WHERE (so a long\n// diagonal drive does not pull in everything inside one huge box). Shape then\n// measures each company against the line. Every value put into the SQL is a\n// number made here, checked digits, or a fixed word.\nconst v = $('Validate').first().json;\n// all = no drive (Validate): Google was not asked, so that node has no data.\nconst g = v.all ? {} : ($('Google: route').first().json || {});\nconst EMPTY = \"SELECT '[]'::json AS rows, NULL::timestamptz AS refreshed_at;\";\nconst gmsg = (e) => String((e && (e.message || e.description)) || (typeof e === 'string' ? e : '') || 'no answer').slice(0, 300);\nconst o = $('cache: owners').first().json || {};\nconst myOwnerId = /^\\d+$/.test(String(o.my_owner_id || '')) ? String(o.my_owner_id) : '';\nlet ownerSql = '';\nif (v.ownerId === 'none') ownerSql = \" AND coalesce(c.owner_id, '') = ''\";\nelse if (v.ownerId) ownerSql = \" AND c.owner_id = '\" + v.ownerId + \"'\";\nelse if (v.mine) ownerSql = \" AND c.owner_id = '\" + (myOwnerId || '0') + \"'\";\nconst SELECT_C = \"  SELECT c.hs_id, c.e_customer_id, c.name, c.address, c.address2, c.city, coalesce(nullif(c.state_2char, ''), c.state) AS state, c.zip,\\n\" +\n  '    c.latitude AS lat, c.longitude AS lng, c.owner_id, c.billto_shipto_flag, c.ph_type, c.phone,\\n' +\n  '    r.ty_ytd, r.ly_ytd, r.ly_full, r.last_order_date\\n' +\n  '  FROM hs_customers c\\n' +\n  \"  LEFT JOIN ph_revenue r ON r.key_type = CASE WHEN coalesce(c.billto_shipto_flag, '') LIKE '%bill_to%' THEN 'bill_to' ELSE 'ship_to' END\\n\" +\n  '    AND r.e_customer_id = c.e_customer_id\\n' +\n  '  WHERE NOT coalesce(c.archived, false) AND c.latitude IS NOT NULL AND c.longitude IS NOT NULL\\n';\nconst TAIL = \"SELECT (SELECT coalesce(json_agg(c), '[]'::json) FROM c) AS rows,\\n\" +\n  '  (SELECT max(refreshed_at) FROM ph_revenue) AS refreshed_at;';\n// No drive: customers only (an Eclipse id), minus the accounts the page never\n// lists (***cash*** names, PO Box addresses, customer 14766: bzIgnored() in\n// app.js), the 1,500 with the highest sales (one more row tells Shape there\n// were more).\nif (v.all) {\n  return {\n    \"sql\": 'WITH c AS (\\n' + SELECT_C +\n      \"    AND coalesce(btrim(c.e_customer_id::text), '') <> ''\\n\" +\n      \"    AND coalesce(c.name, '') NOT ILIKE '%***cash***%'\\n\" +\n      \"    AND coalesce(c.address, '') !~* 'p[.]?[[:space:]]*o[.]?[[:space:]]*box'\\n\" +\n      \"    AND btrim(c.e_customer_id::text) <> '14766'\" + ownerSql + '\\n' +\n      '  ORDER BY greatest(coalesce(r.ty_ytd, 0), coalesce(r.ly_full, 0)) DESC, c.name\\n' +\n      '  LIMIT 1501)\\n' + TAIL,\n    \"myOwnerId\": myOwnerId,\n    \"pts\": [],\n    \"route\": null\n  };\n}\nif (g.error) return { \"fail\": 'Google route failed: ' + gmsg(g.error), \"statusCode\": 502, \"sql\": EMPTY };\nconst route = (g.routes || [])[0];\nif (!route || !route.polyline || !route.polyline.encodedPolyline) {\n  return { \"fail\": 'Google found no drive between those points. Move a point onto a road.', \"statusCode\": 404, \"sql\": EMPTY };\n}\n// Encoded polyline (precision 5) -> [[lat, lng], ...]\nconst decode = (str) => {\n  const out = [];\n  let i = 0, lat = 0, lng = 0;\n  while (i < str.length) {\n    for (const k of [0, 1]) {\n      let shift = 0, result = 0, b;\n      do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);\n      const d = (result & 1) ? ~(result >> 1) : (result >> 1);\n      if (k === 0) lat += d; else lng += d;\n    }\n    out.push([lat / 1e5, lng / 1e5]);\n  }\n  return out;\n};\nconst pts = decode(route.polyline.encodedPolyline);\nif (pts.length < 2) return { \"fail\": 'Google returned an empty route.', \"statusCode\": 502, \"sql\": EMPTY };\nconst secs = (d) => Math.round(Number(String(d || '0').replace(/s$/, '')) || 0);\nconst miles = (m) => Math.round((Number(m) || 0) / 1609.344 * 10) / 10;\nconst size = Math.max(2, Math.ceil(pts.length / 40));\nconst boxes = [];\nfor (let i = 0; i < pts.length - 1; i += size) {\n  const piece = pts.slice(i, i + size + 1);\n  let a = 90, b = -90, c = 180, d = -180;\n  for (const q of piece) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }\n  const padLat = v.width / 69.0;\n  const padLng = v.width / (69.17 * Math.max(0.2, Math.cos(Math.max(Math.abs(a), Math.abs(b)) * Math.PI / 180)));\n  boxes.push('(c.latitude BETWEEN ' + (a - padLat).toFixed(5) + ' AND ' + (b + padLat).toFixed(5) +\n    ' AND c.longitude BETWEEN ' + (c - padLng).toFixed(5) + ' AND ' + (d + padLng).toFixed(5) + ')');\n}\n// Revenue as v_ph_accounts joins it: the bill-to roll-up when the company is\n// a bill-to, else its own ship-to revenue. HubSpot-only prospects have no\n// e_customer_id, so they get no revenue row.\nconst sql = 'WITH c AS (\\n' + SELECT_C +\n  '    AND (' + boxes.join('\\n      OR ') + ')' + ownerSql + '\\n' +\n  '  LIMIT 30000)\\n' + TAIL;\nreturn {\n  \"sql\": sql,\n  \"myOwnerId\": myOwnerId,\n  \"pts\": pts,\n  \"route\": {\n    polyline: route.polyline.encodedPolyline,\n    miles: miles(route.distanceMeters),\n    seconds: secs(route.duration),\n    legs: (route.legs || []).map((l) => ({ miles: miles(l.distanceMeters), seconds: secs(l.duration) })),\n  }\n};\n"
+      }
+    },
+    {
+      "id": "d4e389c4-aa12-5442-abc5-51766042f1b1",
+      "name": "Postgres: companies",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ 'SET jit = off;\\n' + $json.sql }}",
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      }
+    },
+    {
+      "id": "72d7a346-c17c-5b91-920c-c9fcd218981d",
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, route: { polyline, miles, seconds, legs }, width, rows, totals, capped,\n//   refreshed_at, owners, my_owner_id, warnings }\n// rows: the companies within `width` miles of the drive, in the order the\n// drive passes them (along_miles), each with off_route_miles.\n// all (no drive): route is null, rows are the customers by sales, highest\n// first, with off_route_miles null and along_miles 0.\nconst b = $('Build').first().json;\nif (b.fail) return { \"statusCode\": b.statusCode || 502, \"body\": { \"error\": b.fail } };\nconst r = $input.first().json || {};\nif (r.error) return {\n  \"statusCode\": 502,\n  \"body\": { \"error\": 'Database query failed: ' + String(r.error.message || r.error).slice(0, 300) }\n};\nconst v = $('Validate').first().json;\nconst warnings = [];\nconst c = $('cache: owners').first().json || {};\nconst asJson = (x) => { if (typeof x !== 'string') return x; try { return JSON.parse(x); } catch (e) { return null; } };\nconst ownerList = (() => { const x = asJson(c.owners); return Array.isArray(x) ? x : []; })();\nif (c.error || !ownerList.length) warnings.push('Owner names could not be read.');\nconst ownerName = {};\nconst owners = [];\nfor (const o of ownerList) {\n  ownerName[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n  if (!o.archived && ownerName[String(o.id)]) owners.push({ id: String(o.id), name: ownerName[String(o.id)] });\n}\nowners.sort((a, c2) => a.name.localeCompare(c2.name));\nif (v.mine && !b.myOwnerId) warnings.push('No HubSpot owner was found for Eclipse user ' + v.eUserId + ', so My customers is empty.');\n\n// Distance from each company to the line. Flat-earth maths per segment (miles\n// per degree, longitude scaled by the latitude), which is well inside a tenth\n// of a mile at these widths. Each segment's padded box is checked first.\nconst pts = b.pts;\nconst W = v.width;\nconst ALL = !!v.all;\nconst RAD = Math.PI / 180;\nconst KY = 69.0;\nconst segs = [];\nlet total = 0;\nfor (let i = 0; i < pts.length - 1; i++) {\n  const a = pts[i], z = pts[i + 1];\n  const kx = 69.17 * Math.cos(((a[0] + z[0]) / 2) * RAD);\n  const dx = (z[1] - a[1]) * kx, dy = (z[0] - a[0]) * KY;\n  const len = Math.sqrt(dx * dx + dy * dy);\n  const padLat = W / KY, padLng = W / Math.max(1, kx);\n  segs.push({\n    lat: a[0], lng: a[1], kx, dx, dy, len, len2: dx * dx + dy * dy, start: total,\n    minLat: Math.min(a[0], z[0]) - padLat, maxLat: Math.max(a[0], z[0]) + padLat,\n    minLng: Math.min(a[1], z[1]) - padLng, maxLng: Math.max(a[1], z[1]) + padLng,\n  });\n  total += len;\n}\nconst rowsIn = asJson(r.rows);\nconst num = (x) => (x == null || x === '' || !isFinite(Number(x)) ? null : Number(x));\nlet rows = [];\nfor (const x of (Array.isArray(rowsIn) ? rowsIn : [])) {\n  const lat = num(x.lat), lng = num(x.lng);\n  if (lat == null || lng == null) continue;\n  let best = Infinity, along = 0;\n  if (!ALL) for (const s of segs) {\n    if (lat < s.minLat || lat > s.maxLat || lng < s.minLng || lng > s.maxLng) continue;\n    const px = (lng - s.lng) * s.kx, py = (lat - s.lat) * KY;\n    let t = s.len2 ? (px * s.dx + py * s.dy) / s.len2 : 0;\n    t = t < 0 ? 0 : t > 1 ? 1 : t;\n    const ex = px - t * s.dx, ey = py - t * s.dy;\n    const d = Math.sqrt(ex * ex + ey * ey);\n    if (d < best) { best = d; along = s.start + t * s.len; }\n  }\n  if (!ALL && best > W) continue;\n  const eId = x.e_customer_id == null ? '' : String(x.e_customer_id).trim();\n  rows.push({\n    hs_id: x.hs_id == null ? '' : String(x.hs_id),\n    e_customer_id: eId,\n    name: x.name || '',\n    // HubSpot-only companies (no Eclipse id) are prospects.\n    kind: eId ? 'customer' : 'prospect',\n    billto_shipto_flag: x.billto_shipto_flag || '',\n    ph_type: x.ph_type || '',\n    address: x.address || '', address2: x.address2 || '', city: x.city || '', state: x.state || '', zip: x.zip || '',\n    phone: x.phone || '',\n    lat, lng,\n    owner_id: x.owner_id ? String(x.owner_id) : '',\n    owner_name: x.owner_id ? (ownerName[String(x.owner_id)] || '') : '',\n    ty_ytd: num(x.ty_ytd) || 0, ly_ytd: num(x.ly_ytd) || 0, ly_full: num(x.ly_full) || 0,\n    last_order_date: x.last_order_date || null,\n    off_route_miles: ALL ? null : Math.round(best * 10) / 10,\n    along_miles: ALL ? 0 : Math.round(along * 10) / 10,\n  });\n}\nconst top = (x) => Math.max(x.ty_ytd, x.ly_full);\nif (ALL) rows.sort((a, z) => top(z) - top(a) || a.name.localeCompare(z.name));\nelse rows.sort((a, z) => a.along_miles - z.along_miles || a.off_route_miles - z.off_route_miles || a.name.localeCompare(z.name));\nconst CAP = 1500;\nconst found = rows.length;\nconst capped = found > CAP;\nif (capped && ALL) {\n  rows = rows.slice(0, CAP);\n  warnings.push('Showing the ' + CAP.toLocaleString('en-US') + ' customers with the highest sales. Pick an owner or My customers to see fewer.');\n} else if (capped) {\n  // Keep the closest to the road, still in drive order.\n  const keep = new Set(rows.slice().sort((a, z) => a.off_route_miles - z.off_route_miles).slice(0, CAP).map((x) => x.hs_id));\n  rows = rows.filter((x) => keep.has(x.hs_id));\n  warnings.push(found.toLocaleString('en-US') + ' companies are within ' + W + ' miles of this drive. Showing the ' + CAP.toLocaleString('en-US') +\n    ' closest to the road; pick a narrower corridor or My customers to see fewer.');\n}\nconst places = new Set();\nconst cities = [];\nconst citySeen = new Set();\nlet customers = 0, prospects = 0;\nfor (const x of rows) {\n  places.add(x.lat + ',' + x.lng);\n  if (x.kind === 'customer') customers++; else prospects++;\n  const city = [String(x.city || '').trim(), String(x.state || '').trim()].filter(Boolean).join(', ');\n  const key = city.toLowerCase();\n  if (city && !citySeen.has(key)) { citySeen.add(key); cities.push(city); }\n}\nreturn {\n  \"statusCode\": 200,\n  \"body\": {\n    success: true, all: ALL, route: b.route, width: W, rows,\n    totals: { stops: places.size, accounts: rows.length, customers, prospects, cities, found },\n    capped, refreshed_at: r.refreshed_at || null, owners, my_owner_id: b.myOwnerId, warnings,\n  }\n};\n"
+      }
+    },
+    {
+      "id": "d8e6b4c3-384e-5bd0-b654-97da12de7b3b",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "71368651-3488-453c-8afc-404361d369b9",
+              "leftValue": "={{ $json.all }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -160
+      ],
+      "id": "2e2d1684-a6b0-49d7-bb98-c585062e396c",
+      "name": "All?"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "All?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google: route": {
+      "main": [
+        [
+          {
+            "node": "cache: owners",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cache: owners": {
+      "main": [
+        [
+          {
+            "node": "Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build": {
+      "main": [
+        [
+          {
+            "node": "Postgres: companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres: companies": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All?": {
+      "main": [
+        [
+          {
+            "node": "cache: owners",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google: route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
