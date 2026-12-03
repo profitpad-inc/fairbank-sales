@@ -13858,7 +13858,7 @@
   // off), made by the user 2026-12-03. Before it: Google's DEMO_MAP_ID.
   var GMAPS_MAP_ID = "6387dd82f59853f1d7af3c4e";
   var GMAPS_DIR = "https://www.google.com/maps/dir/?api=1&travelmode=driving";
-  var BZ_WIDTHS = [2, 5, 10, 25];
+  var BZ_WIDTHS = [2, 5, 20, 50];
   var BZ_MAX_POINTS = 10;     // start, 8 via points, end (the route flow's limit)
   var BZ_LEG_POINTS = 150;    // the legs flow's limit
   var BZ_LINK_STOPS = 10;     // origin + 9 waypoints + destination per link
@@ -14737,7 +14737,7 @@
             pick(list[0].hs_id, true);
           });
           stopMarkers.push(m);
-          markerByKey[k] = { marker: m, list: list };
+          markerByKey[k] = { marker: m, list: list, z: on ? 10 : 1 };
         });
         if (st.fit && path.length) {
           var b = new gm.LatLngBounds();
@@ -14762,6 +14762,12 @@
       var tr = null;
       frame.querySelectorAll("tr[data-hs]").forEach(function (x) { if (x.getAttribute("data-hs") === hsId) tr = x; });
       if (tr) { tr.classList.add("fcu-picked"); if (fromMap) tr.scrollIntoView({ block: "center" }); }
+      // The picked company's pin goes in front of pins that overlap it
+      // (2026-12-03, on request: picking stop 2 left stop 3's badge on top).
+      Object.keys(markerByKey).forEach(function (k) {
+        var e = markerByKey[k];
+        e.marker.zIndex = e.list.some(function (r) { return r.hs_id === hsId; }) ? 20 : e.z;
+      });
       if (fromMap || !map) return;
       var r = visible().filter(function (x) { return x.hs_id === hsId; })[0];
       var hit = r && markerByKey[bzKey(r)];

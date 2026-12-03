@@ -3391,7 +3391,7 @@ select.fop-input.fbz-min { width: auto; height: 34px; padding-top: 0; padding-bo
 .fbz-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .fbz-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.25px solid var(--navy-dark); }
 .fbz-dot--off { background: #9aa7b8; opacity: .6; }
-.fbz-info { font: 13px/1.4 Barlow, sans-serif; color: #1a2433; max-width: 280px; }
+.fbz-info { font: 13px/1.4 Barlow, sans-serif; color: #1a2433; min-width: 120px; max-width: 280px; }   /* min-width 2026-12-03, on request */
 .fbz-info > div + div { margin-top: 8px; padding-top: 8px; border-top: 1px solid #d5dbe5; }
 .fbz-info span { color: #5b6b82; font-size: 12px; }
 /* Customer drawer on Sales Blitz (2026-12-03, on request): the Customers
