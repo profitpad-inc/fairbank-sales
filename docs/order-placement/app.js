@@ -106,8 +106,14 @@
     return !!(window.FbRail && FbRail.isAdmin && FbRail.isAdmin(window.FB_USER || {}));
   }
   var rawJsonRows = {};
-  function rawJsonAttrs(kind, id) {
-    return 'href="#" data-raw-json="' + esc(kind) + '" data-raw-id="' + esc(id) + '"';
+  function rawJsonAttrs(kind, id, shipId) {
+    return 'href="#" data-raw-json="' + esc(kind) + '" data-raw-id="' + esc(id) + '"' +
+      (shipId ? ' data-raw-ship="' + esc(shipId) + '"' : "");
+  }
+  // An order's ship-to id (its bill-to when it has none), for the order's
+  // Raw JSON link. ex: state.existing (the open generation).
+  function rawShipId(ex) {
+    return String((ex && (ex.ship_to_id || ex.bill_to_id)) || "");
   }
   function rawJsonShow(w, title, text) {
     var out = text;
@@ -118,12 +124,36 @@
       try { w.document.title = title; w.document.body.innerHTML = "<pre></pre>"; w.document.body.firstChild.textContent = out; } catch (e2) { /* tab closed */ }
     }
   }
-  function openRawJson(kind, id) {
+  function openRawJson(kind, id, shipId) {
     var title = "Raw JSON: " + kind + " " + id;
     var w = window.open("", "_blank");
     if (!w) return;
     try { w.document.title = title; w.document.body.textContent = "Loading…"; } catch (e) { /* still opens */ }
     if (kind === "customer-row") { rawJsonShow(w, title, JSON.stringify(rawJsonRows[id] || null)); return; }
+    // An order with its ship-to known (2026-12-03, on request: "return the
+    // shipto as one object, billto as another, and the order as another"):
+    // { ship_to, bill_to, order }. The first two come from customer-lookup on
+    // the ship-to (its `customer` and `bill_to`); a part that fails to load
+    // is { error } and the rest still shows.
+    if (kind === "order" && shipId) {
+      var part = function (url, key, val) {
+        var pu = new URL(url);
+        pu.searchParams.set(key, val);
+        return fetch(pu.toString()).then(function (res) { return res.text(); }).then(function (text) {
+          try { return JSON.parse(text); } catch (e) { return text; }
+        }, function (err) { return { error: (err && err.message) || "Request failed" }; });
+      };
+      Promise.all([part(API.customer, "e_customer_id", shipId), part(API.order, "e_sorder_id", id)]).then(function (a) {
+        var c = a[0];
+        var split = c && typeof c === "object" && (c.customer || c.bill_to);
+        rawJsonShow(w, title, JSON.stringify({
+          ship_to: split ? c.customer || null : c,
+          bill_to: split ? c.bill_to || null : c,
+          order: a[1],
+        }));
+      });
+      return;
+    }
     var u = new URL(kind === "order" ? API.order : API.customer);
     u.searchParams.set(kind === "order" ? "e_sorder_id" : "e_customer_id", id);
     // The response as sent, error answers included.
@@ -137,7 +167,7 @@
     var a = e.target && e.target.closest && e.target.closest("[data-raw-json]");
     if (!a) return;
     e.preventDefault();
-    if (rawJsonOn()) openRawJson(a.getAttribute("data-raw-json"), a.getAttribute("data-raw-id"));
+    if (rawJsonOn()) openRawJson(a.getAttribute("data-raw-json"), a.getAttribute("data-raw-id"), a.getAttribute("data-raw-ship") || "");
   });
 
   // Account application forms (GoSuppli, 2026-12-02, on request): one for a
@@ -3059,7 +3089,7 @@
     function rawOrderLinkHtml() {
       var id = state.existing && (state.existing.e_sorder_id || state.orderId);
       if (!id || !rawJsonOn()) return "";
-      return sideItemHtml("a", "file", "Raw JSON", rawJsonAttrs("order", id));
+      return sideItemHtml("a", "file", "Raw JSON", rawJsonAttrs("order", id, rawShipId(state.existing)));
     }
 
     // Escaped text with every http(s) URL turned into a link (new tab).
@@ -4454,7 +4484,7 @@
         // sidebar (rawOrderLinkHtml()) is hidden when the order is framed in
         // the Orders drawer or the Customers orders panel.
         (rawJsonOn() && state.existing
-          ? '<a class="fop-btn fop-btn--ghost fop-btn--sm" ' + rawJsonAttrs("order", state.existing.e_sorder_id || state.orderId) + ">Raw JSON" + EXT_ICON + "</a>"
+          ? '<a class="fop-btn fop-btn--ghost fop-btn--sm" ' + rawJsonAttrs("order", state.existing.e_sorder_id || state.orderId, rawShipId(state.existing)) +">Raw JSON" + EXT_ICON + "</a>"
           : "");
     }
 
