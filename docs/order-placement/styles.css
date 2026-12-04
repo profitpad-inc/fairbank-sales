@@ -1913,8 +1913,12 @@ html[data-theme="light"] .fop-modal__box { border-radius: 12px; box-shadow: 0 10
 :root { --fop-rail-w: 64px; }
 html.fop-rail-x { --fop-rail-w: 200px; }
 body.fop-has-rail { padding-left: var(--fop-rail-w); transition: padding-left .15s ease; }
+/* z-index 65 (2026-12-04, reported "the menu is behind the customer"):
+   above the customer panel (60) and the orders panel (61), which can
+   reach under the rail when the orders panel pushes the customer panel
+   left on a narrow window. The Settings panel stays above it at 70. */
 .fop-rail {
-  position: fixed; top: 0; bottom: 0; left: 0; z-index: 60;
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 65;
   box-sizing: border-box; width: var(--fop-rail-w);
   display: flex; flex-direction: column; padding: 12px 10px;
   font-size: 14px; font-weight: 500; color: #f2f2f2; background: #333333;
@@ -2979,13 +2983,21 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
    its width. Phones: the orders panel covers the whole screen. */
 /* --fcu-panel-w: the customer (and user) panel's width, 480px since
    2026-11-27 (was 400px; on request, "make this panel a bit wider" for the
-   phone editor). The orders panel leaves it that much room plus 40px. */
+   phone editor). The orders panel leaves it that much room right of the
+   left menu (2026-12-04; it used to leave the panel's width plus 40px from
+   the window's edge, so on a narrow window the panel slid under the menu).
+   While the orders panel is open the customer panel takes at most the room
+   between the menu and the orders panel, so it is never cut off; under
+   1024px that is 320px. */
 :root {
   --fcu-panel-w: 480px;
-  --fcu-orders-w: min(960px, calc(100vw - var(--fcu-panel-w) - 40px));
+  --fcu-orders-w: min(960px, calc(100vw - var(--fop-rail-w) - var(--fcu-panel-w)));
 }
-.fcu-panel { transition: right .25s ease; }
-body.fcu-orders-open .fcu-panel { right: var(--fcu-orders-w); box-shadow: none; }
+.fcu-panel { transition: right .25s ease, width .25s ease; }
+body.fcu-orders-open .fcu-panel {
+  right: var(--fcu-orders-w); box-shadow: none;
+  width: min(var(--fcu-panel-w), calc(100vw - var(--fop-rail-w) - var(--fcu-orders-w)));
+}
 .fcu-orders {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 61;
   left: calc(100vw - var(--fcu-orders-w)); width: auto;
@@ -3001,12 +3013,12 @@ body.fcu-orders-full .fcu-orders { left: var(--fop-rail-w); }
 body.fcu-orders-open .fcu-orders { transform: none; }
 .fcu-orders__frame { flex: 1; width: 100%; border: 0; background: transparent; }
 @media (prefers-reduced-motion: reduce) { .fcu-panel, .fcu-orders { transition: none; } }
-@media (max-width: 1023px) { :root { --fcu-orders-w: calc(100vw - 320px); } }
+@media (max-width: 1023px) { :root { --fcu-orders-w: calc(100vw - var(--fop-rail-w) - 320px); } }
 @media (max-width: 767px) {
   :root { --fcu-orders-w: 100vw; }
   .fcu-orders { z-index: 81; }
   body.fcu-orders-full .fcu-orders { left: 0; }
-  body.fcu-orders-open .fcu-panel { right: 0; }
+  body.fcu-orders-open .fcu-panel { right: 0; width: 100vw; }
 }
 
 /* Order placement framed in that panel (html.fop-embed, set by boot() in

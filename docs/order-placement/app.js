@@ -6426,7 +6426,10 @@
       var kind = ac.kind, r = ac.r, item = ac.items[i];
       acClose();
       if (kind === "customer") pickCustomer(item.e_customer_id);
-      else if (kind === "order") loadExistingOrder(item.e_sorder_id, item.order);
+      // An order searched by its id has no orders list behind it (any
+      // earlier customer's list is dropped), so its back link goes to its
+      // ship-to on the Customers page (exitToOrders()).
+      else if (kind === "order") { state.listCustomer = null; loadExistingOrder(item.e_sorder_id, item.order); }
       else if (kind === "variation") pickVariation(item);
       else setProduct(r, item);
     }
@@ -7137,10 +7140,17 @@
     // Exit on an order (new or existing): back to the orders list it was opened from,
     // with no new requests (the customer and its orders are already loaded;
     // fetchOrders reuses the cache). An order opened straight from
-    // ?e_sorder_id has no list yet, so it loads its bill-to's.
+    // ?e_sorder_id has no list yet, so it loads its bill-to's. On the full
+    // page it goes to the Customers page instead, with the order's ship-to
+    // panel and orders panel open, as if Orders had been clicked on that
+    // customer (2026-12-04, on request: "it should go back to the customer
+    // like it would if i had clicked orders from that customer. show the
+    // shipto"). openInCustomers() keeps the old path when framed.
     function exitToOrders() {
       var lc = state.listCustomer;
+      var shipId = !lc && state.view === "order" ? (rawShipId(state.existing) || state.customerId || "") : "";
       newDraft = null;
+      if (shipId && openInCustomers(shipId)) return;
       leaveExisting();
       if (!lc) { loadCustomer(state.customerId); return; }
       if (state.customer !== lc.data) quoteCache = {};
@@ -7949,6 +7959,7 @@
           else if (orderSearchId(t.value.trim())) {
             var oid = orderSearchId(t.value.trim());
             acClose();
+            state.listCustomer = null;   // back goes to its ship-to (exitToOrders())
             // An invoice id is not a generation: find its generation first.
             if (!isInvoiceSearch(oid)) loadExistingOrder(oid);
             else searchOrder(oid).then(function (items) {
@@ -14989,7 +15000,48 @@
         mapId: GMAPS_MAP_ID,        // advanced markers need a map ID
       });
       infoWin = new g.InfoWindow();
-      map.addListener("click", function (e) { addPoint({ lat: e.latLng.lat(), lng: e.latLng.lng(), label: "" }); });
+      // A click on the map adds a via point. While a popup is open Google
+      // spends that click closing it and fires no map "click" (reported
+      // 2026-12-04), so the click is caught here too: a tap (not a drag)
+      // on bare map while the popup was open closes it and adds the point
+      // at the tapped spot, unless Google's own "click" got there first.
+      var tap = { n: 0, x: 0, y: 0, open: false, added: 0 };
+      var pxProj = new g.OverlayView();   // only for its pixel to lat/lng projection
+      pxProj.onAdd = pxProj.draw = pxProj.onRemove = function () {};
+      pxProj.setMap(map);
+      var popupOpen = false;
+      infoWin.addListener("closeclick", function () { popupOpen = false; });
+      infoWin.addListener("close", function () { popupOpen = false; });
+      var openPopup = infoWin.open;
+      infoWin.open = function () { popupOpen = true; return openPopup.apply(infoWin, arguments); };
+      function bareMap(t) {
+        return t && t.closest && !t.closest(".gm-style-iw-a, .gm-style-iw-c, .gm-style-iw-t, gmp-advanced-marker, .fbz-ctl, .gmnoprint, .gm-style-cc, button, a");
+      }
+      mapEl.addEventListener("pointerdown", function (e) {
+        tap.n++; tap.x = e.clientX; tap.y = e.clientY;
+        tap.open = popupOpen && e.isPrimary !== false && bareMap(e.target);
+      }, true);
+      mapEl.addEventListener("pointerup", function (e) {
+        if (!tap.open || Math.abs(e.clientX - tap.x) > 6 || Math.abs(e.clientY - tap.y) > 6) return;
+        tap.open = false;
+        var n = tap.n, x = e.clientX, y = e.clientY;
+        setTimeout(function () {
+          if (tap.added === n) return;   // Google's "click" added it
+          var pr = pxProj.getProjection();
+          if (!pr) return;
+          var box = map.getDiv().getBoundingClientRect();
+          var ll = pr.fromContainerPixelToLatLng(new g.Point(x - box.left, y - box.top));
+          if (!ll) return;
+          tap.added = n;
+          infoWin.close(); popupOpen = false;
+          addPoint({ lat: ll.lat(), lng: ll.lng(), label: "" });
+        }, 250);
+      }, true);
+      map.addListener("click", function (e) {
+        if (tap.added === tap.n) return;
+        tap.added = tap.n;
+        addPoint({ lat: e.latLng.lat(), lng: e.latLng.lng(), label: "" });
+      });
 
       // ── Map buttons (2026-12-03, on request) ──
       function mapBtn(label, iconName, fn) {
