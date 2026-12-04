@@ -13879,14 +13879,21 @@
           { label: "Ordered", cls: "fex-navy", values: byMonth(pick(d, "booked"), "ALL", "amount") },
           { label: "Billed", cls: "fex-blue", values: byMonth(pick(d, "billed"), null, "amount") },
         ], line: null, frozen: frozenMap(d, st.view === "current") });
-      var views = [
-        ["frozen", "Frozen", "Closed months as they were frozen on the 1st"],
-        ["current", "Current", "Closed months as they are today, with later invoices, conversions and cancels"],
+      var views = [["frozen", "Frozen"], ["current", "Current"]];
+      // One popup for the whole toggle (2026-12-04, on request), styled like
+      // the bar popups (.fex-tip) and shown by CSS on hover or focus: why
+      // Current can differ from Frozen for a closed month.
+      var tips = [
+        "The \"Billed\" orders are based on ship-date, but they don't count until they're paid. " +
+          "So an order could ship on Nov 28, but not be invoiced until Dec 3, at which time its value would be added to \"Billed\" for November.",
+        "A \"Booked\" order could be placed on Nov 28, but cancelled on Dec 3, at which time its value would be removed from \"Booked\" for November.",
       ];
-      var toggle = '<div class="fcu-toolbar"><div class="fcu-toggle" role="group" aria-label="Closed months">' +
+      var tip = '<div class="fex-tip fex-viewtip" role="tooltip" id="fex-viewtip"><div class="fex-tip__head">Frozen vs Current</div>' +
+        '<ul class="fex-tip__body fex-viewtip__list">' + tips.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div>";
+      var toggle = '<div class="fcu-toolbar"><div class="fex-viewwrap"><div class="fcu-toggle" role="group" aria-label="Closed months" aria-describedby="fex-viewtip">' +
         views.map(function (v) {
-          return '<button type="button" data-view="' + v[0] + '" title="' + esc(v[2]) + '" aria-pressed="' + (v[0] === st.view ? "true" : "false") + '">' + esc(v[1]) + "</button>";
-        }).join("") + "</div></div>";
+          return '<button type="button" data-view="' + v[0] + '" aria-pressed="' + (v[0] === st.view ? "true" : "false") + '">' + esc(v[1]) + "</button>";
+        }).join("") + "</div>" + tip + "</div></div>";
       return exCardHtml("$ ordered and billed by month",
         "Ordered: booked orders (open, invoiced or delivered) by order date. Billed: invoiced and delivered orders by ship date.",
         toggle + chart + exLegendHtml([{ cls: "fex-navy", label: "Ordered" }, { cls: "fex-blue", label: "Billed" }]));

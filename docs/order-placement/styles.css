@@ -2723,6 +2723,7 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
   .fcu-search input { font-size: 16px; }
   .fcu-toggle { flex: 1 1 100%; }
   .fcu-toggle button { flex: 1; }
+  .fex-viewwrap { flex: 1 1 100%; }
   .fcu-frame { max-height: none; }
   .fcu-grid th, .fcu-grid td { padding: 0 10px; max-width: 220px; }
   .fcu-grid .fcu-lead { width: 48vw; min-width: 0; max-width: 48vw; }
@@ -3304,6 +3305,13 @@ rect.fex-hit.fex-hit--on { fill: var(--text); fill-opacity: .07; }
 .fex-tip__total { margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--border); }
 .fex-tip__line b, .fex-tip__line span { font-weight: 600; color: var(--white); }
 .fex-tip__note { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.92em; }
+/* Frozen / Current toggle popup (2026-12-04): a .fex-tip shown below the
+   toggle by CSS on hover or keyboard focus, no script. */
+.fex-viewwrap { position: relative; display: inline-flex; }
+.fex-viewtip { display: none; top: calc(100% + 6px); left: 0; width: 380px; max-width: min(380px, 90vw); }
+.fex-viewwrap:hover .fex-viewtip, .fex-viewwrap:has(:focus-visible) .fex-viewtip { display: block; }
+.fex-viewtip__list { margin: 0; padding: 6px 10px 8px 26px; line-height: 1.45; }
+.fex-viewtip__list li + li { margin-top: 6px; }
 @media (max-width: 900px) {
   .fex-pair, .fex-b2b { grid-template-columns: minmax(0, 1fr); }
   .fex-pair > .fex-card { margin-bottom: 0; }
