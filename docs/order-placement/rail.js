@@ -96,6 +96,16 @@
     "czbecher@gmail.com",               // Chris Becher, personal, added 2026-12-03
   ];
 
+  // Who sees the Contacts page for now (2026-12-07, on request: "for now i
+  // only want it showing for me, and if i sign in as dave it should show as
+  // he would see it"): ADMIN_USERS by the real login, so acting as a rep
+  // keeps the link and the page shows that rep's view. Built for every rep
+  // (their own contacts) and execs (everyone); widen this to open it up.
+  function contactsOn(user) {
+    var real = (user && user.acting_for) || user || {};
+    return ADMIN_USERS.indexOf(String(real.e_user_id || "").toUpperCase()) !== -1;
+  }
+
   function isExec(user) {
     var email = String(user.email || "").trim().toLowerCase();
     return !!email && EXEC_EMAILS.indexOf(email) !== -1;
@@ -265,6 +275,7 @@
     var customers = link(base + "customers/");
     var deals = link(base + "orders/");
     var users = link(base + "users/");
+    var contacts = link(base + "contacts/");
     // Project Harvest and Executive Dash live at the site root (/harvest/,
     // /executive/; moved 2026-12-02, the old order-placement/ URLs redirect).
     var reports = link(base + "../harvest/");
@@ -324,6 +335,9 @@
       // the way there. "Outlook Sync" (the page's title): "Outlook
       // integration" is cut off in the 200px expanded rail.
       (admin && current === "users" ? item("a", "userCog", "Users", 'href="' + esc(users) + '"' + currentAttr(true)) : "") +
+      // Contacts table (2026-12-07): in the rail on its own page, for
+      // contactsOn() (see there).
+      (contactsOn(user) && current === "contacts" ? item("a", "users", "Contacts", 'href="' + esc(contacts) + '"' + currentAttr(true)) : "") +
       (admin && current === "outlook" ? item("a", "mail", "Outlook Sync", 'href="' + esc(outlook) + '"' + currentAttr(true)) : "") +
       '<div class="fop-rail__links" data-cell="hdr-links"></div>' +
       "</div>" +
@@ -343,6 +357,9 @@
       '<button type="button" class="fop-umenu__theme"></button>' +
       // Admin pages, above Feedback: Users and the Outlook Sync settings
       // page (2026-11-26, on request), for ADMIN_USERS only.
+      // Contacts (2026-12-07, on request: "in settings, add a new link to a
+      // contacts table"), for contactsOn(): also while acting as a rep.
+      (contactsOn(user) ? '<a class="fop-umenu__link" href="' + esc(contacts) + '">Contacts</a>' : "") +
       (admin ? '<a class="fop-umenu__link" href="' + esc(users) + '">Users</a>' +
         '<a class="fop-umenu__link" href="' + esc(outlook) + '">Outlook integration</a>' : "") +
       // "Sign in as coxdav" (2026-11-30, on request: "to my user
@@ -509,5 +526,5 @@
     runShortcut(page);
   });
 
-  window.FbRail = { build: build, mount: mount, item: item, icon: icon, isAdmin: isAdmin, ADMIN_USERS: ADMIN_USERS, isExec: isExec, EXEC_EMAILS: EXEC_EMAILS };
+  window.FbRail = { build: build, mount: mount, item: item, icon: icon, isAdmin: isAdmin, ADMIN_USERS: ADMIN_USERS, isExec: isExec, EXEC_EMAILS: EXEC_EMAILS, contactsOn: contactsOn };
 })();

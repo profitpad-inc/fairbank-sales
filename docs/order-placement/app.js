@@ -87,6 +87,15 @@
   // Customer panel's Open in Google Maps (2026-12-02): + the address.
   var GMAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
   var HS_DEAL = "https://app.hubspot.com/contacts/43793456/record/0-3/";
+  var HS_CONTACT = "https://app.hubspot.com/contacts/43793456/record/0-1/";
+  // The contact sidebar's "Open in HubSpot" (2026-12-07, on request: "for
+  // just me specifically (becchr, this should not show when i'm "signed in
+  // as") i want a link to the HubSpot contact"): BECCHR's own login only;
+  // acting as a rep (auth.js sets acting_for) hides it.
+  function hsContactLinks() {
+    var u = window.FB_USER || {};
+    return !u.acting_for && String(u.e_user_id || "").toUpperCase() === "BECCHR";
+  }
   // Links back to HubSpot (HS Customer, HS Deal, Open in HubSpot, Open user
   // in HubSpot) show only for the people who can see the Executive Dash
   // (2026-12-02, on request): FbRail.isExec() on the page's user, so an exec
@@ -8122,6 +8131,8 @@
     // Customer panel Emails tab (2026-11-30): received / sent.
     arrowDownLeft: '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
     arrowUpRight: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+    // Email thread "to ..." caret (2026-12-07).
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
     // Email attachments in the reader (2026-11-30).
     paperclip: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
@@ -8158,9 +8169,11 @@
   // The order-placement folder relative to this page: #app's data-base
   // ("../" one folder down, "../order-placement/" on the root-level
   // executive/ and harvest/ pages, moved there 2026-12-02 on request).
+  // window.FOP_BASE: pages outside order placement with no #app (Outlook
+  // Sync mounts the contact sidebar, FbContactSidebar below).
   function opBase() {
     var app = document.getElementById("app");
-    return (app && app.getAttribute("data-base")) || "";
+    return (app && app.getAttribute("data-base")) || window.FOP_BASE || "";
   }
 
   function lucideIcon(name) {
@@ -9224,6 +9237,11 @@
   // The customer panel's Emails tab (2026-11-30): ?hs_id= (list) or
   // ?email_id= (one email with its body). n8n-flows/customer-emails.json.
   var CUSTOMER_EMAILS_API = N8N + "e-order-placement/customer-emails";
+  // HubSpot contacts (2026-12-07): ?hs_company_id= (the customer panel's
+  // Contacts tab) or the admin Contacts table's list. Answered from the
+  // warehouse copy (hs_contacts, refreshed every 15 minutes by the
+  // hs contacts sync flow). n8n-flows/contacts-list.json.
+  var CONTACTS_API = N8N + "e-order-placement/contacts";
   var PRICE_CLASS_FORM = "https://n8n.fairbankequipment.com/form/price-class-change";
   // The E customer id, Bill To / Ship To and AG / LP are pills before the
   // name (2026-11-26, on request), so none has a column of its own.
@@ -10392,6 +10410,7 @@
     // while its HubSpot record is fetched (Project Harvest reports).
     // indexRow: the report row, for the picked mark.
     kit.openPending = function (r, indexRow) {
+      cpClose();
       reset();
       pending = r;
       kit.selected = null;
@@ -10429,10 +10448,21 @@
     var mailSeq = 0;        // list requests: an older answer never paints over a newer one
     var mailReadSeq = 0;    // reader requests, the same
     var mailReading = "";   // the email open in the reader
-    var mailLoadingFor = "";  // hs_id whose first page is on its way
+    var mailLoadingFor = "";  // mailKey() whose first page is on its way
+    // ── Contacts tab (2026-12-07, on request: tabs "Customer", "Contacts",
+    // "Emails") ──
+    // The HubSpot contacts linked to this exact record, most emails first:
+    // name, title, emails and phones (copy buttons), and # emails, which
+    // opens Emails filtered to that contact (mailContact, a chip above the
+    // list; x goes back to the whole customer). ?tab=contacts and
+    // ?contact=<id> follow what is open. Loads first in preload(), through
+    // the 5 minute GET cache.
+    var mailContact = null;  // { id, name } while Emails shows one contact's emails
+    var ctSeq = 0;
+    function mailKey(r) { return mailContact ? "c:" + mailContact.id : String(r.hs_id); }
     // The list is kept 5 minutes, like the orders (2026-11-30).
     function mailFresh(r) {
-      var c = mailCache[r.hs_id];
+      var c = mailCache[mailKey(r)];
       return !!(c && Date.now() - c.at < GET_CACHE_MS);
     }
     // ── Pre-load (2026-11-30, on request: "when i open a customer, start
@@ -10448,6 +10478,8 @@
       clearTimeout(preloadTimer);
       preloadTimer = setTimeout(function () {
         if (kit.selected !== r) return;
+        // Contacts first (one fast warehouse query), then the orders.
+        if (r.hs_id) ctLoad(r);
         var orders = r.e_customer_id
           ? loadCustomerData(r.e_customer_id).then(function (d) {
               var bt = d && d.bill_to && d.bill_to.e_customer_id;
@@ -10455,7 +10487,7 @@
             }).catch(function () { /* the frame shows its own error */ })
           : Promise.resolve();
         orders.then(function () {
-          if (kit.selected !== r || !r.hs_id || mailFresh(r) || mailLoadingFor === String(r.hs_id)) return;
+          if (kit.selected !== r || !r.hs_id || mailFresh(r) || mailLoadingFor === mailKey(r)) return;
           mailLoad(r, false);
         });
       }, 250);
@@ -10498,14 +10530,14 @@
         return '<button type="button" class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on +
           '" data-action="mail-tab" data-tab="' + key + '">' + label + "</button>";
       }
-      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Details") + tab("emails", "Emails") + "</div>";
+      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Customer") + tab("contacts", "Contacts") + tab("emails", "Emails") + "</div>";
     }
     function mailBox() { return panel.querySelector('[data-pane="emails"]'); }
     function mailReset() { mailReading = ""; mailLoadingFor = ""; mailSeq++; mailReadSeq++; clearTimeout(preloadTimer); }
     function mailSetTab(key) {
       var r = kit.selected;
       if (!r || !r.hs_id) return;
-      mailTab = key === "emails" ? "emails" : "details";
+      mailTab = key === "emails" || key === "contacts" ? key : "details";
       panel.querySelectorAll('[data-action="mail-tab"]').forEach(function (b) {
         var on = b.getAttribute("data-tab") === mailTab;
         b.classList.toggle("fop-tab--active", on);
@@ -10514,15 +10546,18 @@
       var det = panel.querySelector('[data-pane="details"]');
       var box = mailBox();
       if (det) det.hidden = mailTab !== "details";
+      var cts = ctBox();
       if (box) box.hidden = mailTab !== "emails";
+      if (cts) cts.hidden = mailTab !== "contacts";
       if (mailTab === "emails") mailShow(r);
       else mailReading = "";
+      if (mailTab === "contacts") ctLoad(r);
       syncUrl();
     }
     function mailShow(r) {
       if (mailReading) mailOpen(r, mailReading);
       // the pre-load's first page is on its way: its spinner is already in the tab
-      else if (mailLoadingFor === String(r.hs_id)) return;
+      else if (mailLoadingFor === mailKey(r)) return;
       else if (mailFresh(r)) mailPaintList(r);
       else mailLoad(r, false);
     }
@@ -10534,28 +10569,316 @@
       var toText = to.length ? to[0] + (to.length > 1 ? " +" + (to.length - 1) : "") : "";
       return [rep || nm(e.from), toText].filter(Boolean).join(" → ");
     }
-    function mailRowHtml(e) {
+    // t: one email (as before) or a thread from mailThreads() (2026-12-07):
+    // a thread's row is its newest email, with the message count after the
+    // subject and everyone who wrote in it (oldest first) as the "who" line.
+    function mailRowHtml(t) {
+      var list = t && t.emails ? t.emails : [t];
+      var e = list[0];
+      var n = list.length;
       var inc = e.direction === "in";
+      var who = mailWho(e);
+      if (n > 1) {
+        var seen = {};
+        who = list.slice().reverse().map(mailSender).filter(function (s) {
+          if (!s || seen[s]) return false;
+          seen[s] = true;
+          return true;
+        }).join(", ") || who;
+      }
       return '<li><button type="button" class="fcu-mail__row" data-action="mail-open" data-email="' + esc(e.id) + '">' +
         '<span class="fcu-mail__dir fcu-mail__dir--' + (inc ? "in" : "out") + '" title="' + (inc ? "Received" : "Sent") + '">' +
         lucideIcon(inc ? "arrowDownLeft" : "arrowUpRight") + "</span>" +
         '<span class="fcu-mail__main">' +
         '<span class="fcu-mail__top"><span class="fcu-mail__subj">' + esc(e.subject || "(no subject)") + "</span>" +
+        (n > 1 ? '<span class="fcu-mail__count" title="' + n + ' emails in this thread">' + n + "</span>" : "") +
         '<span class="fcu-mail__date" title="' + esc(cuDate(e.at, true)) + '">' + esc(cuDate(e.at)) + "</span></span>" +
-        '<span class="fcu-mail__who">' + esc(mailWho(e)) + "</span>" +
+        '<span class="fcu-mail__who">' + esc(who) + "</span>" +
         (e.preview ? '<span class="fcu-mail__prev">' + esc(e.preview) + "</span>" : "") +
         "</span></button></li>";
     }
+    // ── Threads (2026-12-07, on request: "update the email tab in contacts to
+    // look like the ios gmail app ... i really like how google does the
+    // threading and the caret to open the list of email addresses") ──
+    // HubSpot's logged emails carry no thread or conversation id (the
+    // customer-emails flow returns none, and ms_emails keeps none), so a
+    // thread is the emails of the loaded list with the same subject once
+    // Re: / Fw: and [tags] are taken off. Only loaded pages group: an older
+    // reply on a page not yet loaded joins its thread after "Load more".
+    function mailThreadKey(e) {
+      var s = String(e.subject || "").toLowerCase();
+      var prev;
+      do {
+        prev = s;
+        s = s.replace(/^\s*(?:(?:re|fw|fwd|aw|wg|tr|sv|vs)(?:\[\d+\])?\s*:\s*|\[[^\]]*\]\s*)/, "");
+      } while (s !== prev);
+      s = s.replace(/\s+/g, " ").trim();
+      return s ? "s:" + s : "id:" + e.id;
+    }
+    // Newest thread first; each thread's emails newest first (the list's order).
+    function mailThreads(emails) {
+      var map = {};
+      var out = [];
+      (emails || []).forEach(function (e) {
+        var k = mailThreadKey(e);
+        if (!map[k]) { map[k] = { key: k, emails: [] }; out.push(map[k]); }
+        map[k].emails.push(e);
+      });
+      return out;
+    }
+    function mailSender(e) {
+      var f = e && e.from;
+      return (f && (f.name || f.email)) || (e && e.owner_name) || "";
+    }
+    // Gmail's short form in "to Chris, czbecher+2": the first name, else the
+    // address before the @.
+    function mailShort(p) {
+      if (!p) return "";
+      if (p.name) return String(p.name).trim().split(/\s+/)[0];
+      return String(p.email || "").split("@")[0];
+    }
+    function mailAvatarHtml(name) {
+      var s = String(name || "?");
+      var h = 0;
+      for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+      var ch = (s.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase();
+      return '<span class="fcu-msg__av" style="background:hsl(' + h + ',45%,42%)" aria-hidden="true">' + esc(ch) + "</span>";
+    }
+    // The email with its body, kept for the page's life, except that
+    // attachment links from HubSpot Files work for an hour: after 45 minutes
+    // an email with attachments is asked for again.
+    var mailInflight = {};
+    function mailKept(id) {
+      var k = mailBodies[String(id)];
+      return k && !((k.attachments || []).length && Date.now() - k._at > 45 * 60 * 1000) ? k : null;
+    }
+    function mailFetch(id) {
+      id = String(id);
+      var k = mailKept(id);
+      if (k) return Promise.resolve(k);
+      if (mailInflight[id]) return mailInflight[id];
+      mailInflight[id] = getJson(CUSTOMER_EMAILS_API, { email_id: id }, LOAD_TIMEOUT_MS).then(function (d) {
+        delete mailInflight[id];
+        var e = d.email || {};
+        if (e.id == null) e.id = id;
+        e._at = Date.now();
+        mailBodies[id] = e;
+        return e;
+      }, function (err) {
+        delete mailInflight[id];
+        throw err;
+      });
+      return mailInflight[id];
+    }
+    // Opens the thread of email id in box (the customer panel's Emails tab or
+    // the contact sidebar's): from the loaded list when the email is in it,
+    // else (a shared ?email= link) the email first, then its thread mates.
+    // alive(): false once the user has moved on; back: the "← Emails" button.
+    function mailReadThread(box, list, id, back, alive) {
+      id = String(id);
+      var key = null;
+      (list || []).some(function (e) {
+        if (String(e.id) === id) { key = mailThreadKey(e); return true; }
+        return false;
+      });
+      function mates(k) {
+        return (list || []).filter(function (e) { return mailThreadKey(e) === k; }).slice().reverse();
+      }
+      if (key) { mailPaintThread(box, mates(key), id, back, alive); return; }
+      box.removeAttribute("data-mt");
+      box.innerHTML = back + '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading email…</div></div>';
+      var bb = box.querySelector(".fcu-mail__back");
+      if (bb) bb.focus({ preventScroll: true });
+      mailFetch(id).then(function (e) {
+        if (!alive()) return;
+        var k = mailThreadKey(e);
+        var msgs = mates(k).filter(function (x) { return String(x.id) !== id; }).concat([e]);
+        msgs.sort(function (a, b) { return String(a.at || "") < String(b.at || "") ? -1 : String(a.at || "") > String(b.at || "") ? 1 : 0; });
+        mailPaintThread(box, msgs, id, back, alive);
+      }).catch(function (err) {
+        if (!alive()) return;
+        box.innerHTML = back + '<div class="fop-alert fop-alert--error">' + esc((err && err.message) || "Could not load this email.") + "</div>";
+      });
+    }
+    // msgs oldest first, as Gmail: the subject once, then a card per email.
+    // The opened email is expanded, the rest collapsed to sender, date and
+    // a one-line preview (a click expands them). With more than 4, the
+    // middle ones fold into "N older messages".
+    function mailPaintThread(box, msgs, openId, back, alive) {
+      var st = { msgs: msgs, open: {}, who: {}, quote: {}, err: {}, older: msgs.length <= 4, back: back, alive: alive };
+      var has = msgs.some(function (m) { return String(m.id) === String(openId); });
+      st.open[has ? String(openId) : String(msgs[msgs.length - 1].id)] = true;
+      // an opened email among the folded ones shows them all
+      if (!st.older && msgs.slice(1, msgs.length - 2).some(function (m) { return st.open[String(m.id)]; })) st.older = true;
+      box._mt = st;
+      box.setAttribute("data-mt", "");
+      mailPaintThreadCards(box);
+      var bb = box.querySelector(".fcu-mail__back");
+      if (bb) bb.focus({ preventScroll: true });
+    }
+    function mailPaintThreadCards(box) {
+      var st = box._mt;
+      var msgs = st.msgs;
+      var n = msgs.length;
+      var cards;
+      if (st.older) {
+        cards = msgs.map(function (m) { return mailCardHtml(m, st); }).join("");
+      } else {
+        var folded = n - 3;
+        cards = mailCardHtml(msgs[0], st) +
+          '<button type="button" class="fcu-msg__older" data-action="mail-older"><span>' + folded + " older messages</span></button>" +
+          msgs.slice(n - 2).map(function (m) { return mailCardHtml(m, st); }).join("");
+      }
+      box.innerHTML = st.back +
+        '<h3 class="fcu-mail__h">' + esc(msgs[0].subject || "(no subject)") +
+        (n > 1 ? ' <span class="fcu-mail__count" title="' + n + ' emails in this thread">' + n + "</span>" : "") + "</h3>" +
+        '<div class="fcu-thread">' + cards + "</div>";
+      msgs.forEach(function (m) { if (st.open[String(m.id)]) mailFillCard(box, String(m.id)); });
+    }
+    function mailCardHtml(m, st) {
+      var id = String(m.id);
+      var full = mailKept(id);
+      var x = full || m;
+      var name = mailSender(x) || "(unknown sender)";
+      var date = '<span class="fcu-msg__date" title="' + esc(cuDate(x.at, true)) + '">' + esc(cuDate(x.at)) + "</span>";
+      var line = '<span class="fcu-msg__line"><span class="fcu-msg__from">' + esc(name) + "</span>" + date + "</span>";
+      if (!st.open[id]) {
+        var snip = m.preview || (full && full.text ? String(full.text).replace(/\s+/g, " ").trim().slice(0, 160) : "");
+        return '<div class="fcu-msg" data-msg="' + esc(id) + '"><button type="button" class="fcu-msg__head" data-action="mail-msg" data-email="' + esc(id) + '" aria-expanded="false">' +
+          mailAvatarHtml(name) + '<span class="fcu-msg__hd">' + line +
+          '<span class="fcu-msg__snip">' + esc(snip) + "</span></span></button></div>";
+      }
+      // Someone on both To and Cc (or listed twice) shows once (2026-12-07).
+      var seenTo = {};
+      var people = (x.to || []).concat(x.cc || []).filter(function (p) {
+        var k = String((p && (p.email || p.name)) || "").trim().toLowerCase();
+        if (!k || seenTo[k]) return false;
+        seenTo[k] = true;
+        return true;
+      }).map(mailShort).filter(Boolean);
+      var whoOn = !!st.who[id];
+      var head = '<div class="fcu-msg__head fcu-msg__head--open">' + mailAvatarHtml(name) +
+        '<button type="button" class="fcu-msg__toggle" data-action="mail-msg" data-email="' + esc(id) + '" aria-expanded="true" title="Collapse">' + line + "</button>" +
+        '<button type="button" class="fcu-msg__to' + (whoOn ? " fcu-msg__to--on" : "") + '" data-action="mail-who" data-email="' + esc(id) + '" aria-expanded="' + whoOn + '" title="Show details">' +
+        "<span>" + esc(people.length ? "to " + people.join(", ") : "to (no recipients)") + "</span>" + lucideIcon("chevronDown") + "</button></div>";
+      var body;
+      if (st.err[id]) {
+        body = '<div class="fop-alert fop-alert--error">' + esc(st.err[id]) + "</div>";
+      } else if (!full) {
+        body = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div></div>';
+      } else {
+        var parts = full.html ? mailBodyParts(full.html) : null;
+        var text = full.text || "";
+        var cut = parts ? !!parts.trimmed : !!mailTextTrim(text);
+        var showAll = !!st.quote[id];
+        body = mailMetaHtml(full, whoOn) + mailFilesHtml(full) +
+          // Pictures pasted in Outlook (signature logos, screenshots) are the
+          // message's inline attachments, which the sync does not copy:
+          // HubSpot keeps those <img> tags with no src. They are left out,
+          // with a note (2026-11-30, on request).
+          (parts && parts.missing
+            ? '<div class="fcu-mail__note">' + parts.missing + (parts.missing === 1 ? " picture" : " pictures") +
+              " in this email (like a signature logo) " + (parts.missing === 1 ? "isn't" : "aren't") + " synced from Outlook, so " +
+              (parts.missing === 1 ? "it's" : "they're") + " left out.</div>"
+            : "") +
+          (parts
+            ? '<iframe class="fcu-mail__frame" title="Email body" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>'
+            : '<div class="fcu-mail__text">' + esc((cut && !showAll ? mailTextTrim(text) : text) || "This email has no body.") + "</div>") +
+          (cut
+            ? '<button type="button" class="fcu-msg__more" data-action="mail-quote" data-email="' + esc(id) + '" aria-expanded="' + showAll + '" title="' +
+              (showAll ? "Hide quoted text" : "Show quoted text") + '" aria-label="' + (showAll ? "Hide quoted text" : "Show quoted text") + '">•••</button>'
+            : "");
+      }
+      return '<div class="fcu-msg fcu-msg--open" data-msg="' + esc(id) + '">' + head + '<div class="fcu-msg__body">' + body + "</div></div>";
+    }
+    // The caret's details: each person's name and address on their own line.
+    function mailMetaHtml(e, on) {
+      function ppl(list) {
+        return (list || []).map(function (p) {
+          // A sender with no display name is logged with the address as the
+          // name: show it once (2026-12-07, on request).
+          var named = p.name && String(p.name).trim().toLowerCase() !== String(p.email || "").trim().toLowerCase();
+          return '<div class="fcu-msg__pp">' + (named ? '<span class="fcu-msg__pn">' + esc(p.name) + "</span> " : "") +
+            (p.email ? '<span class="fcu-msg__pe">' + esc(p.email) + "</span>" : "") + "</div>";
+        }).join("");
+      }
+      function row(label, html) { return html ? "<dt>" + label + "</dt><dd>" + html + "</dd>" : ""; }
+      return '<dl class="fcu-mail__meta fcu-msg__meta"' + (on ? "" : " hidden") + ">" +
+        row("From", e.from ? ppl([e.from]) : "") + row("To", ppl(e.to)) + row("Cc", ppl(e.cc)) +
+        row("Date", esc(cuDate(e.at, true))) + row("Rep", esc(e.owner_name || "")) + "</dl>";
+    }
+    // Repaints one card in place; an expanded card without its body asks
+    // for it.
+    function mailFillCard(box, id) {
+      var st = box._mt;
+      if (!st || !st.open[id]) return;
+      var card = box.querySelector('[data-msg="' + id + '"]');
+      if (!card) return;
+      var full = mailKept(id);
+      if (!full) {
+        if (st.err[id]) return;
+        mailFetch(id).then(function () {
+          if (st.alive() && box._mt === st) mailPaintCard(box, id);
+        }).catch(function (err) {
+          if (!st.alive() || box._mt !== st) return;
+          st.err[id] = (err && err.message) || "Could not load this email.";
+          mailPaintCard(box, id);
+        });
+        return;
+      }
+      var fr = card.querySelector(".fcu-mail__frame");
+      if (fr && full.html) {
+        var parts = mailBodyParts(full.html);
+        mailFrame(fr, parts.styles, parts.trimmed && !st.quote[id] ? parts.trimmed : parts.body);
+      }
+    }
+    function mailPaintCard(box, id) {
+      var st = box._mt;
+      var card = st && box.querySelector('[data-msg="' + id + '"]');
+      var m = card && st.msgs.filter(function (x) { return String(x.id) === id; })[0];
+      if (!m) return;
+      card.outerHTML = mailCardHtml(m, st);
+      mailFillCard(box, id);
+    }
+    // Thread clicks (customer panel and contact sidebar); true when handled.
+    function mailThreadClick(b) {
+      var box = b.closest("[data-mt]");
+      var st = box && box._mt;
+      var act = b.getAttribute("data-action");
+      if (!st) return false;
+      if (act === "mail-older") { st.older = true; mailPaintThreadCards(box); return true; }
+      var id = String(b.getAttribute("data-email") || "");
+      if (act === "mail-msg") {
+        st.open[id] = !st.open[id];
+        delete st.err[id];
+        mailPaintCard(box, id);
+        var nb = box.querySelector('[data-msg="' + id + '"] [data-action="mail-msg"]');
+        if (nb) nb.focus({ preventScroll: true });
+      } else if (act === "mail-who") {
+        // no repaint, so the body frame keeps its place
+        st.who[id] = !st.who[id];
+        b.classList.toggle("fcu-msg__to--on", st.who[id]);
+        b.setAttribute("aria-expanded", st.who[id] ? "true" : "false");
+        var dl = box.querySelector('[data-msg="' + id + '"] .fcu-msg__meta');
+        if (dl) dl.hidden = !st.who[id];
+      } else if (act === "mail-quote") {
+        st.quote[id] = !st.quote[id];
+        mailPaintCard(box, id);
+      } else return false;
+      return true;
+    }
     function mailPaintList(r, focusId) {
       var box = mailBox();
-      var c = mailCache[r.hs_id];
+      var c = mailCache[mailKey(r)];
       if (!box || !c) return;
-      var html = (c.warnings || []).map(function (w) { return '<div class="fcu-mail__warn">' + esc(w) + "</div>"; }).join("");
-      if (!c.emails.length) {
+      var html = mailChipHtml() + (c.warnings || []).map(function (w) { return '<div class="fcu-mail__warn">' + esc(w) + "</div>"; }).join("");
+      if (!c.emails.length && mailContact) {
+        html += '<div class="fcu-mail__empty"><div>No emails with this contact.</div></div>';
+      } else if (!c.emails.length) {
         html += '<div class="fcu-mail__empty"><div>No emails yet.</div><div class="fop-muted">Emails show here for contacts linked to this customer' +
           (c.contacts ? " (" + c.contacts + (c.contacts === 1 ? " contact" : " contacts") + ")" : "") + ".</div></div>";
       } else {
-        html += '<ul class="fcu-mail__list">' + c.emails.map(mailRowHtml).join("") + "</ul>" +
+        html += '<ul class="fcu-mail__list">' + mailThreads(c.emails).map(mailRowHtml).join("") + "</ul>" +
           '<div class="fcu-mail__foot"><span>' + c.emails.length + " of " + c.total + " shown</span>" +
           (c.next ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="mail-more">Load more</button>' : "") + "</div>";
       }
@@ -10565,17 +10888,20 @@
     }
     function mailLoad(r, more) {
       var box = mailBox();
-      var c = mailCache[r.hs_id];
+      var key = mailKey(r);
+      var c = mailCache[key];
       if (!box) return;
       var seq = ++mailSeq;
       if (more) {
         var mb = box.querySelector('[data-action="mail-more"]');
         if (mb) { mb.disabled = true; mb.textContent = "Loading…"; }
       } else {
-        mailLoadingFor = String(r.hs_id);
-        box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading emails…</div></div>';
+        mailLoadingFor = key;
+        box.innerHTML = mailChipHtml() + '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading emails…</div></div>';
       }
-      getJson(CUSTOMER_EMAILS_API, { hs_id: r.hs_id, after: more && c ? c.next : "" }, LOAD_TIMEOUT_MS).then(function (d) {
+      var q = { hs_id: r.hs_id, after: more && c ? c.next : "" };
+      if (key.indexOf("c:") === 0) q.contact_id = key.slice(2);
+      getJson(CUSTOMER_EMAILS_API, q, LOAD_TIMEOUT_MS).then(function (d) {
         if (seq !== mailSeq || kit.selected !== r) return;
         if (!more) mailLoadingFor = "";
         if (more && c) {
@@ -10583,7 +10909,7 @@
           c.next = d.next || null;
           c.total = d.total || c.emails.length;
         } else {
-          mailCache[r.hs_id] = { at: Date.now(), emails: d.emails || [], next: d.next || null, total: d.total || 0, contacts: d.contacts || 0, warnings: d.warnings || [] };
+          mailCache[key] = { at: Date.now(), emails: d.emails || [], next: d.next || null, total: d.total || 0, contacts: d.contacts || 0, warnings: d.warnings || [] };
         }
         // painted into the hidden tab too (a pre-load), ready when it opens
         if (!mailReading) mailPaintList(r);
@@ -10601,11 +10927,6 @@
           '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fcu-mail__retry" data-action="mail-retry">Retry</button>';
       });
     }
-    function mailPeople(list) {
-      return (list || []).map(function (p) {
-        return p.name && p.email ? p.name + " <" + p.email + ">" : (p.name || p.email || "");
-      }).filter(Boolean).join(", ");
-    }
     function mailOpen(r, id) {
       var box = mailBox();
       if (!box) return;
@@ -10613,71 +10934,40 @@
       syncUrl();
       var seq = ++mailReadSeq;
       var back = '<button type="button" class="fop-back fcu-mail__back" data-action="mail-back">← Emails</button>';
-      // Kept for the page's life, except that attachment links from HubSpot
-      // Files work for an hour: after 45 minutes the email is asked for again.
-      var kept = mailBodies[mailReading];
-      if (kept && !((kept.attachments || []).length && Date.now() - kept._at > 45 * 60 * 1000)) { mailPaintReader(kept, back); return; }
-      box.innerHTML = back + '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading email…</div></div>';
-      box.querySelector('[data-action="mail-back"]').focus({ preventScroll: true });
-      getJson(CUSTOMER_EMAILS_API, { email_id: mailReading }, LOAD_TIMEOUT_MS).then(function (d) {
-        if (seq !== mailReadSeq || kit.selected !== r || mailReading !== String(id)) return;
-        mailBodies[mailReading] = d.email || {};
-        mailBodies[mailReading]._at = Date.now();
-        mailPaintReader(mailBodies[mailReading], back);
-      }).catch(function (err) {
-        if (seq !== mailReadSeq || kit.selected !== r || mailReading !== String(id)) return;
-        box.innerHTML = back + '<div class="fop-alert fop-alert--error">' + esc(err.message || "Could not load this email.") + "</div>";
+      var c = mailCache[mailKey(r)];
+      mailReadThread(box, c && c.emails, id, back, function () {
+        return seq === mailReadSeq && kit.selected === r && mailReading === String(id);
       });
     }
-    function mailPaintReader(e, back) {
-      var box = mailBox();
-      if (!box) return;
-      function row(label, value) { return value ? "<dt>" + label + "</dt><dd>" + esc(value) + "</dd>" : ""; }
-      var from = e.from ? mailPeople([e.from]) : "";
-      var body = e.html ? mailBodyParts(e.html) : null;
-      box.innerHTML = back +
-        '<h3 class="fcu-mail__h">' + esc(e.subject || "(no subject)") + "</h3>" +
-        '<dl class="fcu-mail__meta">' +
-        row("From", from) + row("To", mailPeople(e.to)) + row("Cc", mailPeople(e.cc)) +
-        row("Date", cuDate(e.at, true)) + row("Rep", e.owner_name) +
-        "</dl>" +
-        mailFilesHtml(e) +
-        // Pictures pasted in Outlook (signature logos, screenshots) are the
-        // message's inline attachments, which the sync does not copy: HubSpot
-        // keeps those <img> tags with no src. They are left out, with a note
-        // (2026-11-30, on request: "doesn't look like it's loading the images").
-        (body && body.missing
-          ? '<div class="fcu-mail__note">' + body.missing + (body.missing === 1 ? " picture" : " pictures") +
-            " in this email (like a signature logo) " + (body.missing === 1 ? "isn't" : "aren't") + " synced from Outlook, so " +
-            (body.missing === 1 ? "it's" : "they're") + " left out.</div>"
-          : "") +
-        (body
-          ? '<iframe class="fcu-mail__frame" title="Email body" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>'
-          : '<div class="fcu-mail__text">' + esc(e.text || "This email has no body.") + "</div>");
-      var fr = box.querySelector(".fcu-mail__frame");
-      if (fr) {
-        // No scripts (sandbox without allow-scripts, and a CSP that allows
-        // none); allow-same-origin only so the panel can read the height.
-        // Links open in a new tab; remote images load (https only).
-        // Sized to the content: the <html> box's height (scrollHeight never
-        // goes below the frame's own height, which left blank space), again
-        // as each picture loads.
-        var fit = function () {
-          try { fr.style.height = Math.max(60, Math.ceil(fr.contentDocument.documentElement.getBoundingClientRect().height) + 2) + "px"; } catch (err) { /* keeps the CSS height */ }
-        };
-        fr.addEventListener("load", function () {
-          fit();
-          try { Array.prototype.forEach.call(fr.contentDocument.images, function (im) { im.addEventListener("load", fit); }); } catch (err) { /* sized once */ }
-          setTimeout(fit, 500);
-        });
-        fr.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
-          "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; font-src https: data:\">" +
-          '<base target="_blank"><style>html,body{margin:0;background:#fff;color:#1f2a37}' +
-          "body{padding:12px 14px;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;overflow-wrap:anywhere}" +
-          "img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style>" + body.styles + "</head><body>" + body.body + "</body></html>";
-      }
-      var bb = box.querySelector('[data-action="mail-back"]');
-      if (bb) bb.focus({ preventScroll: true });
+    // An email body in its frame. No scripts (sandbox without allow-scripts,
+    // and a CSP that allows none); allow-same-origin only so the panel can
+    // read the height. Links open in a new tab; remote images load (https
+    // only). Sized to the content: the <html> box's height (scrollHeight
+    // never goes below the frame's own height, which left blank space),
+    // again as each picture loads.
+    function mailFrame(fr, styles, html) {
+      var fit = function () {
+        try { fr.style.height = Math.max(60, Math.ceil(fr.contentDocument.documentElement.getBoundingClientRect().height) + 2) + "px"; } catch (err) { /* keeps the CSS height */ }
+      };
+      fr.addEventListener("load", function () {
+        fit();
+        try { Array.prototype.forEach.call(fr.contentDocument.images, function (im) { im.addEventListener("load", fit); }); } catch (err) { /* sized once */ }
+        setTimeout(fit, 500);
+      });
+      fr.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; font-src https: data:\">" +
+        '<base target="_blank"><style>html,body{margin:0;background:#fff;color:#1f2a37}' +
+        "body{padding:12px 14px;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;overflow-wrap:anywhere}" +
+        "img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style>" + styles + "</head><body>" + html + "</body></html>";
+    }
+    // A plain-text body without the quoted reply under it (Gmail's "•••"),
+    // or "" when there is none to cut.
+    function mailTextTrim(text) {
+      var s = String(text || "");
+      var m = s.match(/\n[ \t>]*(?:-{2,}\s*Original Message\s*-{2,}|From:[^\n]*\n[ \t>]*(?:Sent|Date):|On [^\n]{5,200}wrote:)/i);
+      if (!m || !m.index) return "";
+      var head = s.slice(0, m.index).replace(/\s+$/, "");
+      return head.trim() ? head : "";
     }
     // ── Attachments (2026-11-30, on request: "i don't see the attachments for
     // this email, but they are in HubSpot") ──
@@ -10714,6 +11004,9 @@
     // nothing): its <style> blocks and body, with pictures that cannot load
     // (no src, or Outlook's cid: references to attachments) taken out and
     // counted.
+    // trimmed (2026-12-07): the body without the quoted reply under it, for
+    // the thread view's "•••" (Gmail's "show trimmed content"), or "" when
+    // no quote is found or nothing would be left.
     function mailBodyParts(html) {
       var doc = new DOMParser().parseFromString(String(html), "text/html");
       var missing = 0;
@@ -10722,7 +11015,45 @@
         if (!src || /^cid:/i.test(src)) { missing++; img.parentNode.removeChild(img); }
       });
       var styles = Array.prototype.map.call(doc.querySelectorAll("head style"), function (s) { return s.outerHTML; }).join("");
-      return { styles: styles, body: doc.body ? doc.body.innerHTML : "", missing: missing };
+      var body = doc.body ? doc.body.innerHTML : "";
+      var trimmed = "";
+      if (doc.body && mailCutQuote(doc)) {
+        var left = doc.body.textContent.replace(/\s+/g, "");
+        if (left || doc.body.querySelector("img")) trimmed = doc.body.innerHTML;
+      }
+      return { styles: styles, body: body, trimmed: trimmed, missing: missing };
+    }
+    // Takes the quoted reply off doc: everything from the first quote marker
+    // (Outlook web's #appendonsend / #divRplyFwdMsg, new Outlook's reference
+    // container, Gmail's .gmail_quote, Apple Mail's cite blockquote, Outlook
+    // desktop's border-top "From:" block, a "-----Original Message-----"
+    // line) to the end, in document order. True when something was cut.
+    function mailCutQuote(doc) {
+      var b = doc.body;
+      var cands = [];
+      var q = b.querySelector('#appendonsend, #divRplyFwdMsg, #mail-editor-reference-message-container, div.gmail_quote, blockquote[type="cite"], .moz-cite-prefix, .yahoo_quoted');
+      if (q) cands.push(q);
+      Array.prototype.some.call(b.querySelectorAll('div[style*="border-top"]'), function (d) {
+        if (/^\s*From:/.test(d.textContent || "")) { cands.push(d); return true; }
+        return false;
+      });
+      Array.prototype.some.call(b.querySelectorAll("p, div, span"), function (d) {
+        if (d.children.length < 3 && /^\s*-{2,}\s*Original Message\s*-{2,}/i.test(d.textContent || "")) { cands.push(d); return true; }
+        return false;
+      });
+      if (!cands.length) return false;
+      var node = cands.reduce(function (a, c) {
+        return a.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_PRECEDING ? c : a;
+      });
+      var prev = node.previousElementSibling;
+      if (prev && prev.tagName === "HR") prev.parentNode.removeChild(prev);
+      var n = node;
+      while (n && n !== b) {
+        while (n.nextSibling) n.parentNode.removeChild(n.nextSibling);
+        n = n.parentNode;
+      }
+      node.parentNode.removeChild(node);
+      return true;
     }
     function mailBack() {
       var r = kit.selected;
@@ -10731,7 +11062,7 @@
       mailReadSeq++;
       syncUrl();
       if (!r) return;
-      if (mailCache[r.hs_id]) mailPaintList(r, was);
+      if (mailCache[mailKey(r)]) mailPaintList(r, was);
       else mailLoad(r, false);
     }
     kit.mailOpen = function (r, id) { if (r && r.hs_id && kit.selected === r) { mailSetTab("emails"); mailOpen(r, id); } };
@@ -10742,20 +11073,509 @@
       if (!r) return true;
       if (act === "mail-tab") mailSetTab(b.getAttribute("data-tab"));
       else if (act === "mail-open") mailOpen(r, b.getAttribute("data-email"));
+      else if (mailThreadClick(b)) { /* a thread card, caret, ••• or older */ }
       else if (act === "mail-back") mailBack();
       else if (act === "mail-more") mailLoad(r, true);
       else if (act === "mail-retry") mailLoad(r, false);
+      else if (act === "mail-ct-emails") mailForContact(r, b.getAttribute("data-contact"), b.getAttribute("data-name"));
+      else if (act === "mail-ct-clear") mailForContact(r, "", "");
+      else if (act === "mail-ct-retry") ctLoad(r);
       return true;
     }
+    // Emails for one contact (id) or the whole customer (""): the Emails tab
+    // reloads (or repaints from its cache) under the chip.
+    function mailForContact(r, id, name) {
+      mailContact = id && /^\d{1,20}$/.test(String(id)) ? { id: String(id), name: name || "this contact" } : null;
+      mailReading = "";
+      mailReadSeq++;
+      mailLoadingFor = "";
+      if (mailTab !== "emails") mailSetTab("emails");
+      else { mailShow(r); syncUrl(); }
+    }
+    function mailChipHtml() {
+      if (!mailContact) return "";
+      return '<div class="fcu-mail__chip"><span>Emails with <strong>' + esc(mailContact.name) + "</strong></span>" +
+        '<button type="button" class="fcu-mail__chip-x" data-action="mail-ct-clear" title="Show every email on this customer" aria-label="Show every email on this customer">' +
+        lucideIcon("x") + "</button></div>";
+    }
+    function ctBox() { return panel.querySelector('[data-pane="contacts"]'); }
+    function ctName(c) { return [c.firstname, c.lastname].filter(Boolean).join(" ") || (c.emails && c.emails[0]) || "(no name)"; }
+    // Into the Contacts tab, hidden or not; the spinner only until the first
+    // answer has painted.
+    function ctLoad(r) {
+      var box = ctBox();
+      if (!box || !r.hs_id) return;
+      var seq = ++ctSeq;
+      if (!box.getAttribute("data-filled")) box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading contacts…</div></div>';
+      cachedGetJson(CONTACTS_API, { hs_company_id: r.hs_id }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (seq !== ctSeq || kit.selected !== r) return;
+        ctPaint(d.contacts || [], d.synced_at);
+      }).catch(function (err) {
+        if (seq !== ctSeq || kit.selected !== r) return;
+        box.removeAttribute("data-filled");
+        box.innerHTML = '<div class="fop-alert fop-alert--error">' + esc(err.message || "Could not load the contacts.") + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fcu-mail__retry" data-action="mail-ct-retry">Retry</button>';
+      });
+    }
+    function ctPaint(list, syncedAt) {
+      var box = ctBox();
+      if (!box) return;
+      box.setAttribute("data-filled", "1");
+      if (!list.length) {
+        box.innerHTML = '<div class="fcu-mail__empty"><div>No contacts linked to this customer.</div>' +
+          '<div class="fop-muted">Contacts linked to this record in HubSpot show here.</div></div>';
+        return;
+      }
+      function vals(list2, what) {
+        if (!list2 || !list2.length) return '<span class="fcu-empty">--</span>';
+        return list2.map(function (v) {
+          return '<div class="fct-val"><span>' + esc(v) + "</span>" + cuCopyBtn(v, what) + "</div>";
+        }).join("");
+      }
+      function prop(label, html) {
+        return '<div class="fcu-prop"><div class="fcu-prop__lbl">' + label + '</div><div class="fcu-prop__val">' + html + "</div></div>";
+      }
+      // Cards do not open anything; only # emails is a link (2026-12-07, on
+      // request: "the contact here should not be clickable, only the #
+      // emails. i'm in a customer sidebar"). The contact sidebar opens from
+      // Contacts table rows only.
+      box.innerHTML = '<ul class="fct-list">' + list.map(function (c) {
+        var n = c.email_count || 0;
+        return '<li class="fct-card"><div class="fct-card__name">' + esc(ctName(c)) + "</div>" +
+          prop("Title", c.title ? esc(c.title) : '<span class="fcu-empty">--</span>') +
+          prop("Emails", vals(c.emails, "email")) +
+          prop("Phones", vals(c.phones, "phone")) +
+          prop("# emails", n
+            ? '<button type="button" class="fcu-link fct-count" data-action="mail-ct-emails" data-contact="' + esc(c.id) +
+              '" data-name="' + esc(ctName(c)) + '" title="Show the emails with this contact">' + n + "</button>"
+            : "0") +
+          "</li>";
+      }).join("") + "</ul>" +
+        '<div class="fcu-mail__foot"><span>' + list.length + (list.length === 1 ? " contact" : " contacts") + "</span>" +
+        (syncedAt ? '<span class="fop-muted" title="Contacts and # emails are copied from HubSpot every 15 minutes">Synced ' + esc(cuDate(syncedAt, true)) + "</span>" : "") +
+        "</div>";
+    }
+
+    // ── Contact sidebar (2026-12-07, on request: "in the contacts tab, when i
+    // click on a contact it should show a right sidebar which has [two] tabs:
+    // Customers, Emails. open to emails by default. show the contact name,
+    // title, emails, phones in the top" / "if i click on the customers tab
+    // there should be a link button for associating other customers") ──
+    // Lies over the customer panel (Customers, Project Harvest, Sales Blitz)
+    // or over the page (Contacts table rows). Emails: customer-emails
+    // ?contact_id= alone, the same rows and reader as the Emails tab.
+    // Customers: the contact's customers (a click opens that customer in the
+    // customer panel), × unlinks after a confirm, "+ Link customer" searches
+    // (contacts ?customer_q=) and links, both through CONTACT_LINK_API.
+    // hooks.contactChanged(contact) runs after a link or unlink. Escape: the
+    // search, then the email reader, then the sidebar. Not kept in the URL.
+    root.insertAdjacentHTML("beforeend", '<aside class="fcu-panel fct-cp" data-cell="cpanel" hidden aria-label="Contact"></aside>');
+    var cpEl = root.querySelector('[data-cell="cpanel"]');
+    var cp = { c: null, tab: "emails", list: null, reading: "", seq: 0, readSeq: 0, busy: false, err: "", pick: null };
+    function cpName(c) { return [c.firstname, c.lastname].filter(Boolean).join(" ") || (c.emails && c.emails[0]) || "(no name)"; }
+    function cpVals(list, what) {
+      if (!list || !list.length) return '<span class="fcu-empty">--</span>';
+      return list.map(function (v) { return '<div class="fct-val"><span>' + esc(v) + "</span>" + cuCopyBtn(v, what) + "</div>"; }).join("");
+    }
+    function cpPane(key) { return cpEl.querySelector('[data-cp-pane="' + key + '"]'); }
+    function cpRender() {
+      var c = cp.c;
+      if (!c) return;
+      function tab(key, label) {
+        var on = cp.tab === key;
+        return '<button type="button" class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on +
+          '" data-action="cp-tab" data-tab="' + key + '">' + label + "</button>";
+      }
+      function prop(label, html) {
+        return '<div class="fcu-prop"><div class="fcu-prop__lbl">' + label + '</div><div class="fcu-prop__val">' + html + "</div></div>";
+      }
+      cpEl.innerHTML = '<div class="fcu-panel__top">' +
+        '<div class="fcu-panel__head"><div class="fcu-panel__titlewrap">' +
+        '<h2 class="fcu-panel__title">' + esc(cpName(c)) + "</h2>" +
+        (c.title ? '<div class="fct-cp__title">' + esc(c.title) + "</div>" : "") +
+        (hsContactLinks() ? '<a class="fcu-link fct-cp__hs" target="_blank" rel="noopener" href="' + esc(HS_CONTACT + encodeURIComponent(c.id)) + '">Open in HubSpot' + EXT_ICON + "</a>" : "") +
+        "</div>" +
+        '<button type="button" class="fcu-panel__x" data-action="cp-close" aria-label="Close contact">' + lucideIcon("x") + "</button></div>" +
+        '<div class="fct-cp__info">' + prop("Emails", cpVals(c.emails, "email")) + prop("Phones", cpVals(c.phones, "phone")) + "</div>" +
+        '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Contact">' + tab("customers", "Customers") + tab("emails", "Emails") + "</div></div>" +
+        '<div class="fcu-pane fct-pane" data-cp-pane="customers"' + (cp.tab === "customers" ? "" : " hidden") + "></div>" +
+        '<div class="fcu-pane fcu-mail" data-cp-pane="emails"' + (cp.tab === "emails" ? "" : " hidden") + "></div>";
+      cpPaintCustomers();
+      if (cp.tab === "emails") cpShowEmails();
+    }
+    // hooks.contactState({ contact, tab }) when the sidebar opens or changes
+    // tab, null when it closes (Outlook Sync keeps it in the URL).
+    function cpReport() {
+      if (hooks.contactState) hooks.contactState(cp.c && !cpEl.hidden ? { contact: cp.c, tab: cp.tab } : null);
+    }
+    function cpSetTab(key) {
+      cp.tab = key === "customers" ? "customers" : "emails";
+      cpReport();
+      cpEl.querySelectorAll('[data-action="cp-tab"]').forEach(function (b) {
+        var on = b.getAttribute("data-tab") === cp.tab;
+        b.classList.toggle("fop-tab--active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      cpPane("customers").hidden = cp.tab !== "customers";
+      cpPane("emails").hidden = cp.tab !== "emails";
+      if (cp.tab === "emails") cpShowEmails();
+    }
+
+    // Emails
+    function cpShowEmails() {
+      if (cp.reading) cpOpenEmail(cp.reading);
+      else if (cp.list) cpPaintEmails();
+      else cpLoadEmails(false);
+    }
+    function cpLoadEmails(more) {
+      var box = cpPane("emails");
+      var c = cp.c;
+      if (!box || !c) return;
+      var seq = ++cp.seq;
+      if (more) {
+        var mb = box.querySelector('[data-action="cp-more"]');
+        if (mb) { mb.disabled = true; mb.textContent = "Loading…"; }
+      } else {
+        box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading emails…</div></div>';
+      }
+      getJson(CUSTOMER_EMAILS_API, { contact_id: c.id, after: more && cp.list ? cp.list.next : "" }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (seq !== cp.seq || cp.c !== c) return;
+        if (more && cp.list) {
+          cp.list.emails = cp.list.emails.concat(d.emails || []);
+          cp.list.next = d.next || null;
+          cp.list.total = d.total || cp.list.emails.length;
+        } else {
+          cp.list = { emails: d.emails || [], next: d.next || null, total: d.total || 0, warnings: d.warnings || [] };
+        }
+        if (!more && cp.focus && !cp.reading) { var f = cp.focus; cp.focus = ""; if (cpFocusThread(f)) return; }
+        if (!cp.reading) cpPaintEmails();
+      }).catch(function (err) {
+        if (seq !== cp.seq || cp.c !== c || cp.reading) return;
+        box.innerHTML = '<div class="fop-alert fop-alert--error">' + esc((err && err.message) || "Could not load the emails.") + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fcu-mail__retry" data-action="cp-retry">Retry</button>';
+      });
+    }
+    function cpPaintEmails(focusId) {
+      var box = cpPane("emails");
+      var l = cp.list;
+      if (!box || !l) return;
+      var html = (l.warnings || []).map(function (w) { return '<div class="fcu-mail__warn">' + esc(w) + "</div>"; }).join("");
+      if (!l.emails.length) {
+        html += '<div class="fcu-mail__empty"><div>No emails with this contact yet.</div></div>';
+      } else {
+        html += '<ul class="fcu-mail__list">' + mailThreads(l.emails).map(mailRowHtml).join("").replace(/data-action="mail-open"/g, 'data-action="cp-open"') + "</ul>" +
+          '<div class="fcu-mail__foot"><span>' + l.emails.length + " of " + l.total + " shown</span>" +
+          (l.next ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="cp-more">Load more</button>' : "") + "</div>";
+      }
+      box.innerHTML = html;
+      var f = focusId && box.querySelector('[data-email="' + focusId + '"]');
+      if (f) f.focus({ preventScroll: false });
+    }
+    function cpOpenEmail(id) {
+      var box = cpPane("emails");
+      var c = cp.c;
+      if (!box || !c) return;
+      cp.reading = String(id);
+      var seq = ++cp.readSeq;
+      var back = '<button type="button" class="fop-back fcu-mail__back" data-action="cp-back">← Emails</button>';
+      mailReadThread(box, cp.list && cp.list.emails, id, back, function () {
+        return seq === cp.readSeq && cp.c === c && cp.reading === String(id);
+      });
+    }
+    // The newest loaded email in the thread with key k, opened; false when
+    // none is loaded (HubSpot may not have that email yet).
+    function cpFocusThread(k) {
+      var hit = ((cp.list && cp.list.emails) || []).filter(function (e) { return mailThreadKey(e) === k; })[0];
+      if (!hit) return false;
+      cpOpenEmail(hit.id);
+      return true;
+    }
+    function cpBack() {
+      var was = cp.reading;
+      cp.reading = "";
+      cp.readSeq++;
+      if (cp.list) cpPaintEmails(was); else cpLoadEmails(false);
+    }
+
+    // Customers, link and unlink
+    function cpPaintCustomers() {
+      var box = cpPane("customers");
+      var c = cp.c;
+      if (!box || !c) return;
+      var list = c.customers || [];
+      var dis = cp.busy ? " disabled" : "";
+      var html = (cp.err ? '<div class="fop-alert fop-alert--error">' + esc(cp.err) + "</div>" : "");
+      html += list.length
+        // Each customer (2026-12-07, on request: "the customer id, billship,
+        // name, address, and ag/lp pill, the owner, and number of orders
+        // (which should be a link)"). The name opens the customer; the
+        // orders count opens the customer with its orders panel (Cmd / Ctrl
+        // click: order placement in a new tab).
+        ? '<ul class="fct-cp__custs">' + list.map(function (x) {
+            var n = Number(x.orders);
+            var orders = x.orders == null ? ""
+              : n > 0 && x.e_customer_id
+                ? '<a class="fcu-link" data-action="cp-orders" data-hs="' + esc(x.hs_id) + '" href="' + esc(withActAs(opBase() + "", { e_customer_id: x.e_customer_id })) + '">' +
+                  n.toLocaleString("en-US") + (n === 1 ? " order" : " orders") + "</a>"
+                : "<span>0 orders</span>";
+            var meta = [x.owner_name ? "<span>" + esc(x.owner_name) + "</span>" : "", orders].filter(Boolean).join('<span aria-hidden="true">·</span>');
+            return '<li class="fct-cp__cust"><div class="fct-cp__main">' +
+              '<span class="fct-cp__pills">' + cuIdPill(x.e_customer_id) + cuKindPill(cuKind(x.name)) + cuFlagPills(x.flag) + "</span>" +
+              '<button type="button" class="fct-cp__open" data-action="cp-cust" data-hs="' + esc(x.hs_id) + '" title="Open ' + esc(x.name) + '">' +
+              '<span class="fct-cp__cname">' + esc(cuShortName(x.name) || x.name || "(no name)") + "</span></button>" +
+              (x.address ? '<span class="fct-cp__addr">' + esc(x.address) + "</span>" : "") +
+              (meta ? '<span class="fct-cp__meta">' + meta + "</span>" : "") + "</div>" +
+              // An explicit button rather than an × (2026-12-07, on request).
+              '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fct-cp__unlink" data-action="cp-unlink" data-hs="' + esc(x.hs_id) + '"' + dis +
+              ' aria-label="Unlink ' + esc(x.name) + '">Unlink customer</button></li>';
+          }).join("") + "</ul>"
+        : '<div class="fcu-mail__empty"><div>No customers linked to this contact.</div></div>';
+      // Suggested matches (from the contacts list, contacts with no customer):
+      // the table's "N suggested matches" opens the sidebar here.
+      var sugg = list.length ? [] : (cp.c.suggest || []);
+      if (sugg.length) {
+        html += '<div class="fct-cp__sugghd">Suggested matches</div><ul class="fct-cp__custs fct-cp__custs--sugg">' + sugg.map(function (x) {
+          return '<li class="fct-cp__cust"><div class="fct-cp__main">' +
+            '<span class="fct-cp__pills">' + cuIdPill(x.e_customer_id) + cuKindPill(cuKind(x.name)) + cuFlagPills(x.flag) + "</span>" +
+            '<span class="fct-cp__cname">' + esc(cuShortName(x.name) || x.name || "(no name)") + "</span>" +
+            (x.place ? '<span class="fct-cp__addr">' + esc(x.place) + "</span>" : "") + "</div>" +
+            '<button type="button" class="fop-btn fop-btn--sm" data-action="cp-link-sugg" data-hs="' + esc(x.hs_id) + '"' + dis +
+            ' aria-label="Link ' + esc(x.name) + '">' + lucideIcon("plus") + "Link</button></li>";
+        }).join("") + "</ul>";
+      }
+      if (cp.pick) {
+        html += '<div class="fct-cp__pick"><div class="fct-cp__pickrow"><label class="fcu-search">' + lucideIcon("search") +
+          '<input type="search" data-cp-q placeholder="Customer name, id or city" aria-label="Search customers" autocomplete="off"></label>' +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="cp-pick-x">Cancel</button></div>' +
+          '<div class="fct-pick__list" data-cp-list></div></div>';
+      } else {
+        html += '<div class="fct-cp__actions"><button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="cp-pick"' + dis + ">" +
+          lucideIcon("plus") + "Link customer</button>" + (cp.busy ? '<span class="fop-spinner fct-spin"></span>' : "") + "</div>";
+      }
+      box.innerHTML = html;
+      if (cp.pick) {
+        var q = box.querySelector("[data-cp-q]");
+        q.value = cp.pick.q;
+        cpPaintPick();
+      }
+    }
+    function cpPaintPick() {
+      var el = cpEl.querySelector("[data-cp-list]");
+      var p = cp.pick;
+      if (!el || !p) return;
+      var html;
+      // Searching shows from the first key (p.typing, before the debounce)
+      // until the answer, also over the last results, which stay dimmed
+      // (2026-12-07, on request: "when it's already showing customers, and
+      // i change something in the searchbox, it doesn't show the loading
+      // symbol while it's evaluating the new search").
+      var busy = p.loading || p.typing;
+      var spin = '<div class="fct-pick__msg"><span class="fop-spinner fct-spin"></span> Searching…</div>';
+      if (p.error && !busy) html = '<div class="fct-pick__msg fop-alert fop-alert--error">' + esc(p.error) + "</div>";
+      else if (!p.q && !busy) html = '<div class="fct-pick__msg fop-muted">Type part of a customer name, an Eclipse id or a city.</div>';
+      else if (busy && !p.list.length) html = spin;
+      else if (!p.list.length) html = '<div class="fct-pick__msg fop-muted">No customers match “' + esc(p.q) + "”.</div>";
+      else {
+        var have = {};
+        (cp.c.customers || []).forEach(function (x) { have[x.hs_id] = 1; });
+        html = p.list.map(function (x) {
+          var on = have[x.hs_id];
+          return '<button type="button" class="fct-pick__item" data-action="cp-pick-cust" data-hs="' + esc(x.hs_id) + '"' + (on ? " disabled" : "") + ">" +
+            '<span class="fct-pick__name">' + esc(x.name || "(no name)") + (on ? ' <span class="fop-muted">(linked)</span>' : "") + "</span>" +
+            '<span class="fct-pick__meta">' + cuFlagPills(x.flag) + esc([x.e_customer_id, x.place, x.owner_name].filter(Boolean).join(" · ")) + "</span></button>";
+        }).join("");
+        if (busy) html = spin + '<div class="fct-pick__stale">' + html + "</div>";
+      }
+      el.innerHTML = html;
+    }
+    // Every key: Searching at once (cpPickSoon then asks after 250 ms).
+    function cpPickTyped() {
+      var p = cp.pick;
+      var input = cpEl.querySelector("[data-cp-q]");
+      if (!p || !input) return;
+      var typing = input.value.trim().toLowerCase() !== p.q;
+      if (typing !== p.typing) { p.typing = typing; cpPaintPick(); }
+      cpPickSoon();
+    }
+    var cpPickSoon = debounce(function () {
+      var p = cp.pick;
+      var input = cpEl.querySelector("[data-cp-q]");
+      if (!p || !input) return;
+      var q = input.value.trim().toLowerCase();
+      p.typing = false;
+      if (q === p.q) { cpPaintPick(); return; }
+      p.q = q;
+      p.error = "";
+      var id = ++p.req;
+      if (!q) { p.list = []; p.loading = false; cpPaintPick(); return; }
+      p.loading = true;
+      cpPaintPick();
+      getJson(CONTACTS_API, { customer_q: q }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (cp.pick !== p || id !== p.req) return;
+        p.list = d.customers || [];
+      }).catch(function (err) {
+        if (cp.pick !== p || id !== p.req) return;
+        p.error = (err && err.message) || "Could not search customers.";
+      }).then(function () {
+        if (cp.pick !== p || id !== p.req) return;
+        p.loading = false;
+        cpPaintPick();
+      });
+    }, 250);
+    function cpSave(x, action) {
+      var c = cp.c;
+      if (!c || !x || cp.busy) return;
+      cp.busy = true;
+      cp.err = "";
+      cp.pick = null;
+      cpPaintCustomers();
+      postJson(CONTACT_LINK_API, { contact_id: String(c.id), company_id: String(x.hs_id), action: action }).then(function (d) {
+        if (Array.isArray(d.customers)) c.customers = d.customers;
+        else if (action === "link") c.customers = (c.customers || []).concat([x]);
+        else c.customers = (c.customers || []).filter(function (y) { return String(y.hs_id) !== String(x.hs_id); });
+        c.suggest = (c.suggest || []).filter(function (y) { return String(y.hs_id) !== String(x.hs_id); });
+        if (d.warning) cp.err = d.warning;
+        if (hooks.contactChanged) hooks.contactChanged(c);
+        // The customer panel's Contacts tab (postJson cleared the GET cache).
+        if (kit.selected && kit.selected.hs_id) ctLoad(kit.selected);
+      }).catch(function (err) {
+        cp.err = (action === "link" ? "Could not link: " : "Could not unlink: ") + ((err && err.message) || "server error");
+      }).then(function () {
+        cp.busy = false;
+        if (cp.c === c) cpPaintCustomers();
+      });
+    }
+    function cpCust(hs) { return ((cp.c && cp.c.customers) || []).filter(function (x) { return String(x.hs_id) === String(hs); })[0] || null; }
+
+    // A customer by HubSpot id in the customer panel (openPending, then the
+    // record), as Sales Blitz does. x: { hs_id, name, e_customer_id, flag }.
+    // withOrders: then its orders panel (the contact sidebar's "N orders").
+    kit.openByHsId = function (x, withOrders) {
+      var r = { hs_id: x.hs_id, name: x.name, e_customer_id: x.e_customer_id, billto_shipto_flag: x.flag || x.billto_shipto_flag || "" };
+      if (kit.selected && String(kit.selected.hs_id) === String(r.hs_id)) {
+        if (withOrders && kit.selected.e_customer_id) openOrders(kit.selected);
+        return;
+      }
+      kit.openPending(r);
+      getJson(CUSTOMERS_API, { hs_id: r.hs_id, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (!kit.isPending(r)) return;
+        var hit = (d.customers || []).filter(function (y) { return String(y.hs_id) === String(r.hs_id); })[0];
+        if (hit) { openPanel(hit); if (withOrders && hit.e_customer_id) openOrders(hit); }
+        else kit.failPending(r, "This customer was not found in HubSpot.");
+      }).catch(function (err) {
+        kit.failPending(r, (err && err.message) || "Could not load the customer.");
+      });
+    };
+    // opts.tab: "customers" (the table's "N suggested matches") or emails.
+    // opts.subject (Outlook Sync's Emails tab): on Emails, open the thread
+    // with that subject once the list is in (mailThreadKey()), else the list.
+    function cpOpen(c, opts) {
+      if (!c || !c.id) return;
+      var tab = opts && opts.tab === "customers" ? "customers" : "emails";
+      var focus = opts && opts.subject ? mailThreadKey({ subject: opts.subject, id: "" }) : "";
+      if (focus === "id:") focus = "";
+      if (!cpEl.hidden && cp.c && String(cp.c.id) === String(c.id)) {
+        if (cp.tab !== tab) cpSetTab(tab);
+        if (focus && tab === "emails") {
+          if (cp.list) cpFocusThread(focus); else cp.focus = focus;
+        }
+        return;
+      }
+      if (!ordersBox.hidden) closeOrders();
+      cp = { c: c, tab: tab, focus: focus, list: null, reading: "", seq: cp.seq + 1, readSeq: cp.readSeq + 1, busy: false, err: "", pick: null };
+      cpEl.hidden = false;
+      cpEl.scrollTop = 0;
+      // The page moves over for it, as for the customer panel (2026-12-07, on
+      // request: "the contacts table and emails table in outlook should both
+      // move over when the sidebar is opened, same as the customers and
+      // orders tables"): body.fcu-panel-open pads the page at 1280px+.
+      document.body.classList.add("fcu-panel-open");
+      cpRender();
+      cpReport();
+      var xb = cpEl.querySelector('[data-action="cp-close"]');
+      if (xb) xb.focus({ preventScroll: true });
+    }
+    function cpClose() {
+      if (cpEl.hidden) return;
+      cp.seq++;
+      cp.readSeq++;
+      cp.c = null;
+      cp.pick = null;
+      cpEl.hidden = true;
+      cpEl.innerHTML = "";
+      if (panel.hidden) document.body.classList.remove("fcu-panel-open", "fcu-panel-wide");
+      cpReport();
+    }
+    kit.openContact = cpOpen;
+    kit.closeContact = cpClose;
+
+    // Its own clicks; they do not reach the page's or the panel's handlers.
+    cpEl.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var b = e.target.closest("[data-action]");
+      if (!b || !cpEl.contains(b)) return;
+      var a = b.getAttribute("data-action");
+      if (a === "copy") cuCopy(b);
+      else if (a === "cp-close") cpClose();
+      else if (a === "cp-tab") cpSetTab(b.getAttribute("data-tab"));
+      else if (a === "cp-open") cpOpenEmail(b.getAttribute("data-email"));
+      else if (a === "cp-back") cpBack();
+      else if (/^mail-(msg|who|quote|older)$/.test(a)) mailThreadClick(b);
+      else if (a === "cp-more") cpLoadEmails(true);
+      else if (a === "cp-retry") cpLoadEmails(false);
+      else if (a === "cp-cust" || a === "cp-orders") {
+        if (a === "cp-orders" && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) return;
+        e.preventDefault();
+        var x = cpCust(b.getAttribute("data-hs"));
+        if (!x) return;
+        cpClose();
+        kit.openByHsId(x, a === "cp-orders");
+      } else if (a === "cp-unlink") {
+        var u = cpCust(b.getAttribute("data-hs"));
+        if (!u) return;
+        if (!window.confirm("Unlink " + cpName(cp.c) + " from " + (u.name || "this customer") + "?\n\nThis removes the association in HubSpot.")) return;
+        cpSave(u, "unlink");
+      } else if (a === "cp-link-sugg") {
+        var sg = (cp.c.suggest || []).filter(function (z) { return String(z.hs_id) === b.getAttribute("data-hs"); })[0];
+        if (sg) cpSave(sg, "link");
+      } else if (a === "cp-pick") {
+        cp.pick = { q: "", list: [], loading: false, error: "", req: 0 };
+        cpPaintCustomers();
+        var qi = cpEl.querySelector("[data-cp-q]");
+        if (qi) qi.focus();
+      } else if (a === "cp-pick-x") {
+        cp.pick = null;
+        cpPaintCustomers();
+      } else if (a === "cp-pick-cust") {
+        var y = cp.pick && cp.pick.list.filter(function (z) { return String(z.hs_id) === b.getAttribute("data-hs"); })[0];
+        if (y) cpSave(y, "link");
+      }
+    });
+    cpEl.addEventListener("input", function (e) { if (e.target.matches("[data-cp-q]")) cpPickTyped(); });
+    // Escape (capture, before the customer panel's own handler): the search,
+    // then the email, then the sidebar. Keys typed in another field on the
+    // page are left alone.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || cpEl.hidden || e.defaultPrevented) return;
+      var t = e.target;
+      if (t && t.closest && !cpEl.contains(t) && t.closest("input, select, textarea, [data-cell=\"pick\"]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (cp.pick) { cp.pick = null; cpPaintCustomers(); var pb = cpEl.querySelector('[data-action="cp-pick"]'); if (pb) pb.focus(); }
+      else if (cp.reading) cpBack();
+      else cpClose();
+    }, true);
 
     function openPanel(r) {
       if (!r) return;
+      cpClose();
       reset();
       pending = null;
       kit.selected = r;
       edit = null;
       document.body.classList.remove("fcu-editing");
       mailTab = "details";
+      mailContact = null;
       var hasId = !!r.e_customer_id;
       // The Raw JSON link of a record with no Eclipse id shows this row.
       if (!hasId) rawJsonRows[r.hs_id || ""] = r;
@@ -10783,7 +11603,7 @@
         // panel as before; Emails lists this record's emails (mailTabHtml()).
         // Pinned with the header (2026-12-03, on request).
         mailTabsHtml(r) + "</div>" +
-        '<div class="fcu-pane" data-pane="details"' + (r.hs_id && mailTab === "emails" ? " hidden" : "") + ">" +
+        '<div class="fcu-pane" data-pane="details"' + (r.hs_id && mailTab !== "details" ? " hidden" : "") + ">" +
         '<div class="fcu-panel__body">' +
         // Order (2026-11-26, on request): the name is only in the header;
         // Bill to / Ship-tos sit last, above the links.
@@ -10871,6 +11691,7 @@
             "</div>"
           : "") +
         "</div>" +
+        (r.hs_id ? '<div class="fcu-pane fct-pane" data-pane="contacts"' + (mailTab === "contacts" ? "" : " hidden") + "></div>" : "") +
         (r.hs_id ? '<div class="fcu-pane fcu-mail" data-pane="emails"' + (mailTab === "emails" ? "" : " hidden") + "></div>" : "");
       mailReset();
       showPanel();
@@ -10916,9 +11737,12 @@
       setUrlParam("orders", on ? (ordersFor.indexOf("shipto:") === 0 ? "shipto" : "1") : null);
       setUrlParam("e_sorder_id", (on && frameOrderId()) || null);
       // Emails tab and the email open in it (2026-11-30).
-      var mailOn = !!(kit.selected && kit.selected.hs_id && mailTab === "emails");
-      setUrlParam("tab", mailOn ? "emails" : null);
+      var tabOn = !!(kit.selected && kit.selected.hs_id && mailTab !== "details");
+      var mailOn = tabOn && mailTab === "emails";
+      setUrlParam("tab", tabOn ? mailTab : null);
       setUrlParam("email", mailOn && mailReading ? mailReading : null);
+      // ?contact= (2026-12-07): Emails filtered to one contact.
+      setUrlParam("contact", mailOn && mailContact ? mailContact.id : null);
     }
     kit.syncUrl = syncUrl;
 
@@ -11111,6 +11935,7 @@
     // fromForm: the form's own × or Close (it already asked about unsaved
     // input); hooks.closed() may move focus (Customers: Create customer).
     function closePanel(fromForm) {
+      cpClose();
       if (panel.hidden) return;
       closeOrders(true);
       navTrim(0);
@@ -11125,7 +11950,8 @@
       panel.hidden = true;
       panel.innerHTML = "";
       panel.classList.remove("fcu-panel--wide");
-      document.body.classList.remove("fcu-panel-open", "fcu-panel-wide");
+      document.body.classList.remove("fcu-panel-wide");
+      if (cpEl.hidden) document.body.classList.remove("fcu-panel-open");   // the contact sidebar keeps the page moved over
       if (hooks.closed && hooks.closed(wasOther, fromForm)) return;
       root.querySelectorAll(".fcu-picked").forEach(function (el) { el.classList.remove("fcu-picked"); });
       var btn = i >= 0 && root.querySelector('[data-open="' + i + '"]');
@@ -11236,17 +12062,32 @@
       // ?email= (2026-11-30): the email open in the Emails tab.
       var keepEmail = String(params.get("email") || "").trim();
       var keepTab = params.get("tab") === "emails";
+      var keepContacts = params.get("tab") === "contacts";
+      var keepContact = String(params.get("contact") || "").trim();
       setUrlParam("hs_customer_id", null);
       setUrlParam("orders", null);
       setUrlParam("e_sorder_id", null);
       setUrlParam("tab", null);
       setUrlParam("email", null);
+      setUrlParam("contact", null);
       getJson(CUSTOMERS_API, { hs_id: keepHs, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
         var r = (d.customers || []).filter(function (c) { return String(c.hs_id) === keepHs; })[0];
         if (!r || !panel.hidden) return;
         openPanel(r);
+        // ?contact=: the chip's name comes from the Contacts tab's answer.
+        if (keepTab && /^\d{1,20}$/.test(keepContact)) {
+          mailContact = { id: keepContact, name: "this contact" };
+          cachedGetJson(CONTACTS_API, { hs_company_id: r.hs_id }, LOAD_TIMEOUT_MS).then(function (d) {
+            var hit = (d.contacts || []).filter(function (c) { return String(c.id) === keepContact; })[0];
+            if (!hit || !mailContact || mailContact.id !== keepContact || kit.selected !== r) return;
+            mailContact.name = ctName(hit);
+            var nm = panel.querySelector(".fcu-mail__chip strong");
+            if (nm) nm.textContent = mailContact.name;
+          }).catch(function () { /* the chip keeps "this contact" */ });
+        }
         if (keepTab && keepEmail && /^\d{1,20}$/.test(keepEmail)) kit.mailOpen(r, keepEmail);
         else if (keepTab) mailSetTab("emails");
+        else if (keepContacts) mailSetTab("contacts");
         if (keepOrders && r.e_customer_id) openOrders(r, keepOrders === "shipto" ? "shipto" : "", keepOrders === "shipto" ? "" : keepOrder);
       }).catch(function () { /* the plain list stays */ });
     };
@@ -11609,6 +12450,374 @@
     // ?hs_customer_id= (+ orders, e_sorder_id): reopen what was open
     // (cuPanelKit's restore()).
     if (!/^\d+$/.test(openId) && !params.get("create")) kit.restore(params);
+  }
+
+  // ── Contacts (2026-12-07) ────────────────────────────────────────────────
+  // contacts/index.html (<main data-page="contacts" data-base="../">), linked
+  // from the Settings panel, admins only (user's pick). On request: "a
+  // contacts table, which will look the same as the customers and orders
+  // table": search, My / All, owner picker, and All / Matched / Unmatched
+  // (unmatched: no customer). Columns First name, Last name, Title,
+  // Customers (one: its name; more: "N customers", hover or focus lists
+  // them; replaced by chips, see below), Emails, Phones, # emails. Rows do
+  // not open anything; a customer name opens the customer panel. Answered by
+  // e-order-placement/contacts from the warehouse copy, sorted on the server
+  // (Emails and Phones are not sortable), 100 at a time. The owner of a
+  // contact is its customers' owner when it has customers, else its own
+  // (user's pick); My contacts uses that rule too. Filters, search and sort
+  // are kept in the URL.
+  // Reps (2026-12-07, on request: "i want an easy way for the reps to review
+  // their contacts and associate them to customers" / "build it for every
+  // rep, own only. for the admins (lon, darrin, etc.), they should be able to
+  // see everyone, default for them opening to all, and for them it should
+  // only show the pick an owner filter (defaulted to all, same as sales
+  // blitz) however for now i only want it showing for me, and if i sign in as
+  // dave it should show as he would see it"):
+  //   Shown only while FbRail.contactsOn() (the real login is in ADMIN_USERS,
+  //   acting as anyone included). Execs (FbRail.isExec(), on the page's user)
+  //   get only the owner picker, blank = All owners; everyone else sees only
+  //   their own contacts, with no owner controls (the flow enforces the same).
+  //   A customer's name opens the customer panel (cuPanelKit(), as on Sales
+  //   Blitz); Cmd / Ctrl-click still opens it on Customers.
+  //   Linking: each contact shows up to 3 suggested customers (by email
+  //   domain, from e-order-placement/contacts) as one-click "+ name" chips,
+  //   and "+ Link" opens a customer search (?customer_q=). Both go to
+  //   CONTACT_LINK_API. Suggestions show on the Unmatched tab only; All and
+  //   Matched show the customers as before (later the same day, on request).
+  //   The unlink handler ([data-unlink]) stays, but nothing draws it now.
+  var CONTACT_LINK_API = N8N + "e-order-placement/contact-link";
+  var CT_COLUMNS = [
+    { key: "firstname", label: "First name", sort: "firstname" },
+    { key: "lastname", label: "Last name", sort: "lastname" },
+    { key: "title", label: "Title", sort: "title" },
+    { key: "customers", label: "Customers", sort: "customers" },
+    { key: "emails", label: "Emails" },
+    { key: "phones", label: "Phones" },
+    { key: "email_count", label: "# emails", sort: "email_count", num: true },
+  ];
+  function initContacts(root, user) {
+    initHeader(root, user, "contacts");
+    if (!(window.FbRail && FbRail.contactsOn && FbRail.contactsOn(user))) {
+      root.innerHTML = '<div class="fcu"><div class="fcu-empty-state"><strong>This page is not available yet.</strong>' +
+        '<a class="fop-btn fop-btn--ghost fop-btn--sm" href="../">Back to order placement</a></div></div>';
+      return;
+    }
+    var exec = !!(FbRail.isExec && FbRail.isExec(user));
+    var params = readParams();
+    var actAs = params.get("e_user_id") || "";
+    function withActAs(path, q) {
+      var p = new URLSearchParams(q || {});
+      if (actAs) p.set("e_user_id", actAs);
+      var s = p.toString();
+      return path + (s ? "?" + s : "");
+    }
+    var SORTS = ["firstname", "lastname", "title", "customers", "email_count"];
+    var st = {
+      q: params.get("q") || "",
+      // Execs: every owner unless one is picked. Reps: their own.
+      owner: exec ? "all" : "mine",
+      ownerId: exec ? (params.get("owner_id") || "") : "", owners: [],
+      match: ["matched", "unmatched"].indexOf(params.get("match")) !== -1 ? params.get("match") : "all",
+      sort: SORTS.indexOf(params.get("sort")) !== -1 ? params.get("sort") : "email_count",
+      dir: params.get("dir") === "asc" ? "asc" : params.get("dir") === "desc" ? "desc" : "",
+      rows: [], total: null, warnings: [], syncedAt: "",
+      loading: false, error: "", req: 0,
+      busy: {}, linkErr: {},   // by contact id, while a link / unlink is saving
+    };
+    if (!st.dir) st.dir = st.sort === "email_count" ? "desc" : "asc";
+
+    root.innerHTML =
+      '<div class="fcu fcu--full">' +
+      '<header class="fcu-head">' +
+      '<div class="fcu-title">' + lucideIcon("users") + '<h1>Contacts</h1><span class="fcu-count" data-cell="count"></span></div>' +
+      '<span class="fop-muted fct-synced" data-cell="synced"></span>' +
+      "</header>" +
+      '<div class="fcu-toolbar">' +
+      '<label class="fcu-search">' + lucideIcon("search") +
+      '<input type="search" id="fct-q" placeholder="Search contacts" aria-label="Search contacts" autocomplete="off"' +
+      ' title="Searches name, title, emails, phones and customer names">' +
+      '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear search" hidden>' + lucideIcon("x") + "</button></label>" +
+      cuSortBtnHtml() +
+      (exec ? cuOwnerSelectHtml("All owners") : "") +
+      '<div class="fcu-toggle" role="group" aria-label="Customer match">' +
+      '<button type="button" data-match="all">All contacts</button>' +
+      '<button type="button" data-match="matched">Matched</button>' +
+      '<button type="button" data-match="unmatched" title="Contacts with no customer">Unmatched</button></div>' +
+      "</div>" +
+      '<div class="fcu-warn" data-cell="warn" hidden></div>' +
+      '<div class="fcu-frame" data-cell="frame"></div>' +
+      "</div>";
+
+    var qBox = root.querySelector("#fct-q");
+    var clearBtn = root.querySelector('[data-action="clear"]');
+    var frame = root.querySelector('[data-cell="frame"]');
+    qBox.value = st.q;
+    clearBtn.hidden = !st.q;
+
+    function paintToggles() {
+      root.querySelectorAll("[data-match]").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-match") === st.match ? "true" : "false");
+      });
+      if (exec) cuPaintOwners(root, st.owners, st.ownerId, "All owners");
+    }
+    var ownerSel = root.querySelector('[data-cell="owner"]');
+    if (ownerSel) ownerSel.addEventListener("change", function (e) {
+      var v = e.target.value;
+      if (v === st.ownerId) return;
+      st.ownerId = v;
+      setUrlParam("owner_id", v || null);
+      load(false);
+    });
+
+    function cell(v) { return v === "" || v == null ? '<span class="fcu-empty">--</span>' : esc(v); }
+    function custHref(c) { return withActAs(opBase() + "customers/", { hs_customer_id: c.hs_id, tab: "contacts" }); }
+    function custName(c) { return cuShortName(c.name) || c.name || "(no name)"; }
+    function custLink(c) {
+      return '<a class="fcu-link fct-cust" href="' + esc(custHref(c)) + '" data-open-cust="' + esc(c.hs_id) + '" title="' + esc(c.name) + '">' + esc(custName(c)) + "</a>";
+    }
+    // Linked customers as before: one shows its name, more show
+    // "N customers" with a hover / focus popover listing every one (the
+    // panel's .fcu-pc popover). A name opens the customer panel.
+    function custListHtml(list) {
+      if (!list || !list.length) return '<span class="fcu-empty">--</span>';
+      if (list.length === 1) return custLink(list[0]);
+      return '<span class="fcu-pc fct-multi" tabindex="0"><span class="fct-multi__lbl">' + list.length + " customers</span>" +
+        '<span class="fcu-pc__pop fct-multi__pop" role="tooltip">' + list.map(function (c) { return "<span>" + custLink(c) + "</span>"; }).join("") + "</span></span>";
+    }
+    // Customers cell (2026-12-07, on request: "remove the link button from
+    // the table ... they can click into the customer if they need to do
+    // that. in unmatched, show "x suggested matches"", then "we can show the
+    // suggested matches in the all customers table too (only for the ones
+    // that have zero matches)"): the linked customers; with none, "N
+    // suggested matches", which opens the contact sidebar on Customers.
+    function custHtml(r) {
+      if (r.customers && r.customers.length) return custListHtml(r.customers);
+      var n = (r.suggest || []).length;
+      if (!n) return '<span class="fcu-empty">--</span>';
+      return '<button type="button" class="fcu-link fct-suggested" data-suggested="' + esc(r.id) + '">' +
+        n + (n === 1 ? " suggested match" : " suggested matches") + "</button>";
+    }
+    function listHtml(vals, what) {
+      if (!vals || !vals.length) return '<span class="fcu-empty">--</span>';
+      return vals.map(function (v) {
+        // No copy button in the table (2026-12-07, on request); the contact
+        // sidebar keeps its own.
+        return '<div class="fct-val"><span title="' + esc(v) + '">' + esc(v) + "</span></div>";
+      }).join("");
+    }
+    function headHtml() {
+      return "<tr>" + CT_COLUMNS.map(function (c) {
+        var cls = (c.num ? "fop-num " : "") + (c.key === "firstname" ? "fcu-lead" : "");
+        if (!c.sort) return '<th class="' + cls + '">' + esc(c.label) + "</th>";
+        var on = st.sort === c.sort;
+        var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
+        return '<th class="' + cls + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '">' +
+          '<button type="button" class="fcu-sort" data-sort="' + c.sort + '">' + esc(c.label) + icon + "</button></th>";
+      }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
+    }
+    function rowHtml(r) {
+      return '<tr class="fct-row" data-contact-row="' + esc(r.id) + '">' +
+        '<td class="fcu-lead">' + cell(r.firstname) + "</td>" +
+        "<td>" + cell(r.lastname) + "</td>" +
+        '<td title="' + esc(r.title) + '">' + cell(r.title) + "</td>" +
+        "<td>" + custHtml(r) + "</td>" +
+        '<td class="fct-multi-val">' + listHtml(r.emails, "email") + "</td>" +
+        '<td class="fct-multi-val">' + listHtml(r.phones, "phone") + "</td>" +
+        '<td class="fop-num">' + esc(String(r.email_count || 0)) + "</td>" +
+        '<td class="fcu-fill" aria-hidden="true"></td></tr>';
+    }
+    // Phones: cards, not clickable (a <div>, not the shared button cards).
+    function cardHtml(r) {
+      var name = [r.firstname, r.lastname].filter(Boolean).join(" ") || (r.emails && r.emails[0]) || "(no name)";
+      function f(label, html) { return '<div class="fcu-card__field"><span class="fcu-card__lbl">' + label + '</span><span class="fcu-card__val">' + html + "</span></div>"; }
+      return '<li><div class="fcu-card fct-card-row" data-contact-row="' + esc(r.id) + '"><span class="fcu-card__title">' + esc(name) + "</span>" +
+        (r.title ? f("Title", esc(r.title)) : "") +
+        f("Customers", custHtml(r)) +
+        (r.emails && r.emails.length ? f("Emails", listHtml(r.emails, "email")) : "") +
+        (r.phones && r.phones.length ? f("Phones", listHtml(r.phones, "phone")) : "") +
+        f("# emails", esc(String(r.email_count || 0))) + "</div></li>";
+    }
+    var SORT_OPTS = [
+      { sort: "email_count", label: "# emails", kind: "num" },
+      { sort: "firstname", label: "First name", kind: "text" },
+      { sort: "lastname", label: "Last name", kind: "text" },
+      { sort: "title", label: "Title", kind: "text" },
+      { sort: "customers", label: "Customers", kind: "text" },
+    ];
+
+    function render() {
+      cuPaintSortMenu(root, SORT_OPTS, st.sort, st.dir);
+      root.querySelector('[data-cell="count"]').textContent = st.total == null ? "" : st.total.toLocaleString("en-US") + (st.total === 1 ? " contact" : " contacts");
+      root.querySelector('[data-cell="synced"]').textContent = st.syncedAt ? "Synced from HubSpot " + cuDate(st.syncedAt, true) : "";
+      var warn = root.querySelector('[data-cell="warn"]');
+      warn.hidden = !st.warnings.length;
+      warn.textContent = st.warnings.join(" ");
+      paintToggles();
+      var html = "";
+      if (st.rows.length) {
+        html = cuIsPhone() ? '<ul class="fcu-cards">' + st.rows.map(cardHtml).join("") + "</ul>"
+          : '<table class="fcu-grid fct-grid"><thead>' + headHtml() + "</thead><tbody>" + st.rows.map(rowHtml).join("") + "</tbody></table>";
+      }
+      if (st.error) {
+        html += '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="retry">Retry</button></div>';
+      } else if (st.loading && !st.rows.length) {
+        html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading contacts…</div></div>';
+      } else if (!st.rows.length) {
+        html += '<div class="fcu-empty-state"><strong>' +
+          (st.q ? "No contacts match “" + esc(st.q) + "”" : st.ownerId ? "No contacts for this owner" : !exec ? "You have no contacts yet" : "No contacts") +
+          "</strong>" + (st.q ? '<span class="fop-muted">The search looks at name, title, emails, phones and customer names.</span>' +
+            '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="clear">Clear search</button>' : "") + "</div>";
+      }
+      var more = st.total != null && st.rows.length < st.total;
+      if (st.rows.length && (more || st.loading)) {
+        html += '<div class="fcu-foot"><span>' + st.rows.length.toLocaleString("en-US") + " of " + (st.total || st.rows.length).toLocaleString("en-US") + " shown</span>" +
+          (st.loading ? '<div class="fop-spinner fcu-foot-spin"></div>'
+            : '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="more">Load more</button>') + "</div>";
+      }
+      frame.innerHTML = html;
+    }
+
+    function load(more) {
+      var id = ++st.req;
+      st.loading = true;
+      st.error = "";
+      if (!more) { st.rows = []; st.total = null; frame.scrollTop = 0; }
+      render();
+      getJson(CONTACTS_API, {
+        q: st.q.toLowerCase(), owner: exec ? "all" : "mine", owner_id: exec ? st.ownerId : "", e_user_id: user.e_user_id || "",
+        match: st.match, sort: st.sort, dir: st.dir, offset: more ? st.rows.length : 0, limit: 100,
+      }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (id !== st.req) return;
+        if (d.owners && d.owners.length) st.owners = d.owners;
+        st.rows = st.rows.concat(d.contacts || []);
+        st.total = typeof d.total === "number" ? d.total : Number(d.total) || st.rows.length;
+        st.warnings = d.warnings || [];
+        st.syncedAt = d.synced_at || "";
+      }).catch(function (err) {
+        if (id !== st.req) return;
+        st.error = (err && err.message) || "Could not load contacts.";
+      }).then(function () {
+        if (id !== st.req) return;
+        st.loading = false;
+        render();
+        if (!more && pendingContact) {
+          var pc = pendingContact;
+          pendingContact = null;
+          var hit = rowById(pc.id);
+          if (hit) kit.openContact(hit, { tab: pc.tab });
+          else { setUrlParam("hs_contact_id", null); setUrlParam("contact_tab", null); }
+        }
+      });
+    }
+    function keepSort() {
+      var def = st.sort === "email_count" && st.dir === "desc";
+      setUrlParam("sort", def ? null : st.sort);
+      setUrlParam("dir", def ? null : st.dir);
+    }
+
+    var searchSoon = debounce(function () {
+      var q = qBox.value.trim();
+      if (q === st.q) return;
+      st.q = q;
+      setUrlParam("q", q || null);
+      load(false);
+    }, 350);
+    qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; searchSoon(); });
+    qBox.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && qBox.value) { e.stopPropagation(); clearSearch(); }
+    });
+    function clearSearch() {
+      qBox.value = "";
+      clearBtn.hidden = true;
+      if (st.q) { st.q = ""; setUrlParam("q", null); load(false); }
+      qBox.focus();
+    }
+    function copy(b) {
+      var text = b.getAttribute("data-copy") || "";
+      function done(ok) {
+        b.innerHTML = lucideIcon(ok ? "check" : "x");
+        b.classList.add("fcu-copy--done");
+        clearTimeout(b._t);
+        b._t = setTimeout(function () { b.innerHTML = lucideIcon("copy"); b.classList.remove("fcu-copy--done"); }, 1200);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      else done(false);
+    }
+
+    // ── The customer panel (cuPanelKit(), as on Sales Blitz) ──
+    // A row opens the contact sidebar (kit.openContact(), 2026-12-07); a
+    // link or unlink there repaints the row.
+    // The open contact and its tab in the URL (2026-12-07, on request: "put
+    // the selected contact and tab in the url on contacts too"):
+    // ?hs_contact_id= and ?contact_tab=customers (Emails, the default, is not
+    // written; ?contact= is the customer panel's own email filter). A refresh
+    // reopens it once the first page is in, if the contact is on it.
+    var pendingContact = params.get("hs_contact_id")
+      ? { id: params.get("hs_contact_id"), tab: params.get("contact_tab") === "customers" ? "customers" : "emails" } : null;
+    var kit = cuPanelKit(root, user, withActAs, {
+      contactChanged: function () { render(); },
+      contactState: function (s) {
+        setUrlParam("hs_contact_id", s ? String(s.contact.id) : null);
+        setUrlParam("contact_tab", s && s.tab === "customers" ? "customers" : null);
+      },
+    });
+    function openCustomer(c) {
+      kit.openByHsId(c);
+    }
+    function findCust(id, cid) {
+      var row = rowById(cid);
+      var all = row ? (row.customers || []).concat(row.suggest || []) : [];
+      return all.filter(function (c) { return String(c.hs_id) === String(id); })[0] || null;
+    }
+    function rowById(cid) {
+      return st.rows.filter(function (r) { return String(r.id) === String(cid); })[0] || null;
+    }
+    root.addEventListener("click", function (e) {
+      var t = e.target;
+      var b;
+      // The panels and the customer search handle their own clicks.
+      if (t.closest('[data-cell="panel"], [data-cell="orders"]')) return;
+      if ((b = t.closest('[data-action="copy"]'))) {
+        copy(b);
+      } else if ((b = t.closest("[data-open-cust]"))) {
+        // Cmd / Ctrl / Shift-click: the link (Customers, new tab).
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        var row0 = b.closest("[data-contact-row]");
+        var c0 = findCust(b.getAttribute("data-open-cust"), row0 && row0.getAttribute("data-contact-row"));
+        if (c0) openCustomer(c0);
+      } else if ((b = t.closest("[data-suggested]"))) {
+        var rs = rowById(b.getAttribute("data-suggested"));
+        if (rs) kit.openContact(rs, { tab: "customers" });
+      } else if ((b = t.closest("[data-match]"))) {
+        var m = b.getAttribute("data-match");
+        if (m === st.match) return;
+        st.match = m;
+        setUrlParam("match", m === "all" ? null : m);
+        load(false);
+      } else if ((b = t.closest("[data-sort]"))) {
+        var s = b.getAttribute("data-sort");
+        if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
+        else { st.sort = s; st.dir = s === "email_count" ? "desc" : "asc"; }
+        keepSort();
+        load(false);
+      } else if (t.closest('[data-action="more"]')) {
+        if (!st.loading) load(true);
+      } else if (t.closest('[data-action="retry"]')) {
+        load(!!st.rows.length);
+      } else if (t.closest('[data-action="clear"]')) {
+        clearSearch();
+      } else if ((b = t.closest("[data-contact-row]")) && !t.closest("a, button, .fct-multi")) {
+        var rc = rowById(b.getAttribute("data-contact-row"));
+        if (rc) kit.openContact(rc);
+      }
+    });
+
+    cuBindPhone(root, function () { render(); });
+    load(false);
+    // ?hs_customer_id= reopens the panel (cuPanelKit's restore()).
+    kit.restore(params);
   }
 
   // ── Deals (2026-11-26) ───────────────────────────────────────────────────
@@ -12867,10 +14076,11 @@
   ];
   // Outlook sync (2026-11-27, on request): whether the user is in the Outlook
   // integration's users_to_sync list. That list is ours, not HubSpot's: the
-  // users_to_sync row of the outlook_integration_settings Postgres table,
-  // read and saved by the Outlook Sync page through this webhook (public GET).
+  // users_to_sync row of the fairbank_sales_settings Postgres table, read and
+  // saved by the Outlook Sync page through this webhook (admins only, JWT;
+  // was the public outlook-dash until 2026-12-07).
   // A user is in it when their email (or Eclipse ID) is on the list.
-  var OUTLOOK_SETTINGS_API = "https://n8n.fairbankequipment.com/webhook/outlook-dash?request=settings";
+  var OUTLOOK_SETTINGS_API = "https://n8n.fairbankequipment.com/webhook/e-order-placement/outlook?request=settings";
   // The settings the panel can change, in form order. multi: a list
   // (HubSpot keeps it semicolon-separated). The Eclipse ID is read-only
   // (2026-11-26, on request: "the eclipse id should not be modifiable"); the
@@ -13727,7 +14937,8 @@
     }
 
     function b2bHtml(d) {
-      var list = [["this", "This month"], ["last", "Last month"]];
+      // Last month on the left, this month on the right (2026-12-07, on request).
+      var list = [["last", "Last month"], ["this", "This month"]];
       return '<div class="fex-b2b">' + list.map(function (p) {
         // Follows the ordered and billed card's Frozen / Current toggle (2026-12-01, on request).
         var r = pick(d, "b2b").filter(function (x) { return x.period === p[0]; })[0] || {};
@@ -14146,7 +15357,8 @@
     var ptSeq = 0;
     function newPt(p) { return { lat: p.lat, lng: p.lng, label: p.label || "", id: p.id || ++ptSeq }; }
     if (params.get("all") === "1") st.all = true;
-    if (params.get("off_route") === "1") st.extra = true;
+    // Customers not along the route are always listed on a drive (2026-12-07).
+    st.extra = true;
     var departIn = String(params.get("depart") || "");
     if (departIn === "now" || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(departIn)) st.depart = departIn;
     String(params.get("pts") || "").split(";").forEach(function (s) {
@@ -14372,9 +15584,8 @@
         render();
       }).catch(function (err) {
         if (req !== st.extraReq) return;
-        st.extraLoading = false; st.extra = false; st.extraRows = [];
-        st.extraError = err.message || "Could not load the other customers.";
-        syncUrl();
+        st.extraLoading = false; st.extraRows = [];
+        st.extraError = err.message || "Could not load the customers not along the route.";
         render();
       });
     }
@@ -14465,7 +15676,7 @@
       setUrlParam("owner", wa.owner_id ? null : wa.owner);
       setUrlParam("owner_id", wa.owner_id || null);
       setUrlParam("all", st.all && st.points.length < 2 ? "1" : null);
-      setUrlParam("off_route", st.extra ? "1" : null);
+      setUrlParam("off_route", null);   // always on now; old links drop it
       setUrlParam("depart", st.depart || null);
     }
     // ── Departure time (traffic) ──
@@ -14693,6 +15904,11 @@
         if (t !== "mine" && t !== "none" && !list.some(function (o) { return o.id === t; })) list.unshift({ id: t, name: "Owner " + t });
       });
       var on = function (v) { return st.who.indexOf(v) !== -1 ? "1" : "0"; };
+      // Ticked owners first, A to Z, then the rest (2026-12-07, on request:
+      // "when an owner is checked, it should come to the top of the list").
+      // Under All owners / My customers / No owner, which keep their places.
+      // Redrawn only while the list is closed, so nothing jumps mid-tick.
+      list = list.filter(function (o) { return on(String(o.id)) === "1"; }).concat(list.filter(function (o) { return on(String(o.id)) !== "1"; }));
       var face = !st.who.length ? "All owners" : st.who.length === 1 ? whoName(st.who[0]) : whoName(st.who[0]) + " +" + (st.who.length - 1);
       var html = '<option value="" data-face hidden selected>' + esc(face) + "</option>" +
         '<option value="all" data-multi-all data-on="' + (st.who.length ? "0" : "1") + '">All owners</option>' +
@@ -14850,11 +16066,10 @@
         : "") +
         // The owner's other customers, on request (see placeExtras()).
         // Only on a drive (a start and an end): never in "Show all customers".
-        (allMode ? ""
-          : st.extraLoading ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" disabled>Loading customers…</button>'
-          : '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="extra" title="' +
-            (st.extra ? "Back to only the customers along the drive" : "Adds the rest of the customers for the owner picked above to the list, unticked, closest to the drive first") + '">' +
-            (st.extra ? "Hide customers not along the route" : "Show customers not along the route") + "</button>") +
+        // Always listed on a drive since 2026-12-07 (on request: "get rid of
+        // the show/hide customers not along the route button and just always
+        // show them"), so only a note while they load.
+        (!allMode && st.extraLoading ? '<span class="fbz-links__l fbz-links__note">Loading customers not along the route…</span>' : "") +
         (st.extraError ? '<span class="fbz-links__l fbz-links__note">' + esc(st.extraError) + "</span>" : "");
       // hs_id → its stop number and the drive into that stop.
       var info = {};
@@ -14941,7 +16156,17 @@
           '<td class="fcu-fill" aria-hidden="true"></td></tr>';
       };
       cell("headbar").firstChild.innerHTML = '<table class="fcu-grid fbz-grid fbz-grid--head"><thead>' + headRow(false) + "</thead></table>";
-      frame.innerHTML = '<table class="fcu-grid fbz-grid"><thead class="fbz-ghost" aria-hidden="true">' + headRow(true) + "</thead><tbody>" +
+      // A chip slot (id, AG / LP, Bill / Ship) that no row in the list fills
+      // takes no room (2026-12-07, reported: with only prospects, Ship sat
+      // far right of the tick box behind two empty slots). Slots any row
+      // fills still line up down the list.
+      var slotOn = {
+        id: rows.some(function (r) { return !!r.e_customer_id; }),
+        kind: rows.some(function (r) { return !!cuKind(r.name); }),
+        flag: rows.some(function (r) { return !!cuFlagPills(r.billto_shipto_flag); }),
+      };
+      var nameCols = [slotOn.id ? "58px" : "", slotOn.kind ? "30px" : "", slotOn.flag ? "44px" : "", "72px", "250px"].filter(Boolean).join(" ");
+      frame.innerHTML = '<table class="fcu-grid fbz-grid" style="--fbz-namecols: ' + nameCols + '"><thead class="fbz-ghost" aria-hidden="true">' + headRow(true) + "</thead><tbody>" +
         entries.map(function (e) {
           if (e.pt) return pointRow(e);
           var r = e.r;
@@ -14969,9 +16194,9 @@
             // 2026-12-03, on request), then Customer / Prospect and PH, so
             // the chips line up down the list.
             '<td class="fbz-name"><div class="fbz-namecell">' +
-            '<span class="fcu-slot fcu-slot--id">' + cuIdPill(r.e_customer_id) + "</span>" +
-            '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" +
-            '<span class="fcu-slot fcu-slot--flag">' + cuFlagPills(r.billto_shipto_flag) + "</span>" +
+            (slotOn.id ? '<span class="fcu-slot fcu-slot--id">' + cuIdPill(r.e_customer_id) + "</span>" : "") +
+            (slotOn.kind ? '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" : "") +
+            (slotOn.flag ? '<span class="fcu-slot fcu-slot--flag">' + cuFlagPills(r.billto_shipto_flag) + "</span>" : "") +
             '<span class="fcu-slot fbz-slot--type"><span class="fcu-pill fbz-pill--' + r.kind + '">' + (r.kind === "prospect" ? "Prospect" : "Customer") + "</span></span>" +
             // PH comes after the name (2026-12-03, on request), so names
             // need no empty slot in front of them.
@@ -15577,12 +16802,6 @@
         else if (act === "show-all") { st.all = true; syncUrl(); paintPoints(); load(); }
         else if (act === "hide-all") { st.all = false; st.data = null; syncUrl(); paintPoints(); load(); }
         else if (act === "plan") planDrive(false);
-        else if (act === "extra") {
-          st.extra = !st.extra;
-          syncUrl();
-          if (st.extra) loadExtra();
-          else { st.extraReq++; st.extraLoading = false; st.extraRows = []; render(); }
-        }
         else if (act === "ignored") {
           var open = b.parentNode.classList.toggle("fbz-ign--open");
           b.setAttribute("aria-expanded", String(open));
@@ -15644,6 +16863,17 @@
       drag.tr = tr;
       e.dataTransfer.effectAllowed = "move";
       try { e.dataTransfer.setData("text/plain", tr.getAttribute("data-key") || tr.getAttribute("data-ukey") || ""); } catch (err) { /* old browsers */ }
+      // A small label follows the pointer instead of the browser's picture
+      // of the row, which was drawn as a see-through band across the page
+      // and over the map (reported 2026-12-07).
+      var nameEl = tr.querySelector(".fbz-ptname");
+      var text = nameEl ? nameEl.textContent + " " + (tr.querySelector(".fbz-namecell__t") || {}).textContent
+        : ((tr.querySelector(".fbz-namecell__t") || {}).textContent || "");
+      drag.ghost = document.createElement("div");
+      drag.ghost.className = "fbz-dragghost";
+      drag.ghost.innerHTML = lucideIcon("gripVertical") + "<span>" + esc(String(text || "").trim()) + "</span>";
+      document.body.appendChild(drag.ghost);
+      try { e.dataTransfer.setDragImage(drag.ghost, 14, 16); } catch (err) { /* old browsers: the row's own picture */ }
       tr.classList.add("fbz-dragging");
     });
     frame.addEventListener("dragover", function (e) {
@@ -15670,6 +16900,7 @@
     frame.addEventListener("dragend", function () {
       dragMark(null, false);
       if (drag.tr) { drag.tr.classList.remove("fbz-dragging"); drag.tr.removeAttribute("draggable"); }
+      if (drag.ghost) { drag.ghost.remove(); drag.ghost = null; }
       drag.tr = null;
     });
     // The new order goes in st.order (sequence() follows it). If the via
@@ -15809,8 +17040,25 @@
     load();
   }
 
+  // The contact sidebar (and the customer panel it opens) for a page outside
+  // order placement (2026-12-07, Outlook Sync's Emails tab):
+  //   var kit = FbContactSidebar.mount(rootEl, { contactChanged: fn });
+  //   kit.openContact(contact, { tab: "emails", subject: "Re: ..." });
+  // contact: a row shaped like e-order-placement/contacts' (id, firstname,
+  // lastname, title, emails, phones, customers, suggest). Set window.FOP_BASE
+  // to order placement's folder first, for the links.
+  window.FbContactSidebar = {
+    mount: function (root, hooks) {
+      return cuPanelKit(root, window.FB_USER || {}, function (path, q) {
+        var s = new URLSearchParams(q || {}).toString();
+        return path + (s ? "?" + s : "");
+      }, hooks || {});
+    },
+  };
+
   function boot() {
     var root = document.getElementById("app");
+    if (!root) return;   // a page that only mounts FbContactSidebar
     var page = root.getAttribute("data-page");
     if (!page && !root.getAttribute("data-layout") && customerLinkRedirect()) return;
     if (!page && !root.getAttribute("data-layout") && landingRedirect()) return;
@@ -15821,6 +17069,7 @@
     else if (page === "customers") initCustomers(root, window.FB_USER || {});
     else if (page === "deals") initDeals(root, window.FB_USER || {});
     else if (page === "users") initUsers(root, window.FB_USER || {});
+    else if (page === "contacts") initContacts(root, window.FB_USER || {});
     else if (page === "reports") initReports(root, window.FB_USER || {});
     else if (page === "executive") initExecutive(root, window.FB_USER || {});
     else if (page === "blitz") initSalesBlitz(root, window.FB_USER || {});

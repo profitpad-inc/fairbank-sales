@@ -39,14 +39,22 @@ html[data-theme="light"] .fairbank-outlook-module {
   color: var(--text);
 }
 
-/* ── Main area: order placement's page width and padding ── */
+/* ── Main area: full width on every tab, like Customers / Orders, so the
+   title and tabs never move (2026-12-07, on request). The Dashboard is
+   full width too (2026-12-07, on request: "the whole dashboard should be
+   full width"); only the Settings content (and its save bar) stay centred
+   at the old 1040px page width (1008px plus the 16px side padding). ── */
 .fairbank-outlook-module .fom-main {
   min-width: 0;
   position: relative;
   width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
   padding: 24px 16px 96px;
+}
+.fairbank-outlook-module #fom-panel-settings,
+.fairbank-outlook-module .fom-savebar {
+  max-width: 1008px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* Page title and tab strip (order placement's .fop-top / .fop-switch). */
@@ -163,6 +171,11 @@ html .fairbank-outlook-module .fom-note code {
   font-weight: 600;
   color: var(--white);
   margin: 10px 0 6px;
+}
+
+.fairbank-outlook-module .fom-note .fom-note-sub {
+  margin: 0 0 6px;
+  color: var(--muted);
 }
 
 .fairbank-outlook-module .fom-note ul {
@@ -675,104 +688,64 @@ html .fairbank-outlook-module .fom-note code {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Emails tab (2026-12-07) ── */
-.fairbank-outlook-module .fom-emails-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 14px 20px 12px;
+/* ── Emails tab (2026-12-07; restyled the same day, on request: "i want the
+   table to take up the full width, just like the customers or orders tables.
+   in general, make it look more like the customers page. the dashboards and
+   settings should still be centred"). Built from order placement's
+   Customers classes (.fcu-toolbar, .fcu-search, .fcu-owner, .fcu-frame,
+   .fcu-grid, .fcu-foot, .fcu-panel); only the differences are here. ── */
+.fairbank-outlook-module .fom-emails-toolbar { margin-top: 0; }
+.fairbank-outlook-module .fom-emails-search { width: 340px; }
+/* This page's own input look (below) must not reach the toolbar's search box. */
+.fairbank-outlook-module .fcu-search input,
+.fairbank-outlook-module .fcu-search input:focus {
+  width: auto; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  font-family: inherit; font-size: 14px; color: var(--text);
 }
-.fairbank-outlook-module .fom-emails-tools .fom-search-wrap { flex: 1 1 260px; }
-.fairbank-outlook-module .fom-emails-tools .fom-select-wrap select { max-width: 260px; }
-
-.fairbank-outlook-module .fom-emails-table {
-  overflow-x: auto;
-  min-height: 60px;
+.fairbank-outlook-module .fcu-search input::placeholder { font-size: 14px; opacity: 1; }
+.fairbank-outlook-module select.fop-input.fcu-owner.fom-emails-customer { max-width: 320px; }
+.fairbank-outlook-module .fom-emails-count { margin-left: auto; }
+/* .fop-btn sets display, which beats the hidden attribute */
+.fairbank-outlook-module #fom-emails-clear[hidden] { display: none; }
+/* Only the table scrolls (2026-12-07, on request: "i shouldn't be able to
+   scroll the main screen, only the table"). Desktop, Emails tab only: the
+   body is exactly the window's height and the wrapper, .fom-main and the
+   Emails panel fill it as flex columns; the frame is as tall as its rows
+   but never taller than what is left (flex: 0 1 auto), the same as the
+   Customers page (order-placement/styles.css, "One scrollbar"). The 96px
+   bottom padding (room for the Settings save bar) is 16px here. Phones
+   keep the page scroll (frame max-height: none below). */
+.fairbank-outlook-module .fom-emails-frame { max-height: calc(100vh - 250px); }
+@media (min-width: 768px) {
+  body:has(> .fairbank-outlook-module .fom-main[data-tab="emails"]) { height: 100vh; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .fairbank-outlook-module.fop-app:has(.fom-main[data-tab="emails"]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .fairbank-outlook-module .fom-main[data-tab="emails"] { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-bottom: 16px; }
+  .fairbank-outlook-module .fom-main[data-tab="emails"] > * { flex: none; }
+  .fairbank-outlook-module .fom-main[data-tab="emails"] #fom-panel-emails.active { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .fairbank-outlook-module #fom-panel-emails > * { flex: none; }
+  .fairbank-outlook-module #fom-panel-emails > .fom-emails-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
+  /* The Settings save bar only shows on Settings, but its sticky box still
+     took 63px under the table. */
+  .fairbank-outlook-module .fom-main[data-tab="emails"] > .fom-savebar { display: none; }
 }
-.fairbank-outlook-module .fom-emails-table > .fom-loading,
-.fairbank-outlook-module .fom-emails-empty {
-  display: block;
-  padding: 18px 20px;
-  color: var(--muted);
-}
-.fairbank-outlook-module .fom-emails-table.busy table { opacity: .5; }
-
-.fairbank-outlook-module .fom-emails-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-.fairbank-outlook-module .fom-emails-table th {
-  padding: 8px 12px;
-  text-align: left;
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-.fairbank-outlook-module .fom-emails-table td {
-  padding: 8px 12px;
-  color: var(--off-white);
-  border-bottom: 1px solid var(--line);
-  vertical-align: top;
-}
-.fairbank-outlook-module .fom-email-row { cursor: pointer; }
-.fairbank-outlook-module .fom-email-row:nth-child(4n+3) { background: var(--row-even); }
-.fairbank-outlook-module .fom-email-row:hover { background: var(--row-hover); }
-.fairbank-outlook-module .fom-email-row td.fom-nowrap { white-space: nowrap; }
-.fairbank-outlook-module .fom-email-subject {
-  max-width: 340px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--white);
-}
-.fairbank-outlook-module .fom-email-addr {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.fairbank-outlook-module .fom-emails-frame.busy .fcu-grid { opacity: .5; }
+.fairbank-outlook-module .fcu-grid td.fom-email-subject { max-width: 460px; color: var(--white); }
+.fairbank-outlook-module .fcu-grid td.fom-email-addr { max-width: 240px; }
+.fairbank-outlook-module .fom-email-more { margin-left: 4px; color: var(--muted); font-size: 12px; }
 .fairbank-outlook-module .fom-email-dir {
-  display: inline-block;
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 4px;
-  padding: 1px 7px;
-  border: 1px solid var(--border);
+  display: inline-block; padding: 1px 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 500; line-height: 18px; border: 1px solid var(--border);
 }
-.fairbank-outlook-module .fom-email-dir.out { color: var(--gold); }
+.fairbank-outlook-module .fom-email-dir.out { color: var(--gold); border-color: var(--gold); }
 .fairbank-outlook-module .fom-email-dir.in  { color: var(--muted); }
-.fairbank-outlook-module .fom-email-more { color: var(--muted); font-size: 13px; }
-
-.fairbank-outlook-module .fom-email-detail { display: none; }
-.fairbank-outlook-module .fom-email-detail.open { display: table-row; }
-.fairbank-outlook-module .fom-email-detail td { background: var(--surface-head); }
-.fairbank-outlook-module .fom-email-detail dl {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 16px;
-  margin: 4px 0;
-}
-.fairbank-outlook-module .fom-email-detail dt {
-  font-family: 'Lexend Deca', sans-serif;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.fairbank-outlook-module .fom-email-detail dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.fairbank-outlook-module .fom-emails-foot {
-  display: flex;
-  justify-content: center;
-  padding-top: 14px;
+.fairbank-outlook-module .fcu-foot .fop-btn[disabled] { opacity: .6; }
+/* Picked-email side panel: pill and date above the subject */
+.fairbank-outlook-module .fom-email-panel-sub { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+@media (max-width: 767px) {
+  .fairbank-outlook-module .fom-emails-search { width: 100%; }
+  .fairbank-outlook-module select.fop-input.fcu-owner.fom-emails-customer { max-width: none; }
+  .fairbank-outlook-module .fom-emails-count { margin-left: 0; }
+  .fairbank-outlook-module .fom-emails-frame { max-height: none; }
 }
 
 /* ── Inputs ── */
@@ -1385,11 +1358,6 @@ html .fairbank-outlook-module .fom-note code {
   .fairbank-outlook-module .fom-add-row.fom-users-grid { grid-template-columns: 1fr; }
   .fairbank-outlook-module .fom-rollup                 { flex-direction: column; align-items: flex-start; }
   .fairbank-outlook-module .fom-list-tools             { flex-direction: column; align-items: stretch; }
-  .fairbank-outlook-module .fom-emails-tools           { flex-direction: column; align-items: stretch; margin: 12px; }
-  .fairbank-outlook-module .fom-emails-tools .fom-search-wrap { flex: none; }
-  .fairbank-outlook-module .fom-emails-tools .fom-select-wrap { display: flex; }
-  .fairbank-outlook-module .fom-emails-tools .fom-select-wrap > span { width: 72px; flex: none; }
-  .fairbank-outlook-module .fom-emails-tools .fom-select-wrap select { flex: 1; max-width: none; min-width: 0; }
   .fairbank-outlook-module .fom-add-inline             { flex-direction: column; }
 
   .fairbank-outlook-module .fom-savebar { flex-direction: column; align-items: stretch; }
@@ -1422,3 +1390,160 @@ html[data-theme="light"] .fairbank-outlook-module .tok-num  { color: #00806e; }
 html[data-theme="light"] .fairbank-outlook-module .tok-bool { color: #a3306a; }
 html[data-theme="light"] .fairbank-outlook-module .state-box { background: #fdecec; }
 html[data-theme="light"] .fairbank-outlook-module .fom-toast { border-color: rgba(0, 163, 141, .45); }
+
+/* ── Dashboard filters (2026-12-07): owner (.fcu-who from order placement)
+   and the date range button with its presets + calendar popover. ── */
+.fairbank-outlook-module .fom-filters { margin: 0 0 16px; }
+.fairbank-outlook-module #fom-panel-dashboard.is-busy .fom-tiles,
+.fairbank-outlook-module #fom-panel-dashboard.is-busy .fom-chart-card { opacity: .55; transition: opacity .15s; }
+
+.fairbank-outlook-module .fom-range { position: relative; }
+.fairbank-outlook-module .fom-range-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card-bg); color: var(--text);
+  font-family: 'Lexend Deca', sans-serif; font-size: 13px; font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+}
+.fairbank-outlook-module .fom-range-btn:hover,
+.fairbank-outlook-module .fom-range-btn[aria-expanded="true"] { border-color: var(--gold); }
+.fairbank-outlook-module .fom-range-btn svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.fairbank-outlook-module .fom-range-btn .fom-range-caret { width: 12px; height: 12px; }
+
+.fairbank-outlook-module .fom-range-pop {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0;
+  display: flex;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 16px 48px var(--shadow);
+  overflow: hidden;
+}
+.fairbank-outlook-module .fom-range-pop[hidden] { display: none; }
+
+.fairbank-outlook-module .fom-range-presets {
+  display: flex; flex-direction: column; gap: 4px;
+  min-width: 170px; padding: 14px 12px;
+  border-right: 1px solid var(--line);
+}
+.fairbank-outlook-module .fom-range-presets button {
+  text-align: left; padding: 9px 14px; border: 0; border-radius: 8px;
+  background: none; color: var(--text);
+  font-family: 'Lexend Deca', sans-serif; font-size: 14px; font-weight: 500;
+  cursor: pointer;
+}
+.fairbank-outlook-module .fom-range-presets button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.fairbank-outlook-module .fom-range-presets button.active {
+  background: color-mix(in srgb, var(--series-sent) 16%, transparent);
+  color: var(--series-sent);
+}
+
+.fairbank-outlook-module .fom-range-cal { padding: 14px 18px 12px; }
+.fairbank-outlook-module .fom-cal-pair { display: flex; gap: 28px; }
+.fairbank-outlook-module .fom-cal-solo { display: none; }
+.fairbank-outlook-module .fom-cal-month { width: 252px; }
+.fairbank-outlook-module .fom-cal-head {
+  display: grid; grid-template-columns: 32px 1fr 32px; align-items: center;
+  margin-bottom: 8px;
+}
+.fairbank-outlook-module .fom-cal-title {
+  text-align: center; font-family: 'Lexend Deca', sans-serif; font-size: 15px; font-weight: 600; color: var(--white);
+}
+.fairbank-outlook-module .fom-cal-nav {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer;
+}
+.fairbank-outlook-module .fom-cal-nav svg { width: 18px; height: 18px; }
+.fairbank-outlook-module .fom-cal-nav:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.fairbank-outlook-module .fom-cal-nav:disabled { opacity: .3; cursor: default; background: none; }
+.fairbank-outlook-module .fom-cal-grid { display: grid; grid-template-columns: repeat(7, 36px); row-gap: 2px; }
+.fairbank-outlook-module .fom-cal-dow {
+  height: 30px; line-height: 30px; text-align: center;
+  font-size: 12px; font-weight: 600; color: var(--muted);
+}
+.fairbank-outlook-module .fom-cal-day {
+  height: 34px; padding: 0; border: 0; border-radius: 0; background: none;
+  font-family: 'Lexend Deca', sans-serif; font-size: 13px; color: var(--text); cursor: pointer;
+}
+.fairbank-outlook-module .fom-cal-day:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--border); border-radius: 8px; }
+.fairbank-outlook-module .fom-cal-day.in-range { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.fairbank-outlook-module .fom-cal-day.is-today { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.fairbank-outlook-module .fom-cal-day.is-start,
+.fairbank-outlook-module .fom-cal-day.is-end {
+  background: var(--white); color: var(--panel); font-weight: 600; border-radius: 8px;
+}
+.fairbank-outlook-module .fom-cal-day:disabled { color: var(--muted); opacity: .45; cursor: default; }
+.fairbank-outlook-module .fom-range-foot {
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: 13px; color: var(--muted);
+}
+
+/* ── Emails over Time: vertical stacked columns ── */
+.fairbank-outlook-module .fom-chart-card.show-table .fom-vchart { display: none; }
+.fairbank-outlook-module .fom-chart-controls .fom-segmented + .fom-segmented { margin-left: 2px; }
+.fairbank-outlook-module .fom-vchart { --y-w: 44px; padding-top: 8px; }
+.fairbank-outlook-module .fom-vchart > .fom-loading,
+.fairbank-outlook-module .fom-vchart > .fom-empty { display: block; padding: 20px 0; }
+.fairbank-outlook-module .fom-vchart-body {
+  display: grid; grid-template-columns: var(--y-w) minmax(0, 1fr); column-gap: 8px;
+  height: 260px;
+}
+.fairbank-outlook-module .fom-vchart-y { position: relative; }
+.fairbank-outlook-module .fom-vtick {
+  position: absolute; right: 0; transform: translateY(50%);
+  font-family: 'Lexend Deca', sans-serif; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.fairbank-outlook-module .fom-vchart-plot { position: relative; }
+.fairbank-outlook-module .fom-vchart-grid { position: absolute; inset: 0; pointer-events: none; }
+.fairbank-outlook-module .fom-vgrid { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+.fairbank-outlook-module .fom-vgrid.is-zero { background: rgba(143, 164, 194, 0.45); }
+.fairbank-outlook-module .fom-vchart-cols { position: absolute; inset: 0; display: flex; align-items: stretch; }
+.fairbank-outlook-module .fom-vcol {
+  flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center;
+  border-radius: 4px; transition: background .12s;
+}
+.fairbank-outlook-module .fom-vcol.hover { background: var(--row-hover); }
+.fairbank-outlook-module .fom-vpair {
+  display: flex; align-items: flex-end; gap: 2px;   /* surface gap between sent and received */
+  width: min(80%, 40px); height: 100%;
+}
+.fairbank-outlook-module .fom-vchart-plot.is-dense .fom-vpair { width: 100%; gap: 1px; }
+.fairbank-outlook-module .fom-vbar { flex: 1 1 0; min-width: 1px; border-radius: 4px 4px 0 0; }   /* rounded data end */
+.fairbank-outlook-module .fom-vbar.is-zero { visibility: hidden; }
+.fairbank-outlook-module .fom-vchart-plot.is-dense .fom-vbar { border-radius: 1px 1px 0 0; }
+.fairbank-outlook-module .fom-vchart-x {
+  display: grid; grid-template-columns: var(--y-w) minmax(0, 1fr); column-gap: 8px; margin-top: 6px;
+}
+.fairbank-outlook-module .fom-xticks { position: relative; height: 16px; }
+.fairbank-outlook-module .fom-xtick {
+  position: absolute; top: 0; transform: translateX(-50%);
+  font-family: 'Lexend Deca', sans-serif; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.fairbank-outlook-module .fom-vaxis-title { padding-left: calc(var(--y-w) + 8px); }
+.fairbank-outlook-module .fom-tip--sm { width: 240px; }
+.fairbank-outlook-module .fom-chart-table .fom-total-row td { font-weight: 600; border-top: 1px solid var(--border); }
+
+@media (max-width: 767px) {
+  .fairbank-outlook-module .fom-range { flex: 1 1 100%; }
+  .fairbank-outlook-module .fom-range-btn { width: 100%; height: 38px; font-size: 15px; }
+  .fairbank-outlook-module .fom-range-btn .fom-range-caret { margin-left: auto; }
+  .fairbank-outlook-module .fom-range-pop { position: fixed; top: 72px; left: 8px; right: 8px; flex-direction: column; max-height: calc(100vh - 140px); overflow: auto; }
+  .fairbank-outlook-module .fom-range-presets { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); }
+  .fairbank-outlook-module .fom-range-presets button { padding: 7px 10px; font-size: 13px; }
+  .fairbank-outlook-module .fom-cal-pair { display: none; }
+  .fairbank-outlook-module .fom-cal-solo { display: block; }
+  .fairbank-outlook-module .fom-cal-month { width: 100%; }
+  .fairbank-outlook-module .fom-cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .fairbank-outlook-module .fom-chart-controls { flex-wrap: wrap; }
+  .fairbank-outlook-module .fom-vchart-body { height: 200px; }
+  .fairbank-outlook-module .fom-vchart { --y-w: 36px; }
+}
+
+/* Emails tab Customers cell (2026-12-07): the contact's customers as
+   buttons (open the customer panel), "N customers" hover list and "N
+   suggested matches" (open the contact sidebar), as on the Contacts page. */
+.fairbank-outlook-module .fom-cust-link {
+  max-width: 220px; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
+  font: inherit; text-align: left; color: var(--gold-lt); background: none; border: 0; cursor: pointer;
+}
+.fairbank-outlook-module .fom-cust-link:hover,
+.fairbank-outlook-module .fct-suggested:hover { text-decoration: underline; }

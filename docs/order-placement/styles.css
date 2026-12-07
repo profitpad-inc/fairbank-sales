@@ -3381,6 +3381,73 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
   .fcu-tabs { padding: 0 16px; }
   .fcu-mail { padding: 8px 16px 24px; }
 }
+/* Threads, iOS Gmail style (2026-12-07): the list's count badge, then the
+   reader's stack of message cards. Collapsed: avatar, sender, date and a
+   one-line preview. Expanded: "to Chris, Dave" with a caret that opens the
+   From / To / Cc / Date box, the body, and "•••" for the quoted reply. */
+.fcu-mail__top .fcu-mail__subj { flex: 0 1 auto; }
+.fcu-mail__top .fcu-mail__date { margin-left: auto; }
+.fcu-mail__count {
+  display: inline-block; flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--chip-bg); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 17px;
+  font-variant-numeric: tabular-nums; vertical-align: 2px;
+}
+.fcu-mail__h .fcu-mail__count { margin-left: 4px; }
+.fcu-thread { display: flex; flex-direction: column; gap: 8px; }
+.fcu-msg { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.fcu-msg__head {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; margin: 0; padding: 12px 14px;
+  border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+button.fcu-msg__head:hover { background: var(--row-hover); }
+.fcu-msg__head--open {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; align-items: center;
+  padding: 12px 14px 2px; cursor: default;
+}
+.fcu-msg__head--open .fcu-msg__av { grid-row: span 2; align-self: start; }
+.fcu-msg__av {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%;
+  color: #fff; font-size: 15px; font-weight: 600;
+}
+.fcu-msg__hd { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.fcu-msg__line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.fcu-msg__from { min-width: 0; font-size: 14.5px; font-weight: 600; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-msg__date { flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fcu-msg__snip { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-msg__toggle {
+  display: block; width: 100%; min-width: 0; margin: 0; padding: 2px 0; border: 0; border-radius: 6px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.fcu-msg__to {
+  display: inline-flex; align-items: center; gap: 2px; justify-self: start; max-width: 100%; margin: 0 0 0 -4px; padding: 2px 4px;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.fcu-msg__to > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-msg__to svg { flex: none; width: 16px; height: 16px; transition: transform .15s; }
+.fcu-msg__to--on svg { transform: rotate(180deg); }
+.fcu-msg__to:hover { color: var(--text); background: var(--row-hover); }
+.fcu-msg__head:focus-visible, .fcu-msg__toggle:focus-visible, .fcu-msg__to:focus-visible,
+.fcu-msg__more:focus-visible, .fcu-msg__older:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.fcu-msg__body { padding: 10px 14px 14px; }
+.fcu-msg__body > .fop-center { padding: 12px 0; }
+.fcu-msg__meta { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip-bg); }
+.fcu-msg__meta[hidden] { display: none; }
+.fcu-msg__pp { overflow-wrap: anywhere; }
+.fcu-msg__pn { color: var(--white); }
+.fcu-msg__pe { color: var(--muted); }
+.fcu-msg__more {
+  display: inline-grid; place-items: center; height: 20px; margin: 8px 0 0; padding: 0 10px 4px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--chip-bg); color: var(--muted);
+  font: inherit; font-size: 14px; line-height: 1; letter-spacing: 1px; cursor: pointer;
+}
+.fcu-msg__more:hover, .fcu-msg__more[aria-expanded="true"] { color: var(--text); border-color: var(--steel); }
+.fcu-msg__older {
+  position: relative; display: flex; align-items: center; justify-content: center; width: 100%; margin: 0; padding: 4px 0;
+  border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.fcu-msg__older::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--steel); }
+.fcu-msg__older span { position: relative; padding: 3px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.fcu-msg__older:hover span { color: var(--text); border-color: var(--steel); }
 .fcu-panel__actions:has(+ .fcu-tabs) { border-bottom: 0; padding-bottom: 8px; }
 
 /* ── Sales Blitz (docs/sales-blitz/, 2026-12-03): map on the left, the
@@ -3445,6 +3512,16 @@ input.fop-input.fbz-time__at { height: 34px; margin-left: 24px; width: calc(100%
 .fbz-ptrm:hover { color: var(--text); background: var(--row-hover); }
 .fbz-ptrm svg { width: 13px; height: 13px; }
 .fbz-none { padding: 20px 12px; }
+/* What follows the pointer while a row is dragged: parked off screen, the
+   browser takes a picture of it at drag start (setDragImage). */
+.fbz-dragghost {
+  position: fixed; top: -200px; left: -1000px; z-index: -1;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 320px; height: 32px; padding: 0 12px 0 6px;
+  border: 1px solid var(--gold); border-radius: 6px; background: var(--panel); color: var(--text);
+  font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: 0 6px 18px var(--shadow);
+}
+.fbz-dragghost svg { flex: none; width: 16px; height: 16px; color: var(--muted); }
+.fbz-dragghost span { overflow: hidden; text-overflow: ellipsis; }
 /* The list on the left, the map on the right (2026-12-03, on request). The
    markup order is map, handle, list, so `order` places them. */
 .fbz-body { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(240px, var(--fbz-split, 42%)); gap: 0; align-items: start; }
@@ -3531,7 +3608,7 @@ html[data-theme="light"] { --fbz-cover: #f5f8fa; }
 .fbz-grid td.fbz-name { white-space: nowrap; max-width: none; overflow: visible; }
 /* The Customers table's slots (id, AG / LP, Bill / Ship), then Customer /
    Prospect + PH, then the name (2026-12-03, on request). */
-.fbz-namecell { display: grid; grid-template-columns: 58px 30px 44px 72px 250px; gap: 6px; align-items: center; }
+.fbz-namecell { display: grid; grid-template-columns: var(--fbz-namecols, 58px 30px 44px 72px 250px); gap: 6px; align-items: center; }
 /* Customer / Prospect and PH each fill their slot, text centred, so they
    line up down the list like the other chips. */
 .fbz-slot--type .fcu-pill { width: 72px; justify-content: center; padding: 0; }
@@ -3672,3 +3749,150 @@ html.fop-rail-peek.fop-rail-x .fop-rail { box-shadow: 6px 0 24px rgba(0, 0, 0, .
 /* Peek: the items keep the collapsed rail's 10px top and bottom padding when
    it opens, so the icons do not move as it opens and closes on hover. */
 html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
+
+/* ── Contacts (2026-12-07) ──
+   The customer panel's Contacts tab (.fct-pane: one card per HubSpot
+   contact, label left / value right) and the admin Contacts table
+   (contacts/, .fct-grid). Emails over one contact show under a chip in the
+   Emails tab (.fcu-mail__chip). */
+.fct-pane { padding: 8px 20px 24px; }
+.fct-list { list-style: none; margin: 0; padding: 0; }
+.fct-card { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.fct-card:last-child { border-bottom: 0; }
+.fct-card__name { margin-bottom: 4px; font-size: 15px; font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
+.fct-card .fcu-prop { display: flex; gap: 12px; padding: 4px 0; border-bottom: 0; }
+.fct-card .fcu-prop__lbl { flex: none; width: 76px; margin: 2px 0 0; }
+.fct-card .fcu-prop__val { flex: 1; min-width: 0; font-size: 14px; }
+.fct-val { display: flex; align-items: center; min-width: 0; }
+.fct-val > span { min-width: 0; overflow-wrap: anywhere; }
+.fct-val:hover .fcu-copy, .fct-row:hover .fcu-copy, .fct-card-row .fcu-copy { opacity: 1; }
+.fct-count {
+  padding: 0; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.fcu-mail__chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; margin: 4px 0 8px; padding: 3px 4px 3px 12px;
+  font-size: 13px; color: var(--text); background: var(--tint-bg); border: 1px solid var(--border); border-radius: 999px;
+}
+.fcu-mail__chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcu-mail__chip strong { color: var(--white); font-weight: 600; }
+.fcu-mail__chip-x {
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer;
+}
+.fcu-mail__chip-x svg { width: 14px; height: 14px; }
+.fcu-mail__chip-x:hover { color: var(--text); background: var(--row-hover); }
+.fct-synced { font-size: 12.5px; }
+/* Column caps so the seven columns fit a laptop screen: long titles,
+   customer names and emails are cut with an ellipsis (hover shows them). */
+.fct-grid td.fct-multi-val { padding-top: 6px; padding-bottom: 6px; }
+.fct-grid th:nth-child(1), .fct-grid td:nth-child(1),
+.fct-grid th:nth-child(2), .fct-grid td:nth-child(2) { max-width: 130px; }
+.fct-grid td.fct-multi-val .fct-val { max-width: 100%; }
+.fct-grid th:nth-child(3), .fct-grid td:nth-child(3) { max-width: 180px; }
+.fct-grid th:nth-child(4), .fct-grid td:nth-child(4) { min-width: 220px; max-width: 320px; white-space: normal; overflow: visible; }
+.fct-grid th:nth-child(5), .fct-grid td:nth-child(5) { max-width: 240px; }
+.fct-grid th:nth-child(6), .fct-grid td:nth-child(6) { max-width: 170px; }
+.fct-grid .fct-val > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fct-grid .fct-cust { display: inline-block; max-width: 176px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.fct-cust { white-space: nowrap; }
+.fct-grid tbody tr { cursor: default; }
+.fct-multi { display: inline-block; }
+.fct-multi__lbl { border-bottom: 1px dotted var(--muted); cursor: default; white-space: nowrap; }
+.fct-multi__pop { display: none; max-width: 320px; }
+.fct-multi:hover .fct-multi__pop, .fct-multi:focus-within .fct-multi__pop { display: flex; flex-direction: column; gap: 4px; }
+.fct-card-row { cursor: default; }
+.fct-card-row .fcu-card__val { white-space: normal; }
+/* The table's copy buttons float over the end of the value on hover, so the
+   hidden button does not cost every email and phone 26px of width. */
+.fct-grid .fct-val { position: relative; }
+.fct-grid .fct-val .fcu-copy { position: absolute; right: 0; top: 50%; margin: 0; transform: translateY(-50%); background: var(--row-hover); }
+.fct-grid .fct-val .fcu-copy:hover { background: var(--border); }
+/* Phone cards: one line per email / phone, cut with an ellipsis rather than
+   broken mid-address. */
+.fct-card-row .fct-val > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+
+/* Contacts table: linking contacts to customers (2026-12-07, on request:
+   "an easy way for the reps to review their contacts and associate them to
+   customers"). Linked customers show as before (name or "N customers");
+   on the Unmatched tab, suggestions are dashed cards ("+ name", Bill / Ship
+   pill, city and state; one click links); "+ Link" opens the customer
+   search (.fct-pick, fixed under the button). */
+.fct-custs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.fct-chip {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 1px 2px 1px 9px;
+  font-size: 13px; background: var(--tint-bg); border: 1px solid var(--border); border-radius: 999px;
+}
+.fct-chip .fct-cust, .fct-grid .fct-chip .fct-cust { display: inline-block; min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.fct-chip__x {
+  display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer;
+}
+.fct-chip__x svg { width: 13px; height: 13px; }
+.fct-chip__x:hover { color: var(--danger-text); background: var(--row-hover); }
+.fct-chip__x:disabled { opacity: .5; cursor: default; }
+.fct-spin { display: inline-block; width: 14px; height: 14px; border-width: 2px; vertical-align: middle; }
+.fct-err { margin-top: 4px; font-size: 12.5px; color: var(--danger-text); white-space: normal; }
+/* "N suggested matches" in the table (contacts with no customer): opens the
+   contact sidebar on Customers. */
+.fct-suggested { padding: 0; font: inherit; background: none; border: 0; cursor: pointer; white-space: nowrap; }
+.fct-pick__list { flex: 1; min-height: 0; overflow-y: auto; }
+.fct-pick__stale { opacity: .45; pointer-events: none; }
+.fct-pick__msg { padding: 10px 8px; font-size: 13px; }
+.fct-pick__item {
+  display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 7px 8px; text-align: left;
+  font: inherit; color: var(--text); background: none; border: 0; border-radius: 6px; cursor: pointer;
+}
+.fct-pick__item:hover:not(:disabled), .fct-pick__item:focus-visible { background: var(--row-hover); outline: none; }
+.fct-pick__item:disabled { cursor: default; opacity: .6; }
+.fct-pick__name { font-size: 13.5px; font-weight: 600; color: var(--white); }
+.fct-pick__meta { font-size: 12px; color: var(--muted); }
+
+/* Contact sidebar (2026-12-07, on request): a contact from the customer
+   panel's Contacts tab or a Contacts table row. Same size and place as the
+   customer panel, over it. Name, title, emails and phones at the top, then
+   Customers / Emails (Emails first). */
+.fct-cp { z-index: 61; }
+.fct-cp__title { margin-top: 2px; font-size: 13.5px; color: var(--muted); }
+/* "Open in HubSpot" under the name (BECCHR's own login only). */
+.fct-cp__hs { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 13px; }
+.fct-cp__hs svg { width: 13px; height: 13px; }
+.fct-cp__info { padding: 0 20px 10px; }
+.fct-cp__info .fcu-prop { display: flex; gap: 12px; padding: 3px 0; border-bottom: 0; }
+.fct-cp__info .fcu-prop__lbl { flex: none; width: 64px; margin: 2px 0 0; }
+.fct-cp__info .fcu-prop__val { flex: 1; min-width: 0; font-size: 14px; }
+.fct-cp__info .fcu-copy { opacity: 1; }
+.fct-cp__custs { list-style: none; margin: 0; padding: 0; }
+.fct-cp__cust { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fct-cp__open {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 0;
+  font: inherit; text-align: left; color: var(--text); background: none; border: 0; cursor: pointer;
+}
+.fct-cp__pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.fct-cp__pills:empty { display: none; }
+.fct-cp__cname { max-width: 100%; font-size: 14.5px; font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
+.fct-cp__open:hover .fct-cp__cname, .fct-cp__open:focus-visible .fct-cp__cname { color: var(--gold-lt); text-decoration: underline; }
+.fct-cp__actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.fct-cp__actions .fop-btn svg { width: 15px; height: 15px; }
+.fct-cp__pick { margin-top: 14px; }
+.fct-cp__pickrow { display: flex; align-items: center; gap: 8px; }
+.fct-cp__pickrow .fcu-search { flex: 1; min-width: 0; margin: 0; }
+.fct-cp__pick .fct-pick__list { max-height: 340px; margin-top: 6px; overflow-y: auto; }
+.fct-pick__meta .fcu-pill { margin-right: 6px; }
+/* Contacts table rows open it too. */
+.fct-grid tbody tr.fct-row, .fct-card-row { cursor: pointer; }
+/* Customers tab rows (later 2026-12-07): pills (ID, AG / LP, Bill / Ship),
+   name, address, then owner and "N orders". */
+.fct-cp__cust { align-items: flex-start; }
+.fct-cp__main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.fct-cp__open { flex: none; display: inline; max-width: 100%; }
+.fct-cp__addr { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.fct-cp__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+/* "Unlink customer" (replaced the ×) and the suggested matches list. */
+.fct-cp__unlink { flex: none; margin-top: 2px; }
+@media (hover: hover) {
+  .fct-cp__unlink.fop-btn--ghost:hover:not([disabled]) { color: var(--danger-text); border-color: var(--danger-text); background: transparent; }
+}
+.fct-cp__sugghd { margin: 16px 0 2px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--gold-lt); }
+.fct-cp__custs--sugg .fop-btn { flex: none; margin-top: 2px; }
+.fct-cp__custs--sugg .fop-btn svg { width: 14px; height: 14px; }

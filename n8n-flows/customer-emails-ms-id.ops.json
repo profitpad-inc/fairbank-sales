@@ -1,0 +1,218 @@
+{
+ "_about": "2026-12-07: ?ms_email_id= (admins only) for Outlook Sync's Emails tab side panel. Applied to tf1qeZD4DodYo2i4 and published 2026-12-07 on request: active a50337e5-2e64-4267-b0ba-5b36f5ac924c, rollback a4122525-74e3-45da-80c5-442018a4a030.",
+ "workflowId": "tf1qeZD4DodYo2i4",
+ "operations": [
+  {
+   "type": "setNodeParameter",
+   "nodeName": "Validate",
+   "path": "/jsCode",
+   "value": "// Customer panel, Emails tab (docs/order-placement/customers/, 2026-11-30):\n// the emails on a HubSpot customer (company, 0-2): every email (0-49)\n// associated to a contact that is associated to this record, plus any email\n// associated to the record itself (\"this record only\": no bill-to roll-up).\n// The Outlook sync (HMLo9rwLW11HbiKv) writes the emails and links them to\n// contacts; contacts reach customers through phone matching and the deal\n// email flow.\n//   ?hs_id=123        the list, newest first, 25 per page\n//   &after=25         offset of the next page (next in the last answer)\n//   ?email_id=456     one email with its body (the reader)\n//   ?ms_email_id=AAM  one email by its Outlook (Graph) id, the HubSpot\n//                     property ms_email_id (2026-12-07, Outlook Sync's\n//                     Emails tab side panel). Admins only, like that page.\n// Admins (Eclipse user ids, upper case): keep in step with ADMIN_USERS in\n// docs/order-placement/rail.js and ADMINS in admin-users-list.json.\nconst ADMINS = ['BECCHR'];\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst p = item.query || {};\nconst bad = (msg, statusCode) => [{ json: { ok: false, statusCode: statusCode || 400, body: { error: msg } } }];\nconst hsId = String(p.hs_id || '').trim();\nconst emailId = String(p.email_id || '').trim();\nconst msId = String(p.ms_email_id || '').trim();\nif (hsId && !/^\\d{1,20}$/.test(hsId)) return bad('Bad hs_id');\nif (emailId && !/^\\d{1,20}$/.test(emailId)) return bad('Bad email_id');\nif (msId && !/^[A-Za-z0-9_=+\\/-]{10,400}$/.test(msId)) return bad('Bad ms_email_id');\nif (!hsId && !emailId && !msId) return bad('hs_id, email_id or ms_email_id is required');\nconst after = String(p.after || '').trim();\nif (after && !/^\\d{1,5}$/.test(after)) return bad('Bad after');\nif (msId) {\n  // The Webhook node's JWT auth has already checked the token's signature\n  // and expiry; this only reads its claims.\n  let c = item.jwtPayload || null;\n  if (!c) {\n    const m = String((item.headers || {}).authorization || '').match(/^Bearer\\s+[^.\\s]+\\.([^.\\s]+)\\./i);\n    try { c = m ? JSON.parse(Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')) : null; } catch (e) { c = null; }\n  }\n  if (!c || String(c.hub_id || '') !== HUB_ID || c.iss !== 'fairbank-sales') return bad('Session is not valid. Sign in again.', 401);\n  if (!ADMINS.includes(String(c.e_user_id || '').trim().toUpperCase())) return bad('Only admins can read Outlook Sync emails.', 403);\n}\nconst mode = msId ? 'ms' : (emailId ? 'one' : 'list');\nreturn [{ json: { ok: true, mode, hsId, emailId, msId, after: Number(after || 0) } }];\n"
+  },
+  {
+   "type": "setNodeParameter",
+   "nodeName": "One email?",
+   "path": "/conditions",
+   "value": {
+    "options": {
+     "caseSensitive": true,
+     "leftValue": "",
+     "typeValidation": "loose"
+    },
+    "conditions": [
+     {
+      "id": "33571f11-a02c-5ba2-a018-081778a85d1e",
+      "leftValue": "={{ $('Validate').first().json.mode === 'list' ? 'list' : 'one' }}",
+      "rightValue": "one",
+      "operator": {
+       "type": "string",
+       "operation": "equals"
+      }
+     }
+    ],
+    "combinator": "and"
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "By Outlook id?",
+    "type": "n8n-nodes-base.if",
+    "typeVersion": 2,
+    "position": [
+     1100,
+     -520
+    ],
+    "parameters": {
+     "conditions": {
+      "options": {
+       "caseSensitive": true,
+       "leftValue": "",
+       "typeValidation": "loose"
+      },
+      "conditions": [
+       {
+        "id": "8f3c2b1a-7d6e-4c5b-9a8f-0e1d2c3b4a59",
+        "leftValue": "={{ $('Validate').first().json.mode }}",
+        "rightValue": "ms",
+        "operator": {
+         "type": "string",
+         "operation": "equals"
+        }
+       }
+      ],
+      "combinator": "and"
+     },
+     "options": {}
+    }
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "HubSpot: find by Outlook id",
+    "type": "CUSTOM.hubspotApi",
+    "typeVersion": 1,
+    "position": [
+     1320,
+     -620
+    ],
+    "credentials": {
+     "hubspotApi": {
+      "id": "cQsqmjITrwSZ4AQr",
+      "name": "fairbank outlook"
+     }
+    },
+    "parameters": {
+     "resource": "objects",
+     "objectType": "0-49",
+     "operation": "search",
+     "searchInputMode": "json",
+     "filterJson": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'ms_email_id', operator: 'EQ', value: $('Validate').first().json.msId }] }] }) }}",
+     "properties": [
+      "ms_email_id"
+     ],
+     "returnAll": false,
+     "limit": 1,
+     "searchOptions": {}
+    }
+   }
+  },
+  {
+   "type": "setNodeSettings",
+   "nodeName": "HubSpot: find by Outlook id",
+   "settings": {
+    "onError": "continueRegularOutput",
+    "alwaysOutputData": true,
+    "executeOnce": true
+   }
+  },
+  {
+   "type": "addNode",
+   "node": {
+    "name": "Email to read",
+    "type": "n8n-nodes-base.code",
+    "typeVersion": 2,
+    "position": [
+     1540,
+     -520
+    ],
+    "parameters": {
+     "mode": "runOnceForAllItems",
+     "jsCode": "// The HubSpot email id the reader below reads: ?email_id as given, or for\n// ?ms_email_id the email \"HubSpot: find by Outlook id\" found ('0' when none,\n// which \"HubSpot: email\" answers as not found, so Shape email says 404).\nconst v = $('Validate').first().json;\nif (v.mode !== 'ms') return [{ json: { emailId: v.emailId } }];\nlet id = '';\nlet failed = false;\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  if (j.error) { failed = true; continue; }\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) if (!id && r.id) id = String(r.id);\n}\nreturn [{ json: { emailId: id || '0', failed } }];\n"
+    }
+   }
+  },
+  {
+   "type": "removeConnection",
+   "source": "One email?",
+   "target": "HubSpot: email",
+   "sourceIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "One email?",
+   "target": "By Outlook id?",
+   "sourceIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "By Outlook id?",
+   "target": "HubSpot: find by Outlook id",
+   "sourceIndex": 0
+  },
+  {
+   "type": "addConnection",
+   "source": "By Outlook id?",
+   "target": "Email to read",
+   "sourceIndex": 1
+  },
+  {
+   "type": "addConnection",
+   "source": "HubSpot: find by Outlook id",
+   "target": "Email to read"
+  },
+  {
+   "type": "addConnection",
+   "source": "Email to read",
+   "target": "HubSpot: email"
+  },
+  {
+   "type": "setNodeParameter",
+   "nodeName": "HubSpot: email",
+   "path": "/batchReadObjectIds",
+   "value": "={{ $('Email to read').first().json.emailId }}"
+  },
+  {
+   "type": "setNodeParameter",
+   "nodeName": "Attachment ids",
+   "path": "/jsCode",
+   "value": "// The email's attachments: hs_attachment_ids is HubSpot Files ids joined\n// with \";\" (2026-11-30: the Outlook backfill writes it; HubSpot's own\n// Outlook logging does too). One item per file (at most 20) for the signed\n// links; one empty item when there are none, so \"Has files?\" skips them.\nconst v = $('Email to read').first().json;\nconst MAX_FILES = 20;\nlet ids = [];\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) {\n    if (String(r.id) !== v.emailId) continue;\n    ids = String((r.properties || {}).hs_attachment_ids || '').split(/[;,\\s]+/).filter((x) => /^\\d{1,20}$/.test(x));\n  }\n}\nids = [...new Set(ids)];\nconst total = ids.length;\nids = ids.slice(0, MAX_FILES);\nif (!ids.length) return [{ json: { fileId: '', total } }];\nreturn ids.map((fileId) => ({ json: { fileId, total } }));\n"
+  },
+  {
+   "type": "setNodeParameter",
+   "nodeName": "Shape email",
+   "path": "/jsCode",
+   "value": "// { success, email: { ...the list fields, html, text, attachments } }.\n// attachments (2026-11-30, on request: \"i don't see the attachments for\n// this email, but they are in HubSpot\"): [{ id, name, ext, type, size, url,\n// expires_at }] from HubSpot Files' signed-url (the files are PRIVATE; the\n// link works for an hour), or { id, error } when HubSpot would not give one.\n\nconst s = (x) => (x == null ? '' : String(x));\n// hs_email_headers is the sync's own JSON: { from: {email, firstName,\n// lastName}, to: [...], cc: [...], bcc: [...] }.\nfunction headers(p) {\n  try { const h = JSON.parse(p.hs_email_headers || '{}'); return h && typeof h === 'object' ? h : {}; } catch (e) { return {}; }\n}\nfunction person(c) {\n  if (!c) return null;\n  const name = [c.firstName, c.lastName].filter(Boolean).join(' ').trim();\n  return { email: s(c.email), name };\n}\nfunction people(list) { return (Array.isArray(list) ? list : []).map(person).filter((x) => x && (x.email || x.name)); }\nfunction ownerNames() {\n  const map = {};\n  for (const it of $('HubSpot: owners').all()) {\n    for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n      map[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    }\n  }\n  return map;\n}\nfunction textOf(html) {\n  return s(html)\n    .replace(/<(style|script|head)[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<br\\s*\\/?>|<\\/(p|div|li|tr|h\\d)>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"').replace(/&#39;|&apos;/gi, \"'\")\n    .replace(/[ \\t\\f\\v]+/g, ' ').replace(/\\s*\\n\\s*/g, '\\n').trim();\n}\nfunction base(r, owners) {\n  const p = r.properties || {};\n  const h = headers(p);\n  const ownerId = s(p.hubspot_owner_id);\n  const dir = s(p.hs_email_direction);\n  return {\n    id: s(r.id),\n    at: s(p.hs_timestamp),\n    direction: dir === 'INCOMING_EMAIL' ? 'in' : (dir ? 'out' : ''),\n    subject: s(p.hs_email_subject),\n    from: person(h.from),\n    to: people(h.to),\n    cc: people(h.cc),\n    owner_id: ownerId,\n    owner_name: ownerId ? (owners[ownerId] || '') : '',\n  };\n}\n// The signed links, in the same order as the file ids (\"HubSpot: file links\"\n// runs once per id and only when there is one).\nfunction attachments() {\n  const ids = $('Attachment ids').all().map((i) => s(i.json.fileId)).filter(Boolean);\n  if (!ids.length) return [];\n  let links = [];\n  try { links = $('HubSpot: file links').all(); } catch (e) { links = []; }\n  return ids.map((id, i) => {\n    const j = (links[i] && links[i].json) || {};\n    if (j.error || !j.url) return { id, error: 'HubSpot did not give a link for this file.' };\n    const ext = s(j.extension).toLowerCase();\n    const name = s(j.name) || ('File ' + id);\n    return {\n      id,\n      name: ext && !name.toLowerCase().endsWith('.' + ext) ? name + '.' + ext : name,\n      ext,\n      type: s(j.type),\n      size: Number(j.size) || 0,\n      url: s(j.url),\n      expires_at: s(j.expiresAt),\n    };\n  });\n}\n\n// The email read: ?email_id, or the one ?ms_email_id found (\"Email to read\").\nconst v = $('Email to read').first().json;\nconst mode = $('Validate').first().json.mode;\nlet rec = null;\nlet failed = !!v.failed;\nfor (const it of $('HubSpot: email').all()) {\n  const j = it.json || {};\n  if (j.error) { failed = true; continue; }\n  for (const r of (Array.isArray(j.results) ? j.results : (j.id ? [j] : []))) if (String(r.id) === v.emailId) rec = r;\n}\nif (!rec) return [{ json: failed\n  ? { statusCode: 502, body: { error: 'HubSpot could not read this email.' } }\n  : { statusCode: 404, body: { error: mode === 'ms'\n    ? 'This email is not in HubSpot (the sync has not pushed it there).'\n    : 'This email was not found in HubSpot.' } } }];\nconst e = base(rec, ownerNames());\nconst html = s((rec.properties || {}).hs_email_html);\ne.html = html;\ne.text = textOf(html);\ne.attachments = attachments();\nconst total = Number(($('Attachment ids').first().json || {}).total) || 0;\nif (total > e.attachments.length) e.attachments_more = total - e.attachments.length;\nreturn [{ json: { statusCode: 200, body: { success: true, email: e } } }];\n"
+  },
+  {
+   "type": "setNodePosition",
+   "nodeName": "HubSpot: email",
+   "position": [
+    1760,
+    -300
+   ]
+  },
+  {
+   "type": "setNodePosition",
+   "nodeName": "Attachment ids",
+   "position": [
+    1980,
+    -300
+   ]
+  },
+  {
+   "type": "setNodePosition",
+   "nodeName": "Has files?",
+   "position": [
+    2200,
+    -300
+   ]
+  },
+  {
+   "type": "setNodePosition",
+   "nodeName": "HubSpot: file links",
+   "position": [
+    2420,
+    -420
+   ]
+  },
+  {
+   "type": "setNodePosition",
+   "nodeName": "Shape email",
+   "position": [
+    2640,
+    -300
+   ]
+  }
+ ]
+}

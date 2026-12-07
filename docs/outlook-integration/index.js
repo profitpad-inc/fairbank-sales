@@ -7,7 +7,10 @@
 (function () {
 
   // ── Config ──────────────────────────────────────────────────
-  var WEBHOOK_URL = 'https://n8n.fairbankequipment.com/webhook/outlook-dash';
+  // Signed-in, admins-only webhook (2026-12-07; was the public outlook-dash).
+  // auth.js adds the session token (e-order-placement/ is PROTECTED); the
+  // flow answers 403 unless the token's e_user_id is an admin.
+  var WEBHOOK_URL = 'https://n8n.fairbankequipment.com/webhook/e-order-placement/outlook';
 
   // Order here is the order settings are sent back in the POST body.
   var SETTING_KEYS = {
@@ -111,8 +114,14 @@
     });
     $('fom-savebar').classList.toggle('show', name === 'settings' && isDirty());
     if (name === 'settings') updateChipCards();
+    if (name === 'dashboard' && infoAll.length) renderTime();
+    if (name !== 'dashboard') closeRange();
     if (name === 'emails' && !emailsLoaded) loadEmails(false);
-    try { history.replaceState(null, '', '#' + name); } catch (_) {}
+    if (name !== 'emails' && emailPicked >= 0) closeEmailPanel();
+    if (name !== 'emails' && contactKit) { contactKit.closeContact(); if (contactKit.selected) contactKit.closePanel(); }
+    // The tab is ?tab= in the URL (2026-12-07, on request: query params
+    // instead of #). Settings is the default, so it removes the param.
+    setUrlParam('tab', name === 'settings' ? null : name);
   }
 
   navBtns.forEach(function (btn) {
@@ -179,20 +188,28 @@
 
   function fmtNum(n) { return Number(n).toLocaleString(); }
 
+  // One owner picked: the third tile is that owner's unique contacts
+  // instead of active users.
   function renderTiles() {
-    var sent = 0, received = 0, active = 0;
+    var sent = 0, received = 0, active = 0, contacts = 0, hasContacts = false;
     infoUsers.forEach(function (u) {
       sent += u.sent;
       received += u.received;
       if (u.sent + u.received > 0) active++;
+      if (u.contacts != null) { contacts += u.contacts; hasContacts = true; }
     });
+    var set = whoSet();
+    var third = set && Object.keys(set).length === 1
+      ? '<div class="fom-tile"><div class="fom-tile-label">Unique Contacts</div>' +
+          '<div class="fom-tile-value">' + (hasContacts ? fmtNum(contacts) : '--') + '</div></div>'
+      : '<div class="fom-tile"><div class="fom-tile-label">Active Users</div>' +
+          '<div class="fom-tile-value">' + active + '<span class="fom-tile-of"> of ' + infoUsers.length + '</span></div></div>';
     $('fom-info-tiles').innerHTML =
       '<div class="fom-tile"><div class="fom-tile-label"><span class="fom-swatch fom-swatch-sent"></span>Emails Sent</div>' +
         '<div class="fom-tile-value">' + fmtNum(sent) + '</div></div>' +
       '<div class="fom-tile"><div class="fom-tile-label"><span class="fom-swatch fom-swatch-recv"></span>Emails Received</div>' +
         '<div class="fom-tile-value">' + fmtNum(received) + '</div></div>' +
-      '<div class="fom-tile"><div class="fom-tile-label">Active Users</div>' +
-        '<div class="fom-tile-value">' + active + '<span class="fom-tile-of"> of ' + infoUsers.length + '</span></div></div>';
+      third;
   }
 
   function sortedUsers() {
@@ -203,7 +220,9 @@
     var chart = $('fom-chart');
     var users = sortedUsers();
     if (!users.length) {
-      chart.innerHTML = '<div class="fom-empty">No user activity to show.</div>';
+      chart.innerHTML = '<div class="fom-empty">' + (mineMissing()
+        ? 'You have no synced mailbox. Add yourself under Settings, Users to Sync.'
+        : 'No user activity to show.') + '</div>';
       return;
     }
 
@@ -261,17 +280,21 @@
     renderTiles();
     renderChart();
     renderChartTable();
+    renderTime();
+    if (infoAll.length) $('fom-info-meta').textContent = whoText() + ' · Updated ' + new Date().toLocaleTimeString();
   }
 
   // The dashboard's Sort and Chart / Table picks live in the URL (?sort=,
   // ?view=; 2026-11-26, on request: a refresh keeps them). null or the
-  // default removes the param. The tab stays in the hash (setTab).
+  // default removes the param. The tab is ?tab= too (setTab); an old
+  // #dashboard / #emails / #settings hash is dropped from the URL.
   function setUrlParam(key, value) {
     try {
       var p = new URLSearchParams(location.search);
       if (value == null) p.delete(key); else p.set(key, value);
       var q = p.toString();
-      history.replaceState(history.state, '', location.pathname + (q ? '?' + q : '') + location.hash);
+      var h = /^#(dashboard|emails|settings)$/.test(location.hash) ? '' : location.hash;
+      history.replaceState(history.state, '', location.pathname + (q ? '?' + q : '') + h);
     } catch (_) {}
   }
 
@@ -376,28 +399,518 @@
     this.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
 
+  // ── Dashboard filters (2026-12-07, on request: "at the top, need a global
+  // owner filter" and "a global time frame filter (from/to dates)" with
+  // presets in a side panel). Owner: 'all', 'mine' or a synced mailbox
+  // email, filtered here in the page (users_json lists every synced user).
+  // Range: a preset key, or 'custom' with from / to (YYYY-MM-DD, local days,
+  // both inclusive), sent to outlook-dash?request=info with the browser's
+  // time zone. In the URL: ?who=, ?range=, ?from=, ?to=.
+  var dash = { who: [], preset: 'last30', from: '', to: '' };
+  var infoAll = [];         // every synced user, before the owner filter
+  var infoDaily = null;     // [[day, mailbox, sent, received]] in the range; null if the flow sent none
+  var infoSeq = 0;          // drops answers to superseded requests
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function ymd(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function parseYmd(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+    if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return d.getMonth() === +m[2] - 1 ? d : null;
+  }
+  function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  function today() { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
+
+  var PRESETS = [
+    { key: 'last7',     label: 'Last 7 days',  range: function (t) { return [addDays(t, -6), t]; } },
+    { key: 'last30',    label: 'Last 30 days', range: function (t) { return [addDays(t, -29), t]; } },
+    { key: 'month',     label: 'This month',   range: function (t) { return [new Date(t.getFullYear(), t.getMonth(), 1), t]; } },
+    { key: 'lastmonth', label: 'Last month',   range: function (t) { return [new Date(t.getFullYear(), t.getMonth() - 1, 1), new Date(t.getFullYear(), t.getMonth(), 0)]; } },
+    { key: 'year',      label: 'This year',    range: function (t) { return [new Date(t.getFullYear(), 0, 1), t]; } },
+    { key: 'lastyear',  label: 'Last year',    range: function (t) { return [new Date(t.getFullYear() - 1, 0, 1), new Date(t.getFullYear() - 1, 11, 31)]; } },
+    { key: 'all',       label: 'All time',     range: function () { return [null, null]; } },
+  ];
+  function presetBy(key) { return PRESETS.filter(function (p) { return p.key === key; })[0] || null; }
+
+  // The range in force: { from, to }, Dates or null for an open end
+  function curRange() {
+    var p = presetBy(dash.preset);
+    if (p) { var r = p.range(today()); return { from: r[0], to: r[1] }; }
+    return { from: parseYmd(dash.from), to: parseYmd(dash.to) };
+  }
+
+  function fmtDay(d, withYear) {
+    return d.toLocaleDateString(undefined, withYear ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+  }
+  function rangeText(r) {
+    if (!r.from && !r.to) return 'All time';
+    if (!r.from) return 'Up to ' + fmtDay(r.to, true);
+    if (!r.to) return 'From ' + fmtDay(r.from, true);
+    if (+r.from === +r.to) return fmtDay(r.from, true);
+    return fmtDay(r.from, r.from.getFullYear() !== r.to.getFullYear()) + ' to ' + fmtDay(r.to, true);
+  }
+
+  // The signed-in rep's synced mailbox (auth.js puts the rep acted as in
+  // FB_USER), matched on Eclipse user ID, then email; '' when not synced.
+  function mineEmail() {
+    var u = window.FB_USER || {};
+    var id = String(u.e_user_id || '').toUpperCase();
+    var email = String(u.email || '').toLowerCase();
+    var hit = infoAll.filter(function (x) { return id && x.id === id; })[0] ||
+      infoAll.filter(function (x) { return email && x.email.toLowerCase() === email; })[0];
+    return hit ? hit.email.toLowerCase() : '';
+  }
+
+  // dash.who: the owners picked, [] for All owners; each 'mine' or a
+  // mailbox email. whoSet(): null for everyone, else { email: true } (Mine
+  // adds nothing when the rep has no synced mailbox).
+  function whoSet() {
+    if (!dash.who.length) return null;
+    var set = {};
+    dash.who.forEach(function (w) {
+      var e = w === 'mine' ? mineEmail() : w;
+      if (e) set[e] = true;
+    });
+    return set;
+  }
+  function whoName(w) { return w === 'mine' ? 'My emails' : ownerLabel(w); }
+  function whoText() {
+    if (!dash.who.length) return 'All owners';
+    if (dash.who.length === 1) return dash.who[0] === 'mine' && !mineEmail() ? 'My emails (no synced mailbox)' : whoName(dash.who[0]);
+    return whoName(dash.who[0]) + ' +' + (dash.who.length - 1);
+  }
+  // Only My emails picked, and the rep has no synced mailbox
+  function mineMissing() { return dash.who.length === 1 && dash.who[0] === 'mine' && !mineEmail(); }
+
+  function applyOwner() {
+    var set = whoSet();
+    infoUsers = set === null ? infoAll.slice() : infoAll.filter(function (u) { return set[u.email.toLowerCase()]; });
+  }
+
+  // One owner dropdown like Sales Blitz's (2026-12-07, on request: "the
+  // owners picker should be like the one in sales blitz"): All owners (the
+  // default), then every synced user A to Z (HubSpot names; no My emails
+  // entry, 2026-12-07, on request: "this specifically does not need a 'my
+  // emails' box"),
+  // ticked ones first. Several can be ticked: the list stays open while
+  // ticking (select[data-multi] in dropdown.js) and the Dashboard redraws
+  // once it closes. Redrawn only while closed, so nothing jumps mid-tick.
+  function paintWhos() {
+    var sel = $('fom-who');
+    if (window.FbDropdown && FbDropdown.isOpen(sel)) return;
+    var on = function (v) { return dash.who.indexOf(v) !== -1 ? '1' : '0'; };
+    var list = infoAll.map(function (u) { var v = u.email.toLowerCase(); return { v: v, l: ownerLabel(v) }; });
+    dash.who.forEach(function (w) {
+      if (w !== 'mine' && !list.some(function (o) { return o.v === w; })) list.push({ v: w, l: w });
+    });
+    list.sort(function (a, b) { return a.l.localeCompare(b.l, 'en', { sensitivity: 'base' }); });
+    list = list.filter(function (o) { return on(o.v) === '1'; }).concat(list.filter(function (o) { return on(o.v) !== '1'; }));
+    var html = '<option value="" data-face hidden selected>' + escHtml(whoText()) + '</option>' +
+      '<option value="all" data-multi-all data-on="' + (dash.who.length ? '0' : '1') + '">All owners</option>' +
+      list.map(function (o) { return '<option value="' + escHtml(o.v) + '" data-on="' + on(o.v) + '">' + escHtml(o.l) + '</option>'; }).join('');
+    if (sel.getAttribute('data-html') !== html) { sel.innerHTML = html; sel.setAttribute('data-html', html); }
+    sel.value = '';
+    sel.title = dash.who.length > 1 ? dash.who.map(whoName).join(', ') : 'Whose emails to count';
+    sel.classList.toggle('fcu-owner--on', dash.who.length > 0);
+  }
+
+  // dropdown.js fires one change when the list closes after any tick.
+  $('fom-who').addEventListener('change', function () {
+    dash.who = Array.prototype.filter.call(this.options, function (o) {
+      return !o.hasAttribute('data-face') && !o.hasAttribute('data-multi-all') && o.getAttribute('data-on') === '1';
+    }).map(function (o) { return o.value; });
+    setUrlParam('who', dash.who.length ? dash.who.join(',') : null);
+    applyOwner();
+    paintWhos();
+    hideTip();
+    if (infoDaily || infoAll.length) renderDashboard();
+  });
+
+  // ── Date range picker: presets on the left, two months on the right
+  // (one on phones). First click picks the start, the second the end (in
+  // either order); the range applies as soon as the end is picked. ──
+  var rangePop = $('fom-range-pop');
+  var rangeBtn = $('fom-range-btn');
+  var cal = { view: null, a: null, b: null, picking: false, hover: null };
+  var DOW = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+  var CHEV_L = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+  var CHEV_R = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+
+  function paintRangeBtn() {
+    var p = presetBy(dash.preset);
+    var r = curRange();
+    $('fom-range-label').textContent = p ? p.label : rangeText(r);
+    $('fom-range-meta').textContent = p && p.key !== 'all' ? rangeText(r) : '';
+  }
+
+  function paintPresets() {
+    $('fom-range-presets').innerHTML = PRESETS.map(function (p) {
+      return '<button type="button" data-preset="' + p.key + '"' + (p.key === dash.preset ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + '>' + escHtml(p.label) + '</button>';
+    }).join('');
+  }
+
+  function monthHtml(first, prev, next) {
+    var t = today();
+    var lo = cal.a, hi = cal.picking ? cal.hover : cal.b;
+    if (lo && hi && hi < lo) { var s = lo; lo = hi; hi = s; }
+    var days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    var cells = '';
+    for (var i = 0; i < first.getDay(); i++) cells += '<span class="fom-cal-blank"></span>';
+    for (var n = 1; n <= days; n++) {
+      var d = new Date(first.getFullYear(), first.getMonth(), n);
+      var cls = ['fom-cal-day'];
+      var isA = lo && +d === +lo, isB = hi && +d === +hi;
+      if (isA) cls.push('is-start');
+      if (isB) cls.push('is-end');
+      if (lo && hi && d > lo && d < hi) cls.push('in-range');
+      if (lo && hi && +lo !== +hi && (isA || isB)) cls.push('is-edge');
+      if (+d === +t) cls.push('is-today');
+      var future = d > t;
+      cells += '<button type="button" class="' + cls.join(' ') + '" data-d="' + ymd(d) + '"' + (future ? ' disabled' : '') +
+        ' aria-label="' + escHtml(d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })) + '"' +
+        ((isA || isB) ? ' aria-pressed="true"' : '') + '>' + n + '</button>';
+    }
+    var atEnd = first.getFullYear() === t.getFullYear() && first.getMonth() === t.getMonth();
+    return '<div class="fom-cal-month">' +
+      '<div class="fom-cal-head">' +
+        (prev ? '<button type="button" class="fom-cal-nav" data-nav="-1" aria-label="Earlier month">' + CHEV_L + '</button>' : '<span class="fom-cal-nav-gap"></span>') +
+        '<span class="fom-cal-title">' + escHtml(first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) + '</span>' +
+        (next ? '<button type="button" class="fom-cal-nav" data-nav="1" aria-label="Later month"' + (atEnd ? ' disabled' : '') + '>' + CHEV_R + '</button>' : '<span class="fom-cal-nav-gap"></span>') +
+      '</div>' +
+      '<div class="fom-cal-grid">' + DOW.map(function (w) { return '<span class="fom-cal-dow">' + w + '</span>'; }).join('') + cells + '</div>' +
+    '</div>';
+  }
+
+  // Two months, the later one cal.view; on phones (CSS) only the later one
+  // shows, so it carries both arrows there (.fom-cal-month--solo).
+  function paintCal() {
+    var left = new Date(cal.view.getFullYear(), cal.view.getMonth() - 1, 1);
+    $('fom-cal-months').innerHTML =
+      '<div class="fom-cal-pair">' + monthHtml(left, true, false) + monthHtml(cal.view, false, true) + '</div>' +
+      '<div class="fom-cal-solo">' + monthHtml(cal.view, true, true) + '</div>';
+    var foot = $('fom-range-foot');
+    if (cal.picking) foot.textContent = 'Start ' + fmtDay(cal.a, true) + '. Now pick the end date.';
+    else if (cal.a && cal.b) foot.textContent = rangeText({ from: cal.a, to: cal.b });
+    else foot.textContent = 'All time. Pick a start date to narrow it.';
+  }
+
+  function openRange() {
+    var r = curRange();
+    cal.a = r.from; cal.b = r.to; cal.picking = false; cal.hover = null;
+    var end = r.to || today();
+    cal.view = new Date(end.getFullYear(), end.getMonth(), 1);
+    paintPresets();
+    paintCal();
+    rangePop.hidden = false;
+    rangeBtn.setAttribute('aria-expanded', 'true');
+  }
+  function closeRange() {
+    rangePop.hidden = true;
+    rangeBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function setRange(preset, from, to) {
+    dash.preset = preset;
+    dash.from = preset === 'custom' ? from : '';
+    dash.to = preset === 'custom' ? to : '';
+    setUrlParam('range', preset === 'last30' ? null : preset);
+    setUrlParam('from', dash.from || null);
+    setUrlParam('to', dash.to || null);
+    paintRangeBtn();
+    closeRange();
+    loadInfo();
+  }
+
+  rangeBtn.addEventListener('click', function () {
+    if (rangePop.hidden) openRange(); else closeRange();
+  });
+  $('fom-range-presets').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-preset]');
+    if (b) setRange(b.dataset.preset);
+  });
+  $('fom-cal-months').addEventListener('click', function (e) {
+    var nav = e.target.closest('[data-nav]');
+    if (nav && !nav.disabled) {
+      cal.view = new Date(cal.view.getFullYear(), cal.view.getMonth() + Number(nav.dataset.nav), 1);
+      paintCal();
+      return;
+    }
+    var day = e.target.closest('[data-d]');
+    if (!day || day.disabled) return;
+    var d = parseYmd(day.dataset.d);
+    if (!cal.picking) {
+      cal.a = d; cal.b = null; cal.hover = d; cal.picking = true;
+      paintCal();
+      return;
+    }
+    var a = cal.a, b = d;
+    if (b < a) { var s = a; a = b; b = s; }
+    setRange('custom', ymd(a), ymd(b));
+  });
+  $('fom-cal-months').addEventListener('mouseover', function (e) {
+    if (!cal.picking) return;
+    var day = e.target.closest('[data-d]');
+    if (!day || day.disabled || day.dataset.d === (cal.hover && ymd(cal.hover))) return;
+    cal.hover = parseYmd(day.dataset.d);
+    paintCal();
+  });
+  document.addEventListener('mousedown', function (e) {
+    if (!rangePop.hidden && !$('fom-range').contains(e.target)) closeRange();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !rangePop.hidden) { closeRange(); rangeBtn.focus(); }
+  });
+
+
+  // ── Emails over Time (2026-12-07, on request: "# number emails
+  // sent/received by day/week/month (a toggle for timeframe), this should be
+  // a vertical bar chart, and this also needs an owner toggle (same as sales
+  // blitz)"). Its own owner toggle was taken out the same day, on request
+  // ("in emails over time, don't need an owner picker"): it follows the
+  // page's owner filter (dash.who). A sent and a received column side by side
+  // per period (not stacked, on request), from info's daily rows, grouped here: weeks start on
+  // Sunday (like the date picker), months on the 1st; a week or month cut by
+  // the range counts only the days inside it. ?grain=, ?tview=.
+  var timeGrain = 'day';
+  var timeRows = [];
+
+  function bucketStart(d, grain) {
+    if (grain === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
+    if (grain === 'week') return addDays(d, -d.getDay());
+    return d;
+  }
+  function nextBucket(d, grain) {
+    if (grain === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    return addDays(d, grain === 'week' ? 7 : 1);
+  }
+
+  function timeBuckets() {
+    var set = whoSet();
+    var r = curRange();
+    var daily = infoDaily || [];
+    var first = r.from || (daily.length ? parseYmd(daily[0][0]) : null);
+    var last = r.to || today();
+    if (!first || first > last) return [];
+    var sums = {};
+    daily.forEach(function (row) {
+      if (set !== null && !set[String(row[1]).toLowerCase()]) return;
+      var k = ymd(bucketStart(parseYmd(row[0]), timeGrain));
+      var s = sums[k] || (sums[k] = [0, 0]);
+      s[0] += Number(row[2]) || 0;
+      s[1] += Number(row[3]) || 0;
+    });
+    var out = [];
+    for (var d = bucketStart(first, timeGrain); d <= last; d = nextBucket(d, timeGrain)) {
+      var k = ymd(d);
+      var s = sums[k] || [0, 0];
+      var end = addDays(nextBucket(d, timeGrain), -1);
+      out.push({ start: d < first ? first : d, end: end > last ? last : end, sent: s[0], received: s[1], whole: d >= first && end <= last });
+    }
+    return out;
+  }
+
+  function bucketTitle(b) {
+    if (timeGrain === 'day') return b.start.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    if (timeGrain === 'month' && b.whole) return b.start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    return rangeText({ from: b.start, to: b.end });
+  }
+  function bucketTick(b, i) {
+    if (timeGrain === 'month') {
+      return b.start.getMonth() === 0 || i === 0
+        ? b.start.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+        : b.start.toLocaleDateString(undefined, { month: 'short' });
+    }
+    return fmtDay(b.start, false);
+  }
+
+  var GRAIN_WORD = { day: 'day', week: 'week', month: 'month' };
+
+  function renderTime() {
+    var chart = $('fom-time-chart');
+    var tableBox = $('fom-time-table');
+    hideTimeTip();
+    $('fom-time-meta').textContent = whoText();
+    if (!infoDaily) {
+      chart.innerHTML = '<div class="fom-empty">This chart needs the updated outlook db flow (request=info with daily=1), which is not live yet.</div>';
+      tableBox.innerHTML = '';
+      return;
+    }
+    if (mineMissing()) {
+      chart.innerHTML = '<div class="fom-empty">You have no synced mailbox. Add yourself under Settings, Users to Sync.</div>';
+      tableBox.innerHTML = '';
+      return;
+    }
+    timeRows = timeBuckets();
+    if (!timeRows.length) {
+      chart.innerHTML = '<div class="fom-empty">No emails in this range.</div>';
+      tableBox.innerHTML = '';
+      return;
+    }
+
+    var max = timeRows.reduce(function (m, b) { return Math.max(m, b.sent, b.received); }, 0);
+    var ticks = niceTicks(max);
+    var top = ticks[ticks.length - 1];
+    var pct = function (v) { return (v / top * 100).toFixed(3) + '%'; };
+    var n = timeRows.length;
+
+    var grid = ticks.map(function (t) {
+      return '<span class="fom-vgrid' + (t === 0 ? ' is-zero' : '') + '" style="bottom:' + pct(t) + '"></span>';
+    }).join('');
+    var yAxis = ticks.map(function (t) {
+      return '<span class="fom-vtick" style="bottom:' + pct(t) + '">' + fmtNum(t) + '</span>';
+    }).join('');
+    var cols = timeRows.map(function (b, i) {
+      // Sent and received side by side from the baseline, not stacked
+      // (2026-12-07, on request: "don't stack sent vs received emails").
+      return '<div class="fom-vcol" data-i="' + i + '"><span class="fom-vpair">' +
+        '<span class="fom-vbar fom-bar-sent' + (b.sent ? '' : ' is-zero') + '" style="height:' + pct(b.sent) + '"></span>' +
+        '<span class="fom-vbar fom-bar-recv' + (b.received ? '' : ' is-zero') + '" style="height:' + pct(b.received) + '"></span>' +
+        '</span></div>';
+    }).join('');
+
+    // About one x label per 80px of plot
+    var plotW = Math.max(200, (chart.clientWidth || 900) - 56);
+    var step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / 80))));
+    var xAxis = timeRows.map(function (b, i) {
+      if (i % step) return '';
+      return '<span class="fom-xtick" style="left:' + ((i + 0.5) / n * 100).toFixed(3) + '%">' + escHtml(bucketTick(b, i)) + '</span>';
+    }).join('');
+
+    chart.innerHTML =
+      '<div class="fom-vchart-body">' +
+        '<div class="fom-vchart-y" aria-hidden="true">' + yAxis + '</div>' +
+        '<div class="fom-vchart-plot' + (n > 120 ? ' is-dense' : '') + '">' +
+          '<div class="fom-vchart-grid" aria-hidden="true">' + grid + '</div>' +
+          '<div class="fom-vchart-cols" role="img" aria-label="' + escHtml('Emails sent and received per ' + GRAIN_WORD[timeGrain] + ', ' + rangeText(curRange()) + '. The table view lists every value.') + '">' + cols + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="fom-vchart-x" aria-hidden="true"><span></span><span class="fom-xticks">' + xAxis + '</span></div>' +
+      '<div class="fom-axis-title fom-vaxis-title">Emails per ' + GRAIN_WORD[timeGrain] + '</div>';
+
+    var sumS = 0, sumR = 0;
+    var body = timeRows.map(function (b) {
+      sumS += b.sent; sumR += b.received;
+      return '<tr><td>' + escHtml(bucketTitle(b)) + '</td><td class="num">' + fmtNum(b.sent) + '</td><td class="num">' + fmtNum(b.received) + '</td><td class="num">' + fmtNum(b.sent + b.received) + '</td></tr>';
+    }).join('');
+    tableBox.innerHTML = '<table><thead><tr><th>' + (timeGrain === 'day' ? 'Day' : timeGrain === 'week' ? 'Week' : 'Month') +
+      '</th><th class="num">Sent</th><th class="num">Received</th><th class="num">Total</th></tr></thead><tbody>' + body +
+      '<tr class="fom-total-row"><td>Total</td><td class="num">' + fmtNum(sumS) + '</td><td class="num">' + fmtNum(sumR) + '</td><td class="num">' + fmtNum(sumS + sumR) + '</td></tr></tbody></table>';
+  }
+
+  // ── Over-time hover card: the column under the pointer (the whole column
+  // height is the target, so thin columns are easy to hit).
+  var timeTip = $('fom-time-tip');
+
+  function placeTip(tip, wrap, x, y) {
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = x + 16, topPos = y + 16;
+    if (left + w > wrap.clientWidth - 8) left = Math.max(8, x - w - 16);
+    if (topPos + h > wrap.clientHeight - 8) topPos = Math.max(8, y - h - 16);
+    tip.style.left = left + 'px';
+    tip.style.top = topPos + 'px';
+  }
+
+  function hideTimeTip() {
+    timeTip.classList.remove('show');
+    document.querySelectorAll('#fom-time-chart .fom-vcol.hover').forEach(function (c) { c.classList.remove('hover'); });
+  }
+
+  $('fom-time-chart').addEventListener('mousemove', function (e) {
+    var colsEl = e.target.closest('.fom-vchart-cols');
+    if (!colsEl || !timeRows.length) { hideTimeTip(); return; }
+    var cr = colsEl.getBoundingClientRect();
+    var i = Math.min(timeRows.length - 1, Math.max(0, Math.floor((e.clientX - cr.left) / cr.width * timeRows.length)));
+    var b = timeRows[i];
+    var col = colsEl.children[i];
+    document.querySelectorAll('#fom-time-chart .fom-vcol.hover').forEach(function (c) { if (c !== col) c.classList.remove('hover'); });
+    if (col) col.classList.add('hover');
+    timeTip.innerHTML =
+      '<div class="fom-tip-head"><span class="fom-tip-email">' + escHtml(bucketTitle(b)) + '</span></div>' +
+      '<div class="fom-tip-rows">' +
+        '<div class="fom-tip-row"><span><span class="fom-swatch fom-swatch-sent"></span>Sent</span><strong>' + fmtNum(b.sent) + '</strong></div>' +
+        '<div class="fom-tip-row"><span><span class="fom-swatch fom-swatch-recv"></span>Received</span><strong>' + fmtNum(b.received) + '</strong></div>' +
+        '<div class="fom-tip-row fom-tip-total"><span>Total</span><strong>' + fmtNum(b.sent + b.received) + '</strong></div>' +
+      '</div>';
+    timeTip.classList.add('show');
+    var wr = $('fom-time-wrap').getBoundingClientRect();
+    placeTip(timeTip, $('fom-time-wrap'), e.clientX - wr.left, e.clientY - wr.top);
+  });
+  $('fom-time-chart').addEventListener('mouseleave', hideTimeTip);
+
+  function setTimeGrain(grain) {
+    timeGrain = grain;
+    setUrlParam('grain', grain === 'day' ? null : grain);
+    document.querySelectorAll('#fom-time-grain button').forEach(function (b) { b.classList.toggle('active', b.dataset.grain === grain); });
+    if (infoAll.length) renderTime();
+  }
+  function setTimeView(view) {
+    setUrlParam('tview', view === 'table' ? 'table' : null);
+    $('fom-time-card').classList.toggle('show-table', view === 'table');
+    document.querySelectorAll('#fom-time-view button').forEach(function (b) { b.classList.toggle('active', b.dataset.view === view); });
+    hideTimeTip();
+  }
+  document.querySelectorAll('#fom-time-grain button').forEach(function (b) {
+    b.addEventListener('click', function () { setTimeGrain(b.dataset.grain); });
+  });
+  document.querySelectorAll('#fom-time-view button').forEach(function (b) {
+    b.addEventListener('click', function () { setTimeView(b.dataset.view); });
+  });
+
+  // The x labels depend on the chart's width
+  var timeResize = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(timeResize);
+    timeResize = setTimeout(function () {
+      if (infoDaily && $('fom-panel-dashboard').classList.contains('active')) renderTime();
+    }, 150);
+  });
+
   function loadInfo() {
+    var seq  = ++infoSeq;
     var btn  = $('fom-info-refresh');
     var code = $('fom-info-code');
     btn.disabled = true;
     btn.classList.add('spinning');
     showStateError('fom-info-error', '');
     hideTip();
+    hideTimeTip();
+    $('fom-panel-dashboard').classList.add('is-busy');
 
-    fetchRequest('info')
+    var r = curRange();
+    var url = new URL(WEBHOOK_URL);
+    url.searchParams.set('request', 'info');
+    if (r.from) url.searchParams.set('from', ymd(r.from));
+    if (r.to) url.searchParams.set('to', ymd(r.to));
+    try { url.searchParams.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || ''); } catch (_) {}
+    url.searchParams.set('daily', '1');
+
+    fetch(url.toString())
+      .then(function (res) {
+        if (!res.ok) throw new Error('Server returned ' + res.status);
+        return res.json();
+      })
       .then(function (data) {
+        if (seq !== infoSeq) return;
         code.innerHTML = highlightJson(JSON.stringify(data, null, 2));
-        infoUsers = parseInfoUsers(data);
+        infoAll = parseInfoUsers(data);
+        infoDaily = Array.isArray(data.daily) ? data.daily : null;
+        applyOwner();
+        paintWhos();
         renderDashboard();
-        $('fom-info-meta').textContent = infoUsers.length + ' users · Updated ' + new Date().toLocaleTimeString();
+        $('fom-info-meta').textContent = whoText() + ' · Updated ' + new Date().toLocaleTimeString();
       })
       .catch(function (err) {
+        if (seq !== infoSeq) return;
         $('fom-chart').innerHTML = '';
+        $('fom-time-chart').innerHTML = '';
         showStateError('fom-info-error', 'Could not load dashboard data: ' + err.message);
       })
       .finally(function () {
+        if (seq !== infoSeq) return;
         btn.disabled = false;
         btn.classList.remove('spinning');
+        $('fom-panel-dashboard').classList.remove('is-busy');
       });
   }
 
@@ -462,21 +975,105 @@
   function renderCustomerOptions() {
     var sel = $('fom-emails-customer');
     var list = (emailsCustomers || []).slice();
-    if (emailsState.customer && !list.some(function (c) { return c.domain === emailsState.customer; })) {
+    if (emailsState.customer && emailsState.customer !== 'none' && !list.some(function (c) { return c.domain === emailsState.customer; })) {
       list.push({ domain: emailsState.customer, name: emailsState.customer });
     }
-    sel.innerHTML = '<option value="">All customers</option>' + list.map(function (c) {
+    // "Unmatched" (customer=none): emails with no address on a customer's
+    // domain. Domains always have a dot, so 'none' can't be one.
+    sel.innerHTML = '<option value="">All customers</option><option value="none">Unmatched</option>' + list.map(function (c) {
       return '<option value="' + escHtml(c.domain) + '">' + escHtml(c.name + ' · ' + c.domain) + '</option>';
     }).join('');
     sel.value = emailsState.customer;
   }
 
-  function customersHtml(list) {
-    if (!list || !list.length) return '<span class="fom-muted">--</span>';
-    var first = escHtml(list[0].name);
-    var more = list.length > 1 ? ' <span class="fom-email-more">+' + (list.length - 1) + '</span>' : '';
-    var title = escHtml(list.map(function (c) { return c.name + ' (' + c.domain + ')'; }).join('\n'));
-    return '<span title="' + title + '">' + first + '</span>' + more;
+  // ── HubSpot contact per email (2026-12-07, on request: "make the emails tab
+  // in the outlook sync also get the customer matching logic and the emails
+  // threading view ... the right sidebar should show exactly the same thing
+  // as the contact sidebar, and the customers column in the table should have
+  // the same as well") ──
+  // Each row's contact (the other party's HubSpot contact, from the emails
+  // query) is shared by id, so a link or unlink in the sidebar shows on every
+  // row with that contact. The sidebar and the customer panel it opens are
+  // order placement's own (FbContactSidebar in app.js), mounted on first use.
+  var emailContacts = {};   // contact id → the one contact object rows share
+  var contactKit = null;
+
+  function shareContacts(rows) {
+    rows.forEach(function (e) {
+      var c = e.contact;
+      if (!c || !c.id) { e.contact = null; return; }
+      c.customers = c.customers || [];
+      c.suggest = c.suggest || [];
+      var id = String(c.id);
+      if (emailContacts[id]) e.contact = emailContacts[id];
+      else emailContacts[id] = c;
+    });
+  }
+
+  function kit() {
+    if (contactKit) return contactKit;
+    if (!window.FbContactSidebar) return null;
+    contactKit = window.FbContactSidebar.mount($('fom-contact-kit'), {
+      contactChanged: function () { renderEmailList(); },
+      // The sidebar's tab in the URL (?etab=customers; Emails, the default,
+      // is not written); closing it drops ?email= too.
+      contactState: function (s) {
+        setUrlParam('etab', s && s.tab === 'customers' ? 'customers' : null);
+        if (!s && emailPicked < 0) setUrlParam('email', null);
+      },
+    });
+    return contactKit;
+  }
+
+  // The picked email in the URL (2026-12-07, on request: "the selected email
+  // and tab should be in the url bar"): ?email=<ms_email_id> and the
+  // sidebar's ?etab=. A refresh opens it again once the list is in, if that
+  // email is on the first page (the list can't be asked for one email).
+  var pendingEmail = null;   // { id, tab } from the URL at startup
+
+  // Row i: with a HubSpot contact, the contact sidebar (tab: emails, on
+  // this email's thread when HubSpot has it, or customers); without, the
+  // email panel.
+  function openRow(i, tab) {
+    var e = emailsRows[i];
+    var k = kit();
+    if (!e) return;
+    if (e.contact && k) {
+      closeEmailPanel();
+      k.openContact(e.contact, tab === 'customers' ? { tab: 'customers' } : { tab: 'emails', subject: e.subject || '' });
+      setUrlParam('email', e.ms_email_id);
+      return;
+    }
+    if (k) k.closeContact();
+    openEmailPanel(i);
+  }
+
+  // Customers cell, as on the Contacts page: the contact's customers (one
+  // shows its name, more "N customers" with a hover list; a name opens the
+  // customer panel); with none, "N suggested matches", which opens the
+  // sidebar on Customers. An email with no HubSpot contact (from before the
+  // integration created them) shows the old domain match, greyed.
+  function custCellHtml(e, i) {
+    var c = e.contact;
+    if (!c) {
+      if (!(e.customers || []).length) return '<span class="fom-muted">--</span>';
+      return '<span class="fom-muted" title="Matched by email domain. No HubSpot contact for ' + escHtml(e.party || 'this address') + '.">' +
+        escHtml(e.customers[0].name) + (e.customers.length > 1 ? ' +' + (e.customers.length - 1) : '') + '</span>';
+    }
+    var list = c.customers;
+    function link(x) {
+      return '<button type="button" class="fcu-link fom-cust-link" data-cust="' + escHtml(x.hs_id) + '" data-i="' + i + '" title="' + escHtml(x.name || '') + '">' +
+        escHtml(x.name || '(no name)') + '</button>';
+    }
+    if (list.length === 1) return link(list[0]);
+    if (list.length > 1) {
+      return '<span class="fcu-pc fct-multi" tabindex="0"><span class="fct-multi__lbl">' + list.length + ' customers</span>' +
+        '<span class="fcu-pc__pop fct-multi__pop" role="tooltip">' + list.map(function (x) { return '<span>' + link(x) + '</span>'; }).join('') + '</span></span>';
+    }
+    var n = c.suggest.length;
+    if (!n) return '<span class="fom-muted">--</span>';
+    return '<button type="button" class="fcu-link fct-suggested" data-suggested="' + i + '">' +
+      n + (n === 1 ? ' suggested match' : ' suggested matches') + '</button>';
   }
 
   function addrListHtml(s) {
@@ -484,63 +1081,234 @@
     return list.length ? escHtml(list.join(', ')) : '<span class="fom-muted">--</span>';
   }
 
-  function emailRowHtml(e, i) {
+  var X_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+  var emailsBusy = false;
+  var emailPicked = -1;
+
+  function dirPill(e) {
     var out = e.direction === 'outgoing';
-    var to = splitAddrs(e.to_emails).concat(splitAddrs(e.cc_emails));
-    var toText = to.length ? to[0] + (to.length > 1 ? ' +' + (to.length - 1) : '') : '';
-    var detail =
-      '<dl>' +
-        '<dt>Subject</dt><dd>' + (e.subject ? escHtml(e.subject) : '<span class="fom-muted">(no subject)</span>') + '</dd>' +
-        '<dt>Mailbox</dt><dd>' + escHtml(ownerLabel(e.mailbox_email)) + ' (' + escHtml(e.mailbox_email || '') + ')</dd>' +
-        '<dt>From</dt><dd>' + addrListHtml(e.from_email) + '</dd>' +
-        '<dt>To</dt><dd>' + addrListHtml(e.to_emails) + '</dd>' +
-        '<dt>Cc</dt><dd>' + addrListHtml(e.cc_emails) + '</dd>' +
-        '<dt>Bcc</dt><dd>' + addrListHtml(e.bcc_emails) + '</dd>' +
-        '<dt>Customers</dt><dd>' + ((e.customers || []).length
-          ? e.customers.map(function (c) { return escHtml(c.name) + ' <span class="fom-muted">(' + escHtml(c.domain) + ')</span>'; }).join('<br>')
-          : '<span class="fom-muted">No customer matched by domain</span>') + '</dd>' +
-      '</dl>';
-    return '<tr class="fom-email-row" data-i="' + i + '" aria-expanded="false">' +
-        '<td class="fom-nowrap">' + escHtml(fmtEmailDate(e.at)) + '</td>' +
-        '<td class="fom-nowrap">' + escHtml(ownerLabel(e.mailbox_email)) + '</td>' +
-        '<td class="fom-nowrap"><span class="fom-email-dir ' + (out ? 'out' : 'in') + '">' + (out ? 'Sent' : 'Received') + '</span></td>' +
-        '<td><div class="fom-email-subject" title="' + escHtml(e.subject || '') + '">' + (e.subject ? escHtml(e.subject) : '<span class="fom-muted">(no subject)</span>') + '</div></td>' +
-        '<td><div class="fom-email-addr" title="' + escHtml(e.from_email || '') + '">' + escHtml(e.from_email || '') + '</div></td>' +
-        '<td><div class="fom-email-addr" title="' + escHtml(to.join(', ')) + '">' + escHtml(toText) + '</div></td>' +
-        '<td class="fom-nowrap">' + customersHtml(e.customers) + '</td>' +
-      '</tr>' +
-      '<tr class="fom-email-detail" data-detail="' + i + '"><td colspan="7">' + detail + '</td></tr>';
+    return '<span class="fom-email-dir ' + (out ? 'out' : 'in') + '">' + (out ? 'Sent' : 'Received') + '</span>';
   }
 
-  function renderEmails() {
+  function emailRowHtml(e, i) {
+    var to = splitAddrs(e.to_emails).concat(splitAddrs(e.cc_emails));
+    var toText = to.length ? to[0] + (to.length > 1 ? ' +' + (to.length - 1) : '') : '';
+    return '<tr data-i="' + i + '"' + (i === emailPicked ? ' class="fcu-picked"' : '') + '>' +
+        '<td class="fcu-lead">' + escHtml(fmtEmailDate(e.at)) + '</td>' +
+        '<td>' + escHtml(ownerLabel(e.mailbox_email)) + '</td>' +
+        '<td>' + dirPill(e) + '</td>' +
+        '<td class="fom-email-subject" title="' + escHtml(e.subject || '') + '">' + (e.subject ? escHtml(e.subject) : '<span class="fom-muted">(no subject)</span>') + '</td>' +
+        '<td class="fom-email-addr" title="' + escHtml(e.from_email || '') + '">' + escHtml(e.from_email || '') + '</td>' +
+        '<td class="fom-email-addr" title="' + escHtml(to.join(', ')) + '">' + escHtml(toText) + '</td>' +
+        '<td>' + custCellHtml(e, i) + '</td>' +
+      '</tr>';
+  }
+
+  function renderEmailList() {
     var box = $('fom-emails-table');
     box.classList.remove('busy');
     if (!emailsRows.length) {
-      box.innerHTML = '<span class="fom-emails-empty">No emails match.</span>';
+      box.innerHTML = '<div class="fcu-empty-state">No emails match.</div>';
     } else {
-      box.innerHTML = '<table><thead><tr>' +
+      var shown = emailsRows.length < emailsTotal
+        ? '<span>' + fmtNum(emailsRows.length) + ' of ' + fmtNum(emailsTotal) + ' shown</span>' +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="more"' + (emailsBusy ? ' disabled' : '') + '>Load more</button>'
+        : '<span>All ' + fmtNum(emailsTotal) + ' shown</span>';
+      box.innerHTML = '<table class="fcu-grid"><thead><tr>' +
           '<th>Date</th><th>Owner</th><th></th><th>Subject</th><th>From</th><th>To / Cc</th><th>Customer</th>' +
-        '</tr></thead><tbody>' + emailsRows.map(emailRowHtml).join('') + '</tbody></table>';
+        '</tr></thead><tbody>' + emailsRows.map(emailRowHtml).join('') + '</tbody></table>' +
+        '<div class="fcu-foot">' + shown + '</div>';
     }
-    $('fom-emails-meta').textContent = emailsRows.length
-      ? 'Showing ' + fmtNum(emailsRows.length) + ' of ' + fmtNum(emailsTotal)
-      : (emailsTotal ? '' : '0 emails');
-    $('fom-emails-more').hidden = emailsRows.length >= emailsTotal;
+    $('fom-emails-meta').textContent = fmtNum(emailsTotal) + (emailsTotal === 1 ? ' email' : ' emails');
     $('fom-emails-clear').hidden = !(emailsState.q || emailsState.owner || emailsState.customer);
+    $('fom-emails-owner').classList.toggle('fcu-owner--on', !!emailsState.owner);
+    $('fom-emails-customer').classList.toggle('fcu-owner--on', !!emailsState.customer);
+  }
+
+  // ── The picked email's content (2026-12-07, on request: "i want the email
+  // side pannel to actually show the email content"). ms_emails keeps no
+  // bodies, so the body comes from the email's HubSpot record, found by its
+  // Outlook id: e-order-placement/customer-emails?ms_email_id= (JWT; auth.js
+  // adds the session token; that branch answers admins only). Emails the sync
+  // has not pushed to HubSpot answer 404 and show a note instead.
+  var EMAIL_BODY_URL = 'https://n8n.fairbankequipment.com/webhook/e-order-placement/customer-emails';
+  var emailBodies = {};   // ms_email_id → { email, at } or { error, at }
+  var emailBodySeq = 0;
+  var FILE_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>';
+  var CLIP_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
+
+  function metaRow(label, valHtml) {
+    return '<dt>' + label + '</dt><dd>' + valHtml + '</dd>';
+  }
+
+  function openEmailPanel(i) {
+    var e = emailsRows[i];
+    if (!e) return;
+    emailPicked = i;
+    var panel = $('fom-email-panel');
+    var cust = (e.customers || []).length
+      ? e.customers.map(function (c) { return escHtml(c.name) + ' <span class="fom-muted">(' + escHtml(c.domain) + ')</span>'; }).join('<br>')
+      : '<span class="fom-muted">No customer matched by domain</span>';
+    var bcc = splitAddrs(e.bcc_emails).length ? metaRow('Bcc', addrListHtml(e.bcc_emails)) : '';
+    panel.innerHTML =
+      '<div class="fcu-panel__head"><div class="fcu-panel__titlewrap">' +
+        '<div class="fom-email-panel-sub">' + dirPill(e) + '<span>' + escHtml(fmtEmailDate(e.at)) + '</span></div>' +
+        '<h2 class="fcu-panel__title">' + (e.subject ? escHtml(e.subject) : '(no subject)') + '</h2></div>' +
+        '<button type="button" class="fcu-panel__x" data-action="close" aria-label="Close">' + X_ICON + '</button></div>' +
+      '<div class="fcu-panel__body fom-email-read">' +
+        '<dl class="fcu-mail__meta">' +
+          metaRow('Mailbox', escHtml(ownerLabel(e.mailbox_email)) + ' <span class="fom-muted">(' + escHtml(e.mailbox_email || '') + ')</span>') +
+          metaRow('From', addrListHtml(e.from_email)) +
+          metaRow('To', addrListHtml(e.to_emails)) +
+          metaRow('Cc', addrListHtml(e.cc_emails)) +
+          bcc +
+          metaRow('Customers', cust) +
+        '</dl>' +
+        '<div id="fom-email-content"></div>' +
+      '</div>';
+    panel.hidden = false;
+    document.body.classList.add('fcu-panel-open');
+    setUrlParam('email', e.ms_email_id);
+    $('fom-emails-table').querySelectorAll('tbody tr').forEach(function (tr) {
+      tr.classList.toggle('fcu-picked', Number(tr.dataset.i) === i);
+    });
+    loadEmailBody(e.ms_email_id, i);
+  }
+
+  // Kept for the page's life, except that attachment links from HubSpot
+  // Files last an hour: after 45 minutes the email is asked for again.
+  function loadEmailBody(msId, i) {
+    var box = $('fom-email-content');
+    if (!box || !msId) return;
+    var seq = ++emailBodySeq;
+    var kept = emailBodies[msId];
+    var fresh = kept && !(kept.email && (kept.email.attachments || []).length && Date.now() - kept.at > 45 * 60 * 1000);
+    if (fresh) { paintEmailBody(kept); return; }
+    box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading email…</div></div>';
+    var url = new URL(EMAIL_BODY_URL);
+    url.searchParams.set('ms_email_id', msId);
+    fetch(url.toString())
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (d) {
+          if (res.ok) return { email: (d && d.email) || {}, at: Date.now() };
+          if (res.status === 404) return { missing: true, at: Date.now() };
+          throw new Error((d && d.error) || ('server returned ' + res.status));
+        });
+      })
+      .then(function (r) {
+        emailBodies[msId] = r;
+        if (seq === emailBodySeq && emailPicked === i) paintEmailBody(r);
+      })
+      .catch(function (err) {
+        if (seq !== emailBodySeq || emailPicked !== i) return;
+        var b = $('fom-email-content');
+        if (b) b.innerHTML = '<div class="fop-alert fop-alert--error">Could not load this email: ' + escHtml(err.message) + '</div>';
+      });
+  }
+
+  function fileSize(n) {
+    if (!n) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
+    return (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+  }
+
+  function filesHtml(e) {
+    var list = e.attachments || [];
+    if (!list.length) return '';
+    var items = list.map(function (f) {
+      if (f.error || !f.url) {
+        return '<li><span class="fcu-mail__file fcu-mail__file--off" title="' + escHtml(f.error || '') + '">' + FILE_ICON +
+          '<span class="fcu-mail__fname">' + escHtml(f.name || 'Attachment') + '</span><span class="fcu-mail__fsize">no link</span></span></li>';
+      }
+      return '<li><a class="fcu-mail__file" href="' + escHtml(f.url) + '" target="_blank" rel="noopener noreferrer" title="' + escHtml(f.name) + '">' +
+        FILE_ICON + '<span class="fcu-mail__fname">' + escHtml(f.name) + '</span>' +
+        (f.size ? '<span class="fcu-mail__fsize">' + escHtml(fileSize(f.size)) + '</span>' : '') + '</a></li>';
+    }).join('');
+    var n = list.length + (e.attachments_more || 0);
+    return '<div class="fcu-mail__files"><div class="fcu-mail__files-h">' + CLIP_ICON +
+      n + (n === 1 ? ' attachment' : ' attachments') + '</div><ul>' + items + '</ul>' +
+      (e.attachments_more ? '<div class="fcu-mail__note">' + e.attachments_more + ' more in HubSpot.</div>' : '') + '</div>';
+  }
+
+  // The email's HTML, parsed inert (DOMParser runs no scripts and loads
+  // nothing): its <style> blocks and body, with pictures that cannot load
+  // (no src, or Outlook's cid: references) taken out and counted. Same as the
+  // Customers panel's reader (order-placement/app.js mailBodyParts).
+  function bodyParts(html) {
+    var doc = new DOMParser().parseFromString(String(html), 'text/html');
+    var missing = 0;
+    Array.prototype.slice.call(doc.querySelectorAll('img')).forEach(function (img) {
+      var src = String(img.getAttribute('src') || '').trim();
+      if (!src || /^cid:/i.test(src)) { missing++; img.parentNode.removeChild(img); }
+    });
+    var styles = Array.prototype.map.call(doc.querySelectorAll('head style'), function (s) { return s.outerHTML; }).join('');
+    return { styles: styles, body: doc.body ? doc.body.innerHTML : '', missing: missing };
+  }
+
+  function paintEmailBody(r) {
+    var box = $('fom-email-content');
+    if (!box) return;
+    if (r.missing) {
+      box.innerHTML = '<div class="fcu-mail__text fom-muted">This email isn\'t in HubSpot, so its content can\'t be shown. ' +
+        'Only emails the sync has pushed to HubSpot have their body saved.</div>';
+      return;
+    }
+    var e = r.email || {};
+    var body = e.html ? bodyParts(e.html) : null;
+    box.innerHTML = filesHtml(e) +
+      (body && body.missing
+        ? '<div class="fcu-mail__note">' + body.missing + (body.missing === 1 ? ' picture' : ' pictures') +
+          ' in this email (like a signature logo) ' + (body.missing === 1 ? 'isn\'t' : 'aren\'t') + ' synced from Outlook, so ' +
+          (body.missing === 1 ? 'it\'s' : 'they\'re') + ' left out.</div>'
+        : '') +
+      (body
+        ? '<iframe class="fcu-mail__frame" title="Email body" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>'
+        : '<div class="fcu-mail__text">' + escHtml(e.text || 'This email has no body.') + '</div>');
+    var fr = box.querySelector('.fcu-mail__frame');
+    if (!fr) return;
+    // No scripts (sandbox without allow-scripts, and a CSP that allows none);
+    // allow-same-origin only so the panel can read the height. Links open in
+    // a new tab; remote images load (https only). Sized to the content.
+    var fit = function () {
+      try { fr.style.height = Math.max(60, Math.ceil(fr.contentDocument.documentElement.getBoundingClientRect().height) + 2) + 'px'; } catch (err) { /* keeps the CSS height */ }
+    };
+    fr.addEventListener('load', function () {
+      fit();
+      try { Array.prototype.forEach.call(fr.contentDocument.images, function (im) { im.addEventListener('load', fit); }); } catch (err) { /* sized once */ }
+      setTimeout(fit, 500);
+    });
+    fr.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https: data:; style-src \'unsafe-inline\'; font-src https: data:">' +
+      '<base target="_blank"><style>html,body{margin:0;background:#fff;color:#1f2a37}' +
+      'body{padding:12px 14px;font:14px/1.5 -apple-system,BlinkMacSystemFont,\'Segoe UI\',Arial,sans-serif;overflow-wrap:anywhere}' +
+      'img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style>' + body.styles + '</head><body>' + body.body + '</body></html>';
+  }
+
+  function closeEmailPanel() {
+    if (emailPicked >= 0) setUrlParam('email', null);
+    emailPicked = -1;
+    $('fom-email-panel').hidden = true;
+    document.body.classList.remove('fcu-panel-open');
+    $('fom-emails-table').querySelectorAll('tr.fcu-picked').forEach(function (tr) { tr.classList.remove('fcu-picked'); });
   }
 
   // append: the next page (Load more); otherwise a fresh first page.
   function loadEmails(append) {
     var seq = ++emailsSeq;
     var btn = $('fom-emails-refresh');
-    var more = $('fom-emails-more');
+    var box = $('fom-emails-table');
+    var more = box.querySelector('[data-action="more"]');
+    emailsBusy = true;
     btn.disabled = true;
     btn.classList.add('spinning');
-    more.disabled = true;
+    if (more) { more.disabled = true; more.textContent = 'Loading…'; }
     showStateError('fom-emails-error', '');
     if (!append) {
-      if (emailsRows.length) $('fom-emails-table').classList.add('busy');
-      else $('fom-emails-table').innerHTML = '<span class="fom-loading"><span class="dd-spinner"></span>Loading…</span>';
+      closeEmailPanel();
+      if (contactKit) contactKit.closeContact();
+      if (emailsRows.length) box.classList.add('busy');
+      else box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading emails…</div></div>';
     }
 
     var url = new URL(WEBHOOK_URL);
@@ -560,6 +1328,8 @@
         if (seq !== emailsSeq) return;
         var r = (data && data.result) || data || {};
         var rows = Array.isArray(r.emails) ? r.emails : [];
+        if (!append) emailContacts = {};
+        shareContacts(rows);
         emailsRows = append ? emailsRows.concat(rows) : rows;
         emailsTotal = Number(r.total) || 0;
         if (Array.isArray(r.customers)) {
@@ -567,19 +1337,29 @@
           renderCustomerOptions();
         }
         emailsLoaded = true;
-        renderEmails();
+        emailsBusy = false;
+        renderEmailList();
+        if (!append && pendingEmail) {
+          var pe = pendingEmail;
+          pendingEmail = null;
+          var at = -1;
+          emailsRows.some(function (x, j) { if (String(x.ms_email_id) === pe.id) { at = j; return true; } return false; });
+          if (at >= 0) openRow(at, pe.tab);
+          else { setUrlParam('email', null); setUrlParam('etab', null); }
+        }
       })
       .catch(function (err) {
         if (seq !== emailsSeq) return;
-        $('fom-emails-table').classList.remove('busy');
-        if (!emailsRows.length) $('fom-emails-table').innerHTML = '';
+        emailsBusy = false;
+        box.classList.remove('busy');
+        if (emailsRows.length) renderEmailList();
+        else box.innerHTML = '';
         showStateError('fom-emails-error', 'Could not load emails: ' + err.message);
       })
       .finally(function () {
         if (seq !== emailsSeq) return;
         btn.disabled = false;
         btn.classList.remove('spinning');
-        more.disabled = false;
       });
   }
 
@@ -607,15 +1387,32 @@
     $('fom-emails-customer').value = '';
     loadEmails(false);
   });
-  $('fom-emails-more').addEventListener('click', function () { loadEmails(true); });
   $('fom-emails-refresh').addEventListener('click', function () { loadEmails(false); });
   $('fom-emails-table').addEventListener('click', function (ev) {
-    var row = ev.target.closest('.fom-email-row');
+    if (ev.target.closest('[data-action="more"]')) { loadEmails(true); return; }
+    var k = kit();
+    var b = ev.target.closest('[data-cust]');
+    if (b) {
+      var er = emailsRows[Number(b.dataset.i)];
+      var x = er && er.contact && er.contact.customers.filter(function (y) { return String(y.hs_id) === b.dataset.cust; })[0];
+      if (x && k) { closeEmailPanel(); k.closeContact(); k.openByHsId(x); }
+      return;
+    }
+    if (ev.target.closest('.fct-multi')) return;
+    b = ev.target.closest('[data-suggested]');
+    if (b) { openRow(Number(b.dataset.suggested), 'customers'); return; }
+    var row = ev.target.closest('tbody tr[data-i]');
     if (!row) return;
-    var detail = this.querySelector('[data-detail="' + row.dataset.i + '"]');
-    var open = !detail.classList.contains('open');
-    detail.classList.toggle('open', open);
-    row.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var i = Number(row.dataset.i);
+    var e = emailsRows[i];
+    if (e && !e.contact && i === emailPicked) closeEmailPanel();
+    else openRow(i, 'emails');
+  });
+  $('fom-email-panel').addEventListener('click', function (ev) {
+    if (ev.target.closest('[data-action="close"]')) closeEmailPanel();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && emailPicked >= 0) closeEmailPanel();
   });
 
 
@@ -775,9 +1572,10 @@
           };
         }).filter(function (h) { return h.hs_user_id; });
         if (draft) renderUsers(); else refreshPicker();
-        // Owner names on the Emails tab come from HubSpot users
+        // Owner names on the Emails tab and the Dashboard owner pickers come from HubSpot users
         renderOwnerOptions();
-        if (emailsRows.length) renderEmails();
+        if (infoAll.length) { paintWhos(); renderTime(); }
+        if (emailsRows.length) renderEmailList();
       })
       .catch(function (err) {
         hsUsersFailed = true;
@@ -1223,7 +2021,8 @@
         renderSettings();
         // The Emails tab's owner list is Users to Sync
         renderOwnerOptions();
-        if (emailsRows.length) renderEmails();
+        if (infoAll.length) paintWhos();
+        if (emailsRows.length) renderEmailList();
       })
       .catch(function (err) {
         showStateError('fom-settings-error', 'Could not load settings: ' + err.message);
@@ -1291,8 +2090,8 @@
   // see ... the outlook integration"), the same list and check as the
   // Users page (FbRail.isAdmin(), rail.js). Signed out, auth.js's gate
   // hides the page and sign-in reloads it, so nothing loads until then.
-  // This only hides the page: the outlook-dash webhook itself is not
-  // protected by a session token.
+  // The webhook (e-order-placement/outlook) checks the same admin list on
+  // the session token, so the data is protected too, not only the page.
   if (!window.FB_USER || !window.FbRail.isAdmin(window.FB_USER)) {
     if (window.FB_USER) {
       document.querySelector('.fairbank-outlook-module').innerHTML =
@@ -1306,16 +2105,41 @@
   emailsState.q = (startParams.get('q') || '').trim();
   emailsState.owner = (startParams.get('owner') || '').trim().toLowerCase();
   emailsState.customer = (startParams.get('customer') || '').trim().toLowerCase();
+  if (startParams.get('email')) pendingEmail = { id: startParams.get('email'), tab: startParams.get('etab') === 'customers' ? 'customers' : 'emails' };
   $('fom-emails-search').value = emailsState.q;
   renderOwnerOptions();
   renderCustomerOptions();
-  setTab(location.hash === '#dashboard' ? 'dashboard' : location.hash === '#emails' ? 'emails' : 'settings');
+  // ?tab= picks the tab; an old #dashboard / #emails link still works.
+  var startTab = startParams.get('tab') || location.hash.slice(1);
+  setTab(startTab === 'dashboard' || startTab === 'emails' ? startTab : 'settings');
   var startSort = startParams.get('sort');
   if (startSort && CHART_SORTS[startSort] && $('fom-chart-sort').querySelector('option[value="' + startSort + '"]')) {
     chartSort = startSort;
     $('fom-chart-sort').value = startSort;
   }
   if (startParams.get('view') === 'table') setChartView('table');
+  // Dashboard filters: ?who=, ?range= (or custom ?from= / ?to=), ?grain=, ?tview=
+  // ?who= is a comma list of mailbox emails (one value still works); an old
+  // 'mine' is dropped, since the list has no My emails entry any more
+  dash.who = (startParams.get('who') || '').toLowerCase().split(',').map(function (w) { return w.trim(); })
+    .filter(function (w, i, a) { return w && w !== 'all' && w !== 'mine' && a.indexOf(w) === i; });
+  var startRange = startParams.get('range');
+  if (startRange === 'custom') {
+    var sf = parseYmd(startParams.get('from')), st = parseYmd(startParams.get('to'));
+    if (sf || st) {
+      if (sf && st && st < sf) { var sw = sf; sf = st; st = sw; }
+      dash.preset = 'custom';
+      dash.from = sf ? ymd(sf) : '';
+      dash.to = st ? ymd(st) : '';
+    }
+  } else if (startRange && presetBy(startRange)) {
+    dash.preset = startRange;
+  }
+  var startGrain = startParams.get('grain');
+  if (startGrain === 'week' || startGrain === 'month') setTimeGrain(startGrain);
+  if (startParams.get('tview') === 'table') setTimeView('table');
+  paintRangeBtn();
+  paintWhos();
   loadInfo();
   loadSettings();
   loadHsUsers();

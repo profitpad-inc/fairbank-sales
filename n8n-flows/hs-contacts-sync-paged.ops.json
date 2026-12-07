@@ -1,0 +1,167 @@
+[
+ {
+  "type": "setNodeParameter",
+  "nodeName": "to pages",
+  "path": "/jsCode",
+  "value": "// HubSpot contacts list pages (one item per page, with each contact's company\n// and email ids inline) -> pages of 1,000 rows for hs_contacts_upsert().\n// email_count = the contact's HubSpot email records (the same set the customer\n// panel's Emails tab reads for a contact).\nconst clean = (s) => (s == null ? '' : String(s)).trim();\nconst recs = [];\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  if (Array.isArray(j.results)) recs.push(...j.results);\n  else if (j.id && j.properties) recs.push(j);\n}\nconst byId = new Map();\nfor (const c of recs) if (c && c.id) byId.set(String(c.id), c);\nconst assocIds = (a) => [...new Set(((a || {}).results || []).map((x) => String(x.id)).filter((x) => /^\\d+$/.test(x)))];\nlet paged = 0;\nconst pagedIds = [];\nconst rows = [];\nfor (const c of byId.values()) {\n  const p = c.properties || {};\n  const as = c.associations || {};\n  const emails = [];\n  const rawEmails = [p.email, ...clean(p.hs_additional_emails).split(/[;,\\s]+/), ...clean(p.alternate_email).split(/[;,\\s]+/)];\n  for (const e of rawEmails) {\n    const v = clean(e).toLowerCase();\n    if (v.includes('@') && !emails.includes(v)) emails.push(v);\n  }\n  const phones = [];\n  const seenDigits = new Set();\n  for (const ph of [p.phone, p.mobilephone]) {\n    const v = clean(ph);\n    const d = v.replace(/\\D/g, '');\n    if (!v || !d || seenDigits.has(d)) continue;\n    seenDigits.add(d);\n    phones.push(v);\n  }\n  const companyIds = assocIds(as.companies);\n  const emailIds = assocIds(as.emails);\n  if ((as.companies && as.companies.paging) || (as.emails && as.emails.paging)) {\n    paged++;\n    if (pagedIds.length < 500) pagedIds.push(String(c.id));\n  }\n  const search = [p.firstname, p.lastname, p.jobtitle, ...emails, ...phones].map(clean).filter(Boolean).join(' ').toLowerCase() +\n    ' ' + phones.map((x) => x.replace(/\\D/g, '')).join(' ');\n  rows.push({\n    id: String(c.id),\n    firstname: clean(p.firstname),\n    lastname: clean(p.lastname),\n    title: clean(p.jobtitle),\n    emails,\n    phones,\n    owner_id: clean(p.hubspot_owner_id),\n    modified: clean(p.lastmodifieddate),\n    email_count: emailIds.length,\n    company_ids: companyIds,\n    search,\n  });\n}\nif (!rows.length) return [];\nconst runId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);\nconst pages = [];\nfor (let i = 0; i < rows.length; i += 1000) pages.push(rows.slice(i, i + 1000));\nreturn pages.map((pg, n) => ({\n  \"run_id\": runId,\n  \"page\": n + 1,\n  \"pages\": pages.length,\n  \"rows\": pg.length,\n  \"total\": rows.length,\n  \"assoc_paged\": paged,\n  \"assoc_paged_ids\": pagedIds,\n  \"results\": pg,\n}));\n"
+ },
+ {
+  "type": "removeConnection",
+  "source": "to pages",
+  "target": "upsert hs_contacts"
+ },
+ {
+  "type": "addNode",
+  "node": {
+   "name": "paged ids",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    700,
+    320
+   ],
+   "parameters": {
+    "mode": "runOnceForAllItems",
+    "language": "javaScript",
+    "jsCode": "// Contacts whose inline association list was cut short by HubSpot (paging):\n// one item each, so the next node can ask HubSpot for their exact email\n// total. None: one marker item, so the chain still reaches \"patch pages\".\nconst ids = $('to pages').first().json.assoc_paged_ids || [];\nif (!ids.length) return [{ \"none\": true }];\nreturn ids.map((id) => ({ \"id\": String(id) }));\n"
+   }
+  }
+ },
+ {
+  "type": "addNode",
+  "node": {
+   "name": "any paged?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2,
+   "position": [
+    900,
+    320
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose"
+     },
+     "conditions": [
+      {
+       "id": "9b0c1f3e-1a2b-4c3d-8e4f-5a6b7c8d9e01",
+       "leftValue": "={{ $json.id }}",
+       "rightValue": "",
+       "operator": {
+        "type": "string",
+        "operation": "notEmpty",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  }
+ },
+ {
+  "type": "addNode",
+  "node": {
+   "name": "HubSpot: email totals",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1100,
+    240
+   ],
+   "credentials": {
+    "hubspotApi": {
+     "id": "sVf2mkwjVlflhBbV",
+     "name": "Fairbank Webtool"
+    }
+   },
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "https://api.hubapi.com/crm/v3/objects/emails/search",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "hubspotApi",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'associations.contact', operator: 'EQ', value: $json.id }] }], properties: ['hs_object_id'], limit: 1 }) }}",
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 4,
+       "batchInterval": 1100
+      }
+     },
+     "timeout": 30000
+    }
+   }
+  }
+ },
+ {
+  "type": "addNode",
+  "node": {
+   "name": "patch pages",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1300,
+    320
+   ],
+   "parameters": {
+    "mode": "runOnceForAllItems",
+    "language": "javaScript",
+    "jsCode": "// Exact email totals for the contacts whose inline list was cut short, then\n// the pages again for the upsert. A failed total keeps the inline count.\nconst ids = $('paged ids').all().map((i) => i.json.id);\nconst totals = {};\n$input.all().forEach((it, i) => {\n  const t = it.json && it.json.total;\n  if (ids[i] && typeof t === 'number') totals[ids[i]] = t;\n});\nreturn $('to pages').all().map((p) => {\n  const j = p.json;\n  const results = j.results.map((r) => (totals[r.id] != null && totals[r.id] > r.email_count ? { ...r, email_count: totals[r.id] } : r));\n  return { ...j, \"results\": results, \"patched\": Object.keys(totals).length };\n});\n"
+   }
+  }
+ },
+ {
+  "type": "setNodePosition",
+  "nodeName": "upsert hs_contacts",
+  "position": [
+   1500,
+   120
+  ]
+ },
+ {
+  "type": "setNodePosition",
+  "nodeName": "mark archived and check",
+  "position": [
+   1720,
+   120
+  ]
+ },
+ {
+  "type": "addConnection",
+  "source": "to pages",
+  "target": "paged ids"
+ },
+ {
+  "type": "addConnection",
+  "source": "paged ids",
+  "target": "any paged?"
+ },
+ {
+  "type": "addConnection",
+  "source": "any paged?",
+  "sourceIndex": 0,
+  "target": "HubSpot: email totals"
+ },
+ {
+  "type": "addConnection",
+  "source": "any paged?",
+  "sourceIndex": 1,
+  "target": "patch pages"
+ },
+ {
+  "type": "addConnection",
+  "source": "HubSpot: email totals",
+  "target": "patch pages"
+ },
+ {
+  "type": "addConnection",
+  "source": "patch pages",
+  "target": "upsert hs_contacts"
+ }
+]
