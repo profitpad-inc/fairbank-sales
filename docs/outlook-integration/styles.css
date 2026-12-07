@@ -62,8 +62,9 @@ html[data-theme="light"] .fairbank-outlook-module {
 .fairbank-outlook-module .fom-ghost-btn svg { width: 15px; height: 15px; flex: none; }
 .fairbank-outlook-module .fom-ghost-btn.spinning svg { animation: fbi-spin 0.8s linear infinite; }
 /* Only the open tab's Refresh / Reload (setTab() sets data-tab). */
-.fairbank-outlook-module .fom-main[data-tab="settings"] .fom-refresh-dashboard,
-.fairbank-outlook-module .fom-main[data-tab="dashboard"] .fom-refresh-settings { display: none; }
+.fairbank-outlook-module .fom-main:not([data-tab="dashboard"]) .fom-refresh-dashboard,
+.fairbank-outlook-module .fom-main:not([data-tab="emails"]) .fom-refresh-emails,
+.fairbank-outlook-module .fom-main:not([data-tab="settings"]) .fom-refresh-settings { display: none; }
 
 .fairbank-outlook-module .fom-dirty-dot {
   display: none;
@@ -672,6 +673,106 @@ html .fairbank-outlook-module .fom-note code {
 .fairbank-outlook-module .fom-chart-table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* ── Emails tab (2026-12-07) ── */
+.fairbank-outlook-module .fom-emails-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 14px 20px 12px;
+}
+.fairbank-outlook-module .fom-emails-tools .fom-search-wrap { flex: 1 1 260px; }
+.fairbank-outlook-module .fom-emails-tools .fom-select-wrap select { max-width: 260px; }
+
+.fairbank-outlook-module .fom-emails-table {
+  overflow-x: auto;
+  min-height: 60px;
+}
+.fairbank-outlook-module .fom-emails-table > .fom-loading,
+.fairbank-outlook-module .fom-emails-empty {
+  display: block;
+  padding: 18px 20px;
+  color: var(--muted);
+}
+.fairbank-outlook-module .fom-emails-table.busy table { opacity: .5; }
+
+.fairbank-outlook-module .fom-emails-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.fairbank-outlook-module .fom-emails-table th {
+  padding: 8px 12px;
+  text-align: left;
+  font-family: 'Lexend Deca', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.fairbank-outlook-module .fom-emails-table td {
+  padding: 8px 12px;
+  color: var(--off-white);
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.fairbank-outlook-module .fom-email-row { cursor: pointer; }
+.fairbank-outlook-module .fom-email-row:nth-child(4n+3) { background: var(--row-even); }
+.fairbank-outlook-module .fom-email-row:hover { background: var(--row-hover); }
+.fairbank-outlook-module .fom-email-row td.fom-nowrap { white-space: nowrap; }
+.fairbank-outlook-module .fom-email-subject {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--white);
+}
+.fairbank-outlook-module .fom-email-addr {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fairbank-outlook-module .fom-email-dir {
+  display: inline-block;
+  font-family: 'Lexend Deca', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+}
+.fairbank-outlook-module .fom-email-dir.out { color: var(--gold); }
+.fairbank-outlook-module .fom-email-dir.in  { color: var(--muted); }
+.fairbank-outlook-module .fom-email-more { color: var(--muted); font-size: 13px; }
+
+.fairbank-outlook-module .fom-email-detail { display: none; }
+.fairbank-outlook-module .fom-email-detail.open { display: table-row; }
+.fairbank-outlook-module .fom-email-detail td { background: var(--surface-head); }
+.fairbank-outlook-module .fom-email-detail dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 4px 0;
+}
+.fairbank-outlook-module .fom-email-detail dt {
+  font-family: 'Lexend Deca', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.fairbank-outlook-module .fom-email-detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fairbank-outlook-module .fom-emails-foot {
+  display: flex;
+  justify-content: center;
+  padding-top: 14px;
 }
 
 /* ── Inputs ── */
@@ -1284,6 +1385,11 @@ html .fairbank-outlook-module .fom-note code {
   .fairbank-outlook-module .fom-add-row.fom-users-grid { grid-template-columns: 1fr; }
   .fairbank-outlook-module .fom-rollup                 { flex-direction: column; align-items: flex-start; }
   .fairbank-outlook-module .fom-list-tools             { flex-direction: column; align-items: stretch; }
+  .fairbank-outlook-module .fom-emails-tools           { flex-direction: column; align-items: stretch; margin: 12px; }
+  .fairbank-outlook-module .fom-emails-tools .fom-search-wrap { flex: none; }
+  .fairbank-outlook-module .fom-emails-tools .fom-select-wrap { display: flex; }
+  .fairbank-outlook-module .fom-emails-tools .fom-select-wrap > span { width: 72px; flex: none; }
+  .fairbank-outlook-module .fom-emails-tools .fom-select-wrap select { flex: 1; max-width: none; min-width: 0; }
   .fairbank-outlook-module .fom-add-inline             { flex-direction: column; }
 
   .fairbank-outlook-module .fom-savebar { flex-direction: column; align-items: stretch; }

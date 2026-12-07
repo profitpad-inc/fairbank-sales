@@ -111,6 +111,7 @@
     });
     $('fom-savebar').classList.toggle('show', name === 'settings' && isDirty());
     if (name === 'settings') updateChipCards();
+    if (name === 'emails' && !emailsLoaded) loadEmails(false);
     try { history.replaceState(null, '', '#' + name); } catch (_) {}
   }
 
@@ -403,6 +404,221 @@
   $('fom-info-refresh').addEventListener('click', loadInfo);
 
 
+  // ── Emails tab (2026-12-07, on request: "another tab for just the list of
+  // all emails logged. should be able to search by keyword or email address,
+  // filter by owner, filter by customer") ─────────────────────────
+  // Every ms_emails row, newest first, 100 at a time. Search, owner and
+  // customer run on the server (outlook-dash?request=emails): q, owner (the
+  // mailbox's email), customer (a domain from the response's customers list),
+  // limit, offset. Customers are matched by email domain (hs_customers.domain),
+  // so only companies with a domain in HubSpot can be picked. The three
+  // filters live in the URL (?q=, ?owner=, ?customer=) like the dashboard's.
+  var EMAILS_PAGE = 100;
+  var emailsState = { q: '', owner: '', customer: '' };
+  var emailsRows = [];
+  var emailsTotal = 0;
+  var emailsCustomers = null;   // [{ domain, name, hs_id, e_customer_id, records }]
+  var emailsSeq = 0;            // drops answers to requests that were superseded
+  var emailsLoaded = false;
+  var emailsSearchTimer = null;
+
+  function fmtEmailDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) +
+      ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function splitAddrs(s) {
+    return String(s || '').split(',').map(function (a) { return a.trim(); }).filter(Boolean);
+  }
+
+  // The synced user behind a mailbox: name from HubSpot users, else the
+  // Eclipse user ID from Users to Sync, else the mailbox itself.
+  function ownerLabel(mailbox) {
+    var email = String(mailbox || '').toLowerCase();
+    var synced = saved ? saved.users_to_sync.users.filter(function (u) {
+      return String(u.email || '').toLowerCase() === email;
+    })[0] : null;
+    var h = hsUserFor(synced || { email: email });
+    if (h && h.name) return h.name;
+    if (synced && synced.e_user_id) return synced.e_user_id;
+    return email;
+  }
+
+  function renderOwnerOptions() {
+    var sel = $('fom-emails-owner');
+    var emails = saved ? saved.users_to_sync.users.map(function (u) { return String(u.email || '').toLowerCase(); }) : [];
+    if (emailsState.owner && emails.indexOf(emailsState.owner) === -1) emails.push(emailsState.owner);
+    var opts = emails.filter(Boolean).map(function (e) { return { value: e, label: ownerLabel(e) }; });
+    opts.sort(function (a, b) { return a.label.localeCompare(b.label); });
+    sel.innerHTML = '<option value="">All owners</option>' + opts.map(function (o) {
+      return '<option value="' + escHtml(o.value) + '">' + escHtml(o.label === o.value ? o.label : o.label + ' (' + o.value + ')') + '</option>';
+    }).join('');
+    sel.value = emailsState.owner;
+  }
+
+  function renderCustomerOptions() {
+    var sel = $('fom-emails-customer');
+    var list = (emailsCustomers || []).slice();
+    if (emailsState.customer && !list.some(function (c) { return c.domain === emailsState.customer; })) {
+      list.push({ domain: emailsState.customer, name: emailsState.customer });
+    }
+    sel.innerHTML = '<option value="">All customers</option>' + list.map(function (c) {
+      return '<option value="' + escHtml(c.domain) + '">' + escHtml(c.name + ' · ' + c.domain) + '</option>';
+    }).join('');
+    sel.value = emailsState.customer;
+  }
+
+  function customersHtml(list) {
+    if (!list || !list.length) return '<span class="fom-muted">--</span>';
+    var first = escHtml(list[0].name);
+    var more = list.length > 1 ? ' <span class="fom-email-more">+' + (list.length - 1) + '</span>' : '';
+    var title = escHtml(list.map(function (c) { return c.name + ' (' + c.domain + ')'; }).join('\n'));
+    return '<span title="' + title + '">' + first + '</span>' + more;
+  }
+
+  function addrListHtml(s) {
+    var list = splitAddrs(s);
+    return list.length ? escHtml(list.join(', ')) : '<span class="fom-muted">--</span>';
+  }
+
+  function emailRowHtml(e, i) {
+    var out = e.direction === 'outgoing';
+    var to = splitAddrs(e.to_emails).concat(splitAddrs(e.cc_emails));
+    var toText = to.length ? to[0] + (to.length > 1 ? ' +' + (to.length - 1) : '') : '';
+    var detail =
+      '<dl>' +
+        '<dt>Subject</dt><dd>' + (e.subject ? escHtml(e.subject) : '<span class="fom-muted">(no subject)</span>') + '</dd>' +
+        '<dt>Mailbox</dt><dd>' + escHtml(ownerLabel(e.mailbox_email)) + ' (' + escHtml(e.mailbox_email || '') + ')</dd>' +
+        '<dt>From</dt><dd>' + addrListHtml(e.from_email) + '</dd>' +
+        '<dt>To</dt><dd>' + addrListHtml(e.to_emails) + '</dd>' +
+        '<dt>Cc</dt><dd>' + addrListHtml(e.cc_emails) + '</dd>' +
+        '<dt>Bcc</dt><dd>' + addrListHtml(e.bcc_emails) + '</dd>' +
+        '<dt>Customers</dt><dd>' + ((e.customers || []).length
+          ? e.customers.map(function (c) { return escHtml(c.name) + ' <span class="fom-muted">(' + escHtml(c.domain) + ')</span>'; }).join('<br>')
+          : '<span class="fom-muted">No customer matched by domain</span>') + '</dd>' +
+      '</dl>';
+    return '<tr class="fom-email-row" data-i="' + i + '" aria-expanded="false">' +
+        '<td class="fom-nowrap">' + escHtml(fmtEmailDate(e.at)) + '</td>' +
+        '<td class="fom-nowrap">' + escHtml(ownerLabel(e.mailbox_email)) + '</td>' +
+        '<td class="fom-nowrap"><span class="fom-email-dir ' + (out ? 'out' : 'in') + '">' + (out ? 'Sent' : 'Received') + '</span></td>' +
+        '<td><div class="fom-email-subject" title="' + escHtml(e.subject || '') + '">' + (e.subject ? escHtml(e.subject) : '<span class="fom-muted">(no subject)</span>') + '</div></td>' +
+        '<td><div class="fom-email-addr" title="' + escHtml(e.from_email || '') + '">' + escHtml(e.from_email || '') + '</div></td>' +
+        '<td><div class="fom-email-addr" title="' + escHtml(to.join(', ')) + '">' + escHtml(toText) + '</div></td>' +
+        '<td class="fom-nowrap">' + customersHtml(e.customers) + '</td>' +
+      '</tr>' +
+      '<tr class="fom-email-detail" data-detail="' + i + '"><td colspan="7">' + detail + '</td></tr>';
+  }
+
+  function renderEmails() {
+    var box = $('fom-emails-table');
+    box.classList.remove('busy');
+    if (!emailsRows.length) {
+      box.innerHTML = '<span class="fom-emails-empty">No emails match.</span>';
+    } else {
+      box.innerHTML = '<table><thead><tr>' +
+          '<th>Date</th><th>Owner</th><th></th><th>Subject</th><th>From</th><th>To / Cc</th><th>Customer</th>' +
+        '</tr></thead><tbody>' + emailsRows.map(emailRowHtml).join('') + '</tbody></table>';
+    }
+    $('fom-emails-meta').textContent = emailsRows.length
+      ? 'Showing ' + fmtNum(emailsRows.length) + ' of ' + fmtNum(emailsTotal)
+      : (emailsTotal ? '' : '0 emails');
+    $('fom-emails-more').hidden = emailsRows.length >= emailsTotal;
+    $('fom-emails-clear').hidden = !(emailsState.q || emailsState.owner || emailsState.customer);
+  }
+
+  // append: the next page (Load more); otherwise a fresh first page.
+  function loadEmails(append) {
+    var seq = ++emailsSeq;
+    var btn = $('fom-emails-refresh');
+    var more = $('fom-emails-more');
+    btn.disabled = true;
+    btn.classList.add('spinning');
+    more.disabled = true;
+    showStateError('fom-emails-error', '');
+    if (!append) {
+      if (emailsRows.length) $('fom-emails-table').classList.add('busy');
+      else $('fom-emails-table').innerHTML = '<span class="fom-loading"><span class="dd-spinner"></span>Loading…</span>';
+    }
+
+    var url = new URL(WEBHOOK_URL);
+    url.searchParams.set('request', 'emails');
+    url.searchParams.set('q', emailsState.q);
+    url.searchParams.set('owner', emailsState.owner);
+    url.searchParams.set('customer', emailsState.customer);
+    url.searchParams.set('limit', String(EMAILS_PAGE));
+    url.searchParams.set('offset', String(append ? emailsRows.length : 0));
+
+    fetch(url.toString())
+      .then(function (res) {
+        if (!res.ok) throw new Error('server returned ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        if (seq !== emailsSeq) return;
+        var r = (data && data.result) || data || {};
+        var rows = Array.isArray(r.emails) ? r.emails : [];
+        emailsRows = append ? emailsRows.concat(rows) : rows;
+        emailsTotal = Number(r.total) || 0;
+        if (Array.isArray(r.customers)) {
+          emailsCustomers = r.customers;
+          renderCustomerOptions();
+        }
+        emailsLoaded = true;
+        renderEmails();
+      })
+      .catch(function (err) {
+        if (seq !== emailsSeq) return;
+        $('fom-emails-table').classList.remove('busy');
+        if (!emailsRows.length) $('fom-emails-table').innerHTML = '';
+        showStateError('fom-emails-error', 'Could not load emails: ' + err.message);
+      })
+      .finally(function () {
+        if (seq !== emailsSeq) return;
+        btn.disabled = false;
+        btn.classList.remove('spinning');
+        more.disabled = false;
+      });
+  }
+
+  function setEmailsFilter(key, value) {
+    emailsState[key] = value;
+    setUrlParam(key, value || null);
+    loadEmails(false);
+  }
+
+  $('fom-emails-search').addEventListener('input', function () {
+    var v = this.value.trim();
+    clearTimeout(emailsSearchTimer);
+    emailsSearchTimer = setTimeout(function () {
+      if (v !== emailsState.q) setEmailsFilter('q', v);
+    }, 350);
+  });
+  $('fom-emails-owner').addEventListener('change', function () { setEmailsFilter('owner', this.value); });
+  $('fom-emails-customer').addEventListener('change', function () { setEmailsFilter('customer', this.value); });
+  $('fom-emails-clear').addEventListener('click', function () {
+    clearTimeout(emailsSearchTimer);
+    emailsState = { q: '', owner: '', customer: '' };
+    ['q', 'owner', 'customer'].forEach(function (k) { setUrlParam(k, null); });
+    $('fom-emails-search').value = '';
+    $('fom-emails-owner').value = '';
+    $('fom-emails-customer').value = '';
+    loadEmails(false);
+  });
+  $('fom-emails-more').addEventListener('click', function () { loadEmails(true); });
+  $('fom-emails-refresh').addEventListener('click', function () { loadEmails(false); });
+  $('fom-emails-table').addEventListener('click', function (ev) {
+    var row = ev.target.closest('.fom-email-row');
+    if (!row) return;
+    var detail = this.querySelector('[data-detail="' + row.dataset.i + '"]');
+    var open = !detail.classList.contains('open');
+    detail.classList.toggle('open', open);
+    row.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+
+
   // ── Settings state ───────────────────────────────────────────
   var saved = null;   // last state confirmed by the server
   var draft = null;   // working copy the user is editing
@@ -559,6 +775,9 @@
           };
         }).filter(function (h) { return h.hs_user_id; });
         if (draft) renderUsers(); else refreshPicker();
+        // Owner names on the Emails tab come from HubSpot users
+        renderOwnerOptions();
+        if (emailsRows.length) renderEmails();
       })
       .catch(function (err) {
         hsUsersFailed = true;
@@ -1002,6 +1221,9 @@
         draft = clone(saved);
         $('fom-settings-body').classList.add('show');
         renderSettings();
+        // The Emails tab's owner list is Users to Sync
+        renderOwnerOptions();
+        if (emailsRows.length) renderEmails();
       })
       .catch(function (err) {
         showStateError('fom-settings-error', 'Could not load settings: ' + err.message);
@@ -1079,9 +1301,15 @@
     }
     return;
   }
-  setTab(location.hash === '#dashboard' ? 'dashboard' : 'settings');
-  // ?sort= / ?view= from a refresh (setUrlParam)
+  // ?sort= / ?view= / ?q= / ?owner= / ?customer= from a refresh (setUrlParam)
   var startParams = new URLSearchParams(location.search);
+  emailsState.q = (startParams.get('q') || '').trim();
+  emailsState.owner = (startParams.get('owner') || '').trim().toLowerCase();
+  emailsState.customer = (startParams.get('customer') || '').trim().toLowerCase();
+  $('fom-emails-search').value = emailsState.q;
+  renderOwnerOptions();
+  renderCustomerOptions();
+  setTab(location.hash === '#dashboard' ? 'dashboard' : location.hash === '#emails' ? 'emails' : 'settings');
   var startSort = startParams.get('sort');
   if (startSort && CHART_SORTS[startSort] && $('fom-chart-sort').querySelector('option[value="' + startSort + '"]')) {
     chartSort = startSort;

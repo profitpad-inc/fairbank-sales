@@ -44,9 +44,16 @@
       <div class="fop-switch fom-switch">
         <div class="fop-tabs" role="tablist">
           <button type="button" class="fop-tab fom-nav-btn" role="tab" data-tab="dashboard" aria-selected="false">Dashboard</button>
+          <button type="button" class="fop-tab fom-nav-btn" role="tab" data-tab="emails" aria-selected="false">Emails</button>
           <button type="button" class="fop-tab fom-nav-btn fop-tab--active active" role="tab" data-tab="settings" aria-selected="true">Settings<span class="fom-dirty-dot" id="fom-dirty-dot" title="Unsaved changes"></span></button>
         </div>
         <div class="fop-switch__end fop-row">
+          <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fom-ghost-btn fom-refresh-emails" id="fom-emails-refresh">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M16 10a6 6 0 1 1-1.76-4.24M16 3.5v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Refresh</span>
+          </button>
           <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fom-ghost-btn fom-refresh-dashboard" id="fom-info-refresh">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M16 10a6 6 0 1 1-1.76-4.24M16 3.5v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -121,6 +128,57 @@
           </button>
           <div class="fom-collapse" id="fom-raw-collapse">
             <pre class="fom-code" id="fom-info-code"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Emails tab (2026-12-07): every email the sync logged (ms_emails),
+           newest first. Search, owner and customer filters run on the server
+           (outlook-dash?request=emails). ── -->
+      <div class="fom-panel" id="fom-panel-emails" role="tabpanel">
+        <div class="state-box" id="fom-emails-error">
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+            <circle cx="10" cy="10" r="9" stroke="currentColor" stroke-width="2"/>
+            <path d="M10 6v4M10 14h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span class="state-msg"></span>
+        </div>
+
+        <div class="fom-card fom-emails-card">
+          <div class="fom-card-head">
+            <span>Logged Emails</span>
+            <span class="fom-card-meta" id="fom-emails-meta"></span>
+          </div>
+
+          <div class="fom-emails-tools">
+            <div class="fom-search-wrap">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="2"/>
+                <path d="M13 13L17 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <input type="search" id="fom-emails-search" placeholder="Search subject, email address or customer" autocomplete="off" />
+            </div>
+            <label class="fom-select-wrap">
+              <span>Owner</span>
+              <select id="fom-emails-owner">
+                <option value="">All owners</option>
+              </select>
+            </label>
+            <label class="fom-select-wrap">
+              <span>Customer</span>
+              <select id="fom-emails-customer">
+                <option value="">All customers</option>
+              </select>
+            </label>
+            <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fom-ghost-btn" id="fom-emails-clear" hidden>Clear</button>
+          </div>
+
+          <div class="fom-emails-table" id="fom-emails-table">
+            <span class="fom-loading"><span class="dd-spinner"></span>Loading…</span>
+          </div>
+
+          <div class="fom-emails-foot">
+            <button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fom-ghost-btn" id="fom-emails-more" hidden>Load more</button>
           </div>
         </div>
       </div>

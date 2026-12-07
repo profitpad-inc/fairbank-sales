@@ -3197,6 +3197,15 @@ body.fop-frame-modal .fdl-drawer__x::after {
 .fdd-opt--sel { font-weight: 600; }
 .fdd-opt[aria-disabled="true"] { opacity: .5; cursor: default; }
 .fdd-opt svg { flex: none; color: var(--gold); }
+/* Multi-pick lists (select[data-multi]): a tick box left of each label. */
+.fdd-opt--multi { justify-content: flex-start; }
+.fdd-opt--multi.fdd-opt--sel { font-weight: inherit; }
+.fdd-box {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px;
+  border: 1.5px solid var(--border); border-radius: 4px;
+}
+.fdd-opt--multi.fdd-opt--sel .fdd-box { border-color: var(--gold); background: var(--gold); }
+.fdd-opt--multi.fdd-opt--sel .fdd-box svg { color: var(--on-gold); width: 12px; height: 12px; }
 /* An optgroup's header: a full-width rule above it and a little air, so a
    second group reads as a new section (2026-11-26, on request: "make this
    visual break more obvious"). The first header, at the top, has no rule. */
@@ -3388,6 +3397,54 @@ select.fop-input.fbz-min { width: auto; height: 34px; padding-top: 0; padding-bo
 .fbz-point button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
 .fbz-point button:hover { color: var(--text); background: var(--row-hover); }
 .fbz-point button svg { width: 13px; height: 13px; }
+/* Departure time / traffic (2026-12-07): toolbar height like the owner
+   picker, gold once a time is set; its popup drops under it. */
+.fbz-time { position: relative; }
+.fbz-time__btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-head);
+  color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.fbz-time__btn:hover { color: var(--text); }
+.fbz-time__btn svg { width: 15px; height: 15px; }
+.fbz-time__btn--on { border-color: var(--gold); color: var(--text); }
+.fbz-time__pop {
+  position: absolute; z-index: 60; top: calc(100% + 4px); left: 0; width: 300px; padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 14px 40px var(--shadow);
+}
+.fbz-time__pop[hidden] { display: none; }
+.fbz-time__opt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.fbz-time__opt input { accent-color: var(--gold); }
+input.fop-input.fbz-time__at { height: 34px; margin-left: 24px; width: calc(100% - 24px); font-size: 13px; color-scheme: dark; }
+[data-theme="light"] input.fop-input.fbz-time__at { color-scheme: light; }
+.fbz-time__note { font-size: 12px; line-height: 1.35; }
+.fbz-time__btns { display: flex; justify-content: flex-end; gap: 8px; }
+/* Search box: Customers / Addresses headings and the "on the drive" tag (2026-12-07). */
+.fbz-ac__head { padding: 6px 12px 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.fbz-ac__tag { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: rgba(200, 150, 42, .18); color: var(--gold-lt); font-size: 11px; }
+/* The list's start, end and via rows and its drag handles (2026-12-07). */
+.fbz-grid .fbz-grip { width: 1px; padding-left: 6px; padding-right: 0; }
+.fbz-grip__h { display: grid; place-items: center; width: 18px; height: 24px; color: var(--muted); cursor: grab; opacity: .55; }
+.fbz-grip__h svg { width: 16px; height: 16px; }
+.fbz-grid tbody tr:hover .fbz-grip__h { opacity: 1; }
+.fbz-grid tr.fbz-off td.fbz-grip { opacity: 1; }
+.fbz-grid tr.fbz-dragging td { opacity: .35; }
+.fbz-grid tr.fbz-drop--before td { box-shadow: inset 0 2px 0 var(--gold); }
+.fbz-grid tr.fbz-drop--after td { box-shadow: inset 0 -2px 0 var(--gold); }
+.fbz-grid tr.fbz-ptrow td { background: rgba(14, 34, 69, .35); }
+[data-theme="light"] .fbz-grid tr.fbz-ptrow td { background: rgba(14, 34, 69, .06); }
+.fbz-ptbadge {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; box-sizing: border-box;
+  border: 2px solid #c8962a; border-radius: 11px; background: #0e2245; color: #e0aa38;
+  font: 700 12px/1 "Barlow Condensed", Barlow, sans-serif;
+}
+.fbz-ptcell { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 500px; }
+.fbz-ptname { color: var(--gold-lt); font-weight: 600; flex: none; }
+.fbz-ptrm { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; vertical-align: middle; }
+.fbz-ptrm:hover { color: var(--text); background: var(--row-hover); }
+.fbz-ptrm svg { width: 13px; height: 13px; }
+.fbz-none { padding: 20px 12px; }
 /* The list on the left, the map on the right (2026-12-03, on request). The
    markup order is map, handle, list, so `order` places them. */
 .fbz-body { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(240px, var(--fbz-split, 42%)); gap: 0; align-items: start; }

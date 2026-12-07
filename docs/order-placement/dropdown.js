@@ -19,6 +19,14 @@
    Delegated on document, so selects drawn later (innerHTML renders) need no
    setup. Leave one native with data-native-select; multiple / size > 1
    selects are left alone. FbDropdown.open(select) opens one from code.
+
+   Multi-pick (select[data-multi], 2026-12-06, Sales Blitz owners): the
+   select's one selected option is a hidden face (data-face) that shows a
+   summary; the other options are ticked by data-on="1". A pick toggles the
+   tick and keeps the list open; an option with data-multi-all is "none of
+   them" (ticking it clears the rest, and it is ticked again when nothing
+   else is). Closing the list fires one change event when anything changed,
+   and the page reads the ticks off the options.
    Styled by the "Dropdowns" block in order-placement/styles.css (.fdd-*). */
 (function () {
   "use strict";
@@ -50,12 +58,15 @@
   // data-list-label (2026-11-27): the text in the open list and for search
   // when the closed face should show something shorter (the phone country
   // picker: a flag closed, "🇨🇦 Canada +1" in the list, as in the CRM).
+  function isMulti(select) { return select.hasAttribute("data-multi"); }
+  function isOn(o) { return o.getAttribute("data-on") === "1"; }
+
   function labelOf(o) { return (o.getAttribute("data-list-label") || o.label || o.textContent || "").trim(); }
 
   // rows: { o: option } or { group: "label" } (optgroup headers, hidden while searching)
   function rowsFor(select, q) {
     var rows = [];
-    var all = Array.prototype.slice.call(select.options);
+    var all = Array.prototype.slice.call(select.options).filter(function (o) { return !o.hasAttribute("data-face"); });
     if (q) {
       var exact = all.filter(function (o) { return o.value.toLowerCase() === q; });
       var rest = all.filter(function (o) { return exact.indexOf(o) < 0 && labelOf(o).toLowerCase().indexOf(q) >= 0; });
@@ -66,7 +77,7 @@
     // view without scrolling. Not for the blank choice or All / My / No
     // owner, which are already at the top. The <select> itself is untouched.
     var pickedOpt = select.options[select.selectedIndex];
-    if (select.classList.contains("fcu-owner") && pickedOpt && ["", "all", "mine", "none"].indexOf(pickedOpt.value) === -1) {
+    if (!isMulti(select) && select.classList.contains("fcu-owner") && pickedOpt && ["", "all", "mine", "none"].indexOf(pickedOpt.value) === -1) {
       all.splice(all.indexOf(pickedOpt), 1);
       all.unshift(pickedOpt);
     }
@@ -89,10 +100,11 @@
     var html = rows.map(function (r) {
       if (!r.o) return '<div class="fdd-group" role="presentation">' + esc(r.group) + "</div>";
       i++;
-      var o = r.o, sel = o.selected && o.value === cur.select.value;
-      return '<div class="fdd-opt' + (i === cur.active ? " fdd-opt--active" : "") + (sel ? " fdd-opt--sel" : "") + '" role="option" data-i="' + i + '"' +
+      var o = r.o, sel = isMulti(cur.select) ? isOn(o) : o.selected && o.value === cur.select.value;
+      return '<div class="fdd-opt' + (isMulti(cur.select) ? " fdd-opt--multi" : "") + (i === cur.active ? " fdd-opt--active" : "") + (sel ? " fdd-opt--sel" : "") + '" role="option" data-i="' + i + '"' +
         ' aria-selected="' + sel + '"' + (o.disabled ? ' aria-disabled="true"' : "") + ">" +
-        "<span>" + (esc(labelOf(o)) || "&nbsp;") + "</span>" + (sel ? CHECK : "") + "</div>";
+        (isMulti(cur.select) ? '<i class="fdd-box" aria-hidden="true">' + (sel ? CHECK : "") + "</i>" : "") +
+        "<span>" + (esc(labelOf(o)) || "&nbsp;") + "</span>" + (sel && !isMulti(cur.select) ? CHECK : "") + "</div>";
     }).join("");
     if (!cur.shown.length) html += '<div class="fdd-none">No matches</div>';
     cur.options.innerHTML = html;
@@ -146,11 +158,11 @@
     document.body.appendChild(pop);
     cur = {
       select: select, pop: pop, search: pop.querySelector(".fdd-search"), options: pop.querySelector(".fdd-options"),
-      shown: [], active: Math.max(0, select.selectedIndex), searchable: searchable, openedAt: Date.now()
+      shown: [], active: Math.max(0, select.selectedIndex), searchable: searchable, openedAt: Date.now(), dirty: false
     };
     draw();
     // the picked option's place among the shown ones (optgroup headers are not options)
-    cur.active = Math.max(0, cur.shown.indexOf(select.options[select.selectedIndex]));
+    cur.active = isMulti(select) ? 0 : Math.max(0, cur.shown.indexOf(select.options[select.selectedIndex]));
     draw();
     place();
     select.classList.add("fdd-open");
@@ -189,11 +201,30 @@
     c.select.classList.remove("fdd-open");
     c.select.setAttribute("aria-expanded", "false");
     if (refocus) focusSel(c.select);
+    if (c.dirty && c.select.isConnected) {
+      c.select.dispatchEvent(new Event("input", { bubbles: true }));
+      c.select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
   }
 
   function pick(o) {
     if (!cur || !o || o.disabled) return;
     var select = cur.select;
+    if (isMulti(select)) {
+      var opts = Array.prototype.slice.call(select.options).filter(function (x) { return !x.hasAttribute("data-face"); });
+      var allOpt = opts.filter(function (x) { return x.hasAttribute("data-multi-all"); })[0];
+      if (o === allOpt) opts.forEach(function (x) { x.setAttribute("data-on", x === allOpt ? "1" : "0"); });
+      else {
+        o.setAttribute("data-on", isOn(o) ? "0" : "1");
+        var any = opts.some(function (x) { return x !== allOpt && isOn(x); });
+        if (allOpt) allOpt.setAttribute("data-on", any ? "0" : "1");
+      }
+      cur.dirty = true;
+      var top = cur.options.scrollTop;
+      draw();
+      cur.options.scrollTop = top;
+      return;
+    }
     close(true);
     if (o.selected && o.value === select.value) return;
     o.selected = true;

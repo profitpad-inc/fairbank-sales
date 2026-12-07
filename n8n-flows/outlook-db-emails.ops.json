@@ -1,0 +1,141 @@
+{
+  "_about": "outlook db (S8xezHAa0hqBT7M2), 2026-12-07, on request: Emails tab on the Outlook Sync page. Adds Switch rule 'emails' (output 2) -> emails_query (Postgres, query = outlook-db-emails.sql) -> emails_response. Before: active 0369589e-dadd-4e4d-8660-33a9d6aa8c48. Published 2026-12-07 on request: active 85da57a3-105a-41c6-9859-a2a68f576b05.",
+  "workflowId": "S8xezHAa0hqBT7M2",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Switch",
+      "path": "/rules",
+      "value": {
+        "values": [
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "strict",
+                "version": 3
+              },
+              "conditions": [
+                {
+                  "id": "ac8ff865-3f4b-4688-ac6e-490b16de69cc",
+                  "leftValue": "={{ $json.query.request }}",
+                  "rightValue": "settings",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals",
+                    "name": "filter.operator.equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            },
+            "renameOutput": true,
+            "outputKey": "settings"
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "strict",
+                "version": 3
+              },
+              "conditions": [
+                {
+                  "leftValue": "={{ $json.query.request }}",
+                  "rightValue": "info",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  },
+                  "id": "9cee7baa-c09d-4176-bf5e-d6b0ac80aa93"
+                }
+              ],
+              "combinator": "and"
+            },
+            "renameOutput": true,
+            "outputKey": "info"
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "strict",
+                "version": 3
+              },
+              "conditions": [
+                {
+                  "id": "5b7f1a8e-2c4d-4e0a-9f3b-7e1d2c6a9b40",
+                  "leftValue": "={{ $json.query.request }}",
+                  "rightValue": "emails",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            },
+            "renameOutput": true,
+            "outputKey": "emails"
+          }
+        ]
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "emails_query",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.7,
+        "position": [
+          464,
+          -48
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "-- Emails tab (Outlook Sync, 2026-12-07): one page of ms_emails, newest first.\n-- Customers are matched by email domain: an outside address whose domain is\n-- an HubSpot company's domain (hs_customers.domain). Companies that share a\n-- domain (a chain's branches) are one customer here, named by its bill-to,\n-- else its record with an Eclipse id, else its shortest name.\n-- $1 q: keyword or address, anywhere in subject / from / to / cc / bcc, or a\n--       customer name (emails with that customer's domain)\n-- $2 owner: mailbox email\n-- $3 customer: domain, from the customers list this query returns\n-- $4 limit (1 to 500, default 100), $5 offset\nWITH params AS MATERIALIZED (\n  SELECT\n    lower(trim(coalesce($1::text, ''))) AS q,\n    lower(trim(coalesce($2::text, ''))) AS owner,\n    lower(trim(coalesce($3::text, ''))) AS customer,\n    least(greatest(coalesce(NULLIF(regexp_replace(coalesce($4::text, ''), '\\D', '', 'g'), '')::int, 100), 1), 500) AS lim,\n    coalesce(NULLIF(regexp_replace(coalesce($5::text, ''), '\\D', '', 'g'), '')::int, 0) AS off\n),\n-- Domains that say nothing about the customer: our own and free mail.\nskip_domains(d) AS (\n  VALUES ('fairbankequipment.com'), ('bigwsales.com'),\n    ('gmail.com'), ('yahoo.com'), ('hotmail.com'), ('outlook.com'), ('live.com'), ('msn.com'),\n    ('aol.com'), ('icloud.com'), ('me.com'), ('mac.com'), ('comcast.net'), ('att.net'),\n    ('sbcglobal.net'), ('verizon.net'), ('ymail.com'), ('rocketmail.com'), ('protonmail.com'),\n    ('proton.me'), ('mail.com'), ('gmx.com'), ('charter.net'), ('cox.net'), ('bellsouth.net'),\n    ('earthlink.net'), ('frontier.com'), ('windstream.net'), ('centurylink.net'), ('q.com')\n),\ncust AS (\n  SELECT * FROM (\n    SELECT hs_id, name, e_customer_id, billto_shipto_flag,\n      regexp_replace(regexp_replace(lower(trim(domain)), '^(https?://)?(www\\.)?', ''), '[/:?#].*$', '') AS d\n    FROM hs_customers\n    WHERE NULLIF(trim(domain), '') IS NOT NULL AND NOT coalesce(archived, false)\n  ) c\n  WHERE d ~ '^[a-z0-9-]+(\\.[a-z0-9-]+)+$' AND d NOT IN (SELECT d FROM skip_domains)\n),\ndoms AS MATERIALIZED (\n  SELECT DISTINCT ON (d)\n    d AS domain, coalesce(NULLIF(trim(name), ''), d) AS name, hs_id, e_customer_id,\n    count(*) OVER (PARTITION BY d) AS records\n  FROM cust\n  ORDER BY d, (coalesce(billto_shipto_flag, '') LIKE 'bill_to%') DESC, (e_customer_id IS NOT NULL) DESC,\n    length(coalesce(NULLIF(trim(name), ''), d)), hs_id\n),\n-- \"@domain,\" of every customer whose name holds the keyword, worked out\n-- once (MATERIALIZED, one row joined below): left inline, Postgres redid it\n-- for every email and a search took 100 s.\nqd AS MATERIALIZED (\n  SELECT coalesce(array_agg('@' || dm.domain || ','), '{}'::text[]) AS tags\n  FROM doms dm, params p\n  WHERE p.q <> '' AND strpos(lower(dm.name), p.q) > 0\n),\nfiltered AS (\n  SELECT e.ms_email_id, e.subject, e.direction, e.mailbox_email, e.sent_datetime, e.received_datetime,\n    e.from_email, e.to_emails, e.cc_emails, e.bcc_emails,\n    CASE WHEN e.direction = 'incoming' THEN coalesce(e.received_datetime, e.sent_datetime)\n         ELSE coalesce(e.sent_datetime, e.received_datetime) END AS at,\n    lower(concat_ws(', ', e.from_email, e.to_emails, e.cc_emails, e.bcc_emails)) || ',' AS addrs\n  FROM ms_emails e\n  CROSS JOIN params p\n  CROSS JOIN qd\n  WHERE (p.owner = '' OR lower(e.mailbox_email) = p.owner)\n    AND (p.customer = '' OR strpos(lower(concat_ws(', ', e.from_email, e.to_emails, e.cc_emails, e.bcc_emails)) || ',', '@' || p.customer || ',') > 0)\n    AND (p.q = ''\n      OR strpos(lower(concat_ws(' | ', e.subject, e.from_email, e.to_emails, e.cc_emails, e.bcc_emails)), p.q) > 0\n      OR (cardinality(qd.tags) > 0 AND EXISTS (\n        SELECT 1 FROM unnest(qd.tags) AS tag\n        WHERE strpos(lower(concat_ws(', ', e.from_email, e.to_emails, e.cc_emails, e.bcc_emails)) || ',', tag) > 0)))\n),\npage AS (\n  SELECT * FROM filtered\n  ORDER BY at DESC NULLS LAST, ms_email_id\n  LIMIT (SELECT lim FROM params) OFFSET (SELECT off FROM params)\n),\npage_cust AS (\n  SELECT pg.ms_email_id,\n    json_agg(json_build_object('domain', dm.domain, 'name', dm.name, 'hs_id', dm.hs_id, 'e_customer_id', dm.e_customer_id) ORDER BY dm.name) AS customers\n  FROM page pg\n  JOIN LATERAL (\n    SELECT DISTINCT split_part(trim(a), '@', 2) AS d\n    FROM regexp_split_to_table(pg.addrs, '\\s*,\\s*') AS a\n    WHERE a LIKE '%@%'\n  ) x ON true\n  JOIN doms dm ON dm.domain = x.d\n  GROUP BY 1\n)\nSELECT json_build_object(\n  'total', (SELECT count(*) FROM filtered),\n  'limit', (SELECT lim FROM params),\n  'offset', (SELECT off FROM params),\n  'emails', coalesce((\n    SELECT json_agg(json_build_object(\n      'ms_email_id', pg.ms_email_id, 'subject', pg.subject, 'direction', pg.direction,\n      'mailbox_email', pg.mailbox_email, 'at', pg.at,\n      'from_email', pg.from_email, 'to_emails', pg.to_emails, 'cc_emails', pg.cc_emails, 'bcc_emails', pg.bcc_emails,\n      'customers', coalesce(pc.customers, '[]'::json)\n    ) ORDER BY pg.at DESC NULLS LAST, pg.ms_email_id)\n    FROM page pg\n    LEFT JOIN page_cust pc ON pc.ms_email_id = pg.ms_email_id\n  ), '[]'::json),\n  'customers', coalesce((\n    SELECT json_agg(json_build_object('domain', domain, 'name', name, 'hs_id', hs_id, 'e_customer_id', e_customer_id, 'records', records) ORDER BY lower(name), domain)\n    FROM doms\n  ), '[]'::json)\n) AS result;\n",
+          "options": {
+            "queryReplacement": "={{ [ $json.query.q ?? '', $json.query.owner ?? '', $json.query.customer ?? '', $json.query.limit ?? '', $json.query.offset ?? '' ] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "wiJjdZBJJ71KnbxL",
+            "name": "fairbank warehouse"
+          }
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "emails_response",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          688,
+          -48
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ $json.result }}",
+          "options": {}
+        }
+      }
+    },
+    {
+      "type": "addConnection",
+      "source": "Switch",
+      "sourceIndex": 2,
+      "target": "emails_query"
+    },
+    {
+      "type": "addConnection",
+      "source": "emails_query",
+      "target": "emails_response"
+    }
+  ]
+}

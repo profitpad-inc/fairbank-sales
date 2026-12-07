@@ -763,11 +763,12 @@
     var user = window.FB_USER || {};
     var header = initHeader(root, user);
     var feedback = feedbackNote(root);
-    // HS Deal / HS Customer follow the open order and customer (every render).
+    // No HS Deal / HS Customer / Raw JSON in the sidebar (2026-12-07, on
+    // request: "they shouldn't be in the sidebar"); the rail's hdr-links
+    // slot stays empty.
     function paintHeader() {
       // The feedback note only on a new or existing order.
       feedback.show(state.view === "order");
-      header.querySelector('[data-cell="hdr-links"]').innerHTML = dealLinkHtml() + customerLinkHtml() + rawOrderLinkHtml();
       // In the Settings panel, which initHeader() moves to <body>.
       document.querySelector('[data-cell="hdr-feedback"]').href =
         feedbackUrl(user, pricingCustomerId(), state.existing && state.existing.e_sorder_id);
@@ -3143,36 +3144,6 @@
       return field("Customer P/O #", '<input class="fop-input" data-head="po" maxlength="30" value="' + esc(h.po) + '"' + lockAttr("po") + ">", cls);
     }
 
-    // Page header links (paintHeader()). The bill-to's HubSpot company
-    // (hs_id from e-order-placement/customer), on new and existing orders
-    // alike.
-    function customerLinkHtml() {
-      var bt = state.customer && state.customer.bill_to;
-      if (!bt || !bt.hs_id || !hsLinks()) return "";
-      return sideItemHtml("a", "building2", "HS Customer",
-        'href="' + HS_COMPANY + encodeURIComponent(bt.hs_id) + '" target="_blank" rel="noopener"' +
-        ' aria-label="' + esc("HS Customer: " + bt.name + " (" + bt.e_customer_id + ")") + '"');
-    }
-
-    // Existing order: the open generation's HubSpot deal (order-lookup reads
-    // every generation's deal in one Batch Read on e_sorder_id).
-    function dealLinkHtml() {
-      var id = state.existing && state.existing.hs_deal_id;
-      if (!id || !hsLinks()) return "";
-      return sideItemHtml("a", "handshake", "HS Deal",
-        'href="' + HS_DEAL + encodeURIComponent(id) + '" target="_blank" rel="noopener"' +
-        (state.existing.hs_deal_name ? ' aria-label="' + esc("HS Deal: " + state.existing.hs_deal_name) + '"' : ""));
-    }
-
-    // Existing order: the full order-lookup answer as raw JSON in a new tab
-    // (2026-12-03, on request; rawJsonOn(): BECCHR only). In the sidebar
-    // under HS Deal / HS Customer.
-    function rawOrderLinkHtml() {
-      var id = state.existing && (state.existing.e_sorder_id || state.orderId);
-      if (!id || !rawJsonOn()) return "";
-      return sideItemHtml("a", "file", "Raw JSON", rawJsonAttrs("order", id, rawShipId(state.existing)));
-    }
-
     // Escaped text with every http(s) URL turned into a link (new tab).
     // Only http:// and https:// match, so nothing else becomes clickable;
     // trailing punctuation stays outside the link.
@@ -4561,9 +4532,8 @@
     function topBtnsHtml() {
       return '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="ask-clone">Clone order</button>' +
         '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-log">Change log</button>' +
-        // Raw JSON (2026-12-03, on request; BECCHR only): here too, since the
-        // sidebar (rawOrderLinkHtml()) is hidden when the order is framed in
-        // the Orders drawer or the Customers orders panel.
+        // Raw JSON (2026-12-03, on request; BECCHR only). The only copy on
+        // the order page since the sidebar one was dropped (2026-12-07).
         (rawJsonOn() && state.existing
           ? '<a class="fop-btn fop-btn--ghost fop-btn--sm" ' + rawJsonAttrs("order", state.existing.e_sorder_id || state.orderId, rawShipId(state.existing)) +">Raw JSON" + EXT_ICON + "</a>"
           : "");
@@ -8169,6 +8139,10 @@
     // Sales Blitz map buttons (2026-12-03): fill the window, my location.
     maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
     minimize: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>',
+    // Sales Blitz departure time / traffic button, and the list's drag
+    // handle (2026-12-07).
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    gripVertical: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
     locateFixed: '<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',
   };
 
@@ -14140,7 +14114,10 @@
     var params = readParams();
     var st = {
       points: [],             // [{ lat, lng, label }]: start, via points, end
-      width: 5, owner: "all", ownerId: "", owners: [],
+      width: 5, owners: [],
+      // Owners picked (2026-12-06, on request: "allow picking multiple
+      // owners"): "mine", "none" and HubSpot owner ids; empty = All owners.
+      who: [],
       kind: "all", min: 0,
       data: null,             // the route flow's answer
       off: {},                // hs_id → true: unticked
@@ -14151,16 +14128,37 @@
       // "Show customers not along the route" (see loadExtra()): the owner's
       // other customers, added under the drive's own rows, unticked.
       extra: false, extraRaw: null, extraSig: "", extraRows: [], extraLoading: false, extraError: "", extraReq: 0,
+      // The list in the order the rep dragged it into (2026-12-07, on
+      // request): seq keys ("pt<id>" for a start, end or via point, bzKey()
+      // for a stop), or null for drive order. See sequence().
+      order: null,
+      // How the drive's times were last asked for: "opt" (Optimize, Google's
+      // order) or "keep" (the list's own order, after a drag).
+      legsMode: "",
+      // After the next drive answer, plan the stops again in this mode
+      // (2026-12-07, on request: a point added to an optimized drive
+      // re-optimizes it), and keep the ticks the rep set.
+      reopt: "", keepOff: false,
+      // Departure time for drive times with traffic (2026-12-07, on
+      // request): "" = no traffic, "now", or a local "YYYY-MM-DDTHH:MM".
+      depart: "",
     };
+    var ptSeq = 0;
+    function newPt(p) { return { lat: p.lat, lng: p.lng, label: p.label || "", id: p.id || ++ptSeq }; }
     if (params.get("all") === "1") st.all = true;
     if (params.get("off_route") === "1") st.extra = true;
+    var departIn = String(params.get("depart") || "");
+    if (departIn === "now" || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(departIn)) st.depart = departIn;
     String(params.get("pts") || "").split(";").forEach(function (s) {
       var m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(s.trim());
-      if (m && st.points.length < BZ_MAX_POINTS && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) st.points.push({ lat: +m[1], lng: +m[2], label: "" });
+      if (m && st.points.length < BZ_MAX_POINTS && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) st.points.push(newPt({ lat: +m[1], lng: +m[2] }));
     });
     if (BZ_WIDTHS.indexOf(Number(params.get("width"))) !== -1) st.width = Number(params.get("width"));
-    if (params.get("owner") === "mine") st.owner = "mine";
-    st.ownerId = params.get("owner_id") || "";
+    if (params.get("owner") === "mine") st.who.push("mine");
+    String(params.get("owner_id") || "").split(",").forEach(function (t) {
+      t = t.trim().toLowerCase();
+      if (/^(\d{1,15}|none|mine)$/.test(t) && st.who.indexOf(t) === -1) st.who.push(t);
+    });
     if (["customer", "prospect"].indexOf(params.get("kind")) !== -1) st.kind = params.get("kind");
     if (BZ_MINS.some(function (m) { return m[0] === Number(params.get("min")); })) st.min = Number(params.get("min"));
 
@@ -14179,7 +14177,7 @@
       '<div class="frp-head-end"><span class="fcu-count" data-cell="fresh"></span></div></header>' +
       '<div class="fcu-toolbar">' +
       '<div class="fop-ac fbz-addr"><label class="fcu-search">' + lucideIcon("search") +
-      '<input type="search" id="fbz-addr" placeholder="Add a start, end or via point by address" aria-label="Add a point by address" ' +
+      '<input type="search" id="fbz-addr" placeholder="Find a customer, or add a point by address" aria-label="Find a customer, or add a point by address" ' +
       'role="combobox" aria-expanded="false" aria-controls="fbz-addr-list" autocomplete="off"></label>' +
       '<div class="fop-ac__list" id="fbz-addr-list" role="listbox"></div></div>' +
       '<div class="fcu-toggle" role="group" aria-label="Miles either side of the drive">' +
@@ -14189,7 +14187,19 @@
       '<button type="button" data-kind="prospect">Prospects</button></div>' +
       '<select class="fop-input fbz-min" data-cell="min" aria-label="Minimum sales, this year or last year" title="Minimum sales, this year or last year">' +
       BZ_MINS.map(function (m) { return '<option value="' + m[0] + '">' + esc(m[1]) + "</option>"; }).join("") + "</select>" +
-      '<select class="fop-input fcu-owner fbz-who" data-cell="who" aria-label="Owner" title="Whose accounts to list"></select>' +
+      '<select class="fop-input fcu-owner fbz-who" data-cell="who" data-multi aria-label="Owners" title="Whose accounts to list"></select>' +
+      // Departure time and traffic (2026-12-07, on request: "add a
+      // time/traffic specific button"). See departAsk().
+      '<div class="fbz-time"><button type="button" class="fbz-time__btn" data-action="time" aria-haspopup="dialog" aria-expanded="false">' +
+      lucideIcon("clock") + '<span data-cell="time-label"></span></button>' +
+      '<div class="fbz-time__pop" data-cell="time-pop" role="dialog" aria-label="Departure time and traffic" hidden>' +
+      '<label class="fbz-time__opt"><input type="radio" name="fbz-time" value=""> No traffic <span class="fop-muted">(typical drive times)</span></label>' +
+      '<label class="fbz-time__opt"><input type="radio" name="fbz-time" value="now"> Leave now, with traffic</label>' +
+      '<label class="fbz-time__opt"><input type="radio" name="fbz-time" value="at"> Leave at</label>' +
+      '<input type="datetime-local" class="fop-input fbz-time__at" data-cell="time-at" aria-label="Departure date and time">' +
+      '<div class="fbz-time__note fop-muted">Traffic is for the time you leave, so later stops on a long day are an estimate.</div>' +
+      '<div class="fbz-time__btns"><button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="time-cancel">Cancel</button>' +
+      '<button type="button" class="fop-btn fop-btn--sm" data-action="time-apply">Apply</button></div></div></div>' +
       "</div>" +
       // Start / End chips, right aligned, pinned with the filters
       // (2026-12-03, on request); they wrap onto more rows when they
@@ -14330,14 +14340,31 @@
       });
       st.extraRows.sort(function (a, b) { return a.off_route_miles - b.off_route_miles; });
     }
+    // The owners picked, as the route flow takes them: one choice keeps the
+    // old owner=mine / owner_id=N|none; more go as owner_id=a,b,... (the
+    // flow takes "mine" in that list too).
+    function whoAsk() {
+      var w = st.who;
+      if (!w.length) return { owner: "all", owner_id: "" };
+      if (w.length === 1 && w[0] === "mine") return { owner: "mine", owner_id: "" };
+      return { owner: "all", owner_id: w.join(",") };
+    }
+    function whoSig() { return st.who.slice().sort().join(","); }
+    function whoName(t) {
+      if (t === "mine") return "My customers";
+      if (t === "none") return "No owner";
+      var o = (st.owners || []).filter(function (x) { return String(x.id) === t; })[0];
+      return (o && o.name) || "Owner " + t;
+    }
     function loadExtra() {
-      var sig = st.owner + "|" + st.ownerId;
+      var sig = whoSig();
       st.extraError = "";
       if (st.extraRaw && st.extraSig === sig) { st.extraLoading = false; placeExtras(); render(); return; }
       var req = ++st.extraReq;
       st.extraLoading = true;
       render();
-      getJson(BLITZ_ROUTE_API, { all: 1, owner: st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" }, 45000).then(function (d) {
+      var wa = whoAsk();
+      getJson(BLITZ_ROUTE_API, { all: 1, owner: wa.owner, owner_id: wa.owner_id, e_user_id: user.e_user_id || "" }, 45000).then(function (d) {
         if (req !== st.extraReq) return;
         st.extraRaw = (d.rows || []).filter(function (r) { return !bzIgnored(r); });
         st.extraSig = sig; st.extraLoading = false;
@@ -14371,7 +14398,7 @@
       st.points.forEach(function (p, i) {
         if (i > 0) cum += Number(((d.route.legs || [])[i - 1] || {}).miles) || 0;
         items.push({
-          type: i === 0 ? "start" : i === last ? "end" : "via", lat: p.lat, lng: p.lng, label: p.label, via: i,
+          type: i === 0 ? "start" : i === last ? "end" : "via", key: "pt" + p.id, lat: p.lat, lng: p.lng, label: p.label, via: i, pi: i,
           along: i === 0 ? -1 : i === last ? Infinity : cum,
         });
       });
@@ -14382,6 +14409,21 @@
         items.push(byKey[k]);
       });
       items = items.map(function (x, i) { x.i = i; return x; }).sort(function (a, b) { return a.along - b.along || a.i - b.i; });
+      // The order the rep dragged the list into (st.order). The start stays
+      // first and the end last; anything not in it yet (a stop ticked or a
+      // point added since) goes after whatever it follows in drive order.
+      if (st.order && st.order.length) {
+        var pos = {}, lastRank = -1;
+        st.order.forEach(function (k, i) { pos[k] = i; });
+        items.forEach(function (x, d) {
+          x.d = d;
+          if (x.type === "start") x.rank = -Infinity;
+          else if (x.type === "end") x.rank = Infinity;
+          else if (pos.hasOwnProperty(x.key)) { x.rank = pos[x.key]; lastRank = x.rank; }
+          else x.rank = lastRank + 0.5;
+        });
+        items.sort(function (a, b) { return a.rank - b.rank || a.d - b.d; });
+      }
       var n = 0;
       items.forEach(function (x) { if (x.type === "stop") x.n = ++n; });
       return items;
@@ -14419,32 +14461,107 @@
       setUrlParam("width", String(st.width));
       setUrlParam("kind", st.kind);
       setUrlParam("min", String(st.min));
-      setUrlParam("owner", st.ownerId ? null : st.owner);
-      setUrlParam("owner_id", st.ownerId || null);
+      var wa = whoAsk();
+      setUrlParam("owner", wa.owner_id ? null : wa.owner);
+      setUrlParam("owner_id", wa.owner_id || null);
       setUrlParam("all", st.all && st.points.length < 2 ? "1" : null);
       setUrlParam("off_route", st.extra ? "1" : null);
+      setUrlParam("depart", st.depart || null);
+    }
+    // ── Departure time (traffic) ──
+    // What the flows are sent as depart: "" (no traffic), "now", or the
+    // picked time in UTC; a time already past is sent as now.
+    function departDate() {
+      if (!st.depart || st.depart === "now") return null;
+      var d = new Date(st.depart);   // "YYYY-MM-DDTHH:MM" is read as local time
+      return isNaN(d.getTime()) ? null : d;
+    }
+    function departAsk() {
+      if (!st.depart) return "";
+      var d = departDate();
+      return d && d.getTime() > Date.now() + 60000 ? d.toISOString() : "now";
+    }
+    function bzClock(d) { return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
+    function departLabel() {
+      if (!st.depart) return "No traffic";
+      var d = departDate();
+      if (!d || d.getTime() <= Date.now() + 60000) return "Leave now";
+      var day = new Date(); day.setHours(0, 0, 0, 0);
+      var diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - day) / 864e5);
+      var when = diff === 0 ? "today" : diff === 1 ? "tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+      return "Leave " + when + " " + bzClock(d);
+    }
+    // When the drive's times were asked for, and the time the rep leaves:
+    // the picked time, else the moment the answer was asked for.
+    function departBase(askedAt) {
+      var d = departDate();
+      return d && d.getTime() > askedAt ? d.getTime() : askedAt;
+    }
+    function paintTime() {
+      cell("time-label").textContent = departLabel();
+      root.querySelector(".fbz-time__btn").classList.toggle("fbz-time__btn--on", !!st.depart);
+    }
+    function openTime(open) {
+      var pop = cell("time-pop"), btn = root.querySelector(".fbz-time__btn");
+      pop.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      if (!open) return;
+      var at = cell("time-at");
+      var d = departDate();
+      if (!d) { d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); }
+      var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+      at.value = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+      var mode = !st.depart ? "" : st.depart === "now" ? "now" : "at";
+      pop.querySelectorAll('input[name="fbz-time"]').forEach(function (r) { r.checked = r.value === mode; });
+    }
+    function applyTime() {
+      var pop = cell("time-pop");
+      var r = pop.querySelector('input[name="fbz-time"]:checked');
+      var mode = r ? r.value : "";
+      var next = mode === "now" ? "now" : mode === "at" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(cell("time-at").value) ? cell("time-at").value : "";
+      openTime(false);
+      if (next === st.depart) return;
+      st.depart = next;
+      syncUrl();
+      paintTime();
+      // A drive on screen is asked for again with the new times, keeping
+      // the ticks, and re-planned if it had been.
+      if (st.data && st.data.route) { keepPlan(); load(); }
     }
     function pointName(i) {
       return i === 0 ? "Start" : i === st.points.length - 1 && st.points.length > 1 ? "End" : "Via " + i;
     }
     function pointLetter(i) {
-      return i === 0 ? "A" : i === st.points.length - 1 && st.points.length > 1 ? "B" : String(i);
+      // V1, V2 ... for via points (2026-12-07), so they never read as the
+      // stop numbers they now sit among in the list.
+      return i === 0 ? "A" : i === st.points.length - 1 && st.points.length > 1 ? "B" : "V" + i;
     }
+    // The start, end and via points are rows of the list now (2026-12-07,
+    // on request: "point A and B and the via's should be just in the list
+    // on the left"), so the bar above the map keeps only Clear and the
+    // "All customers" chip.
     function paintPoints() {
-      cell("points").innerHTML = st.points.map(function (p, i) {
-        return '<span class="fbz-point"><b>' + esc(pointName(i)) + "</b> " + esc(p.label || bzPt(p).replace(",", ", ")) +
-          '<button type="button" data-rm-point="' + i + '" aria-label="Remove ' + esc(pointName(i)) + '">' + lucideIcon("x") + "</button></span>";
-      }).join("") + (st.points.length ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="clear-points">Clear</button>' : "") +
+      cell("points").innerHTML = (st.points.length ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="clear-points">Clear points</button>' : "") +
         (st.all && st.points.length < 2 ? '<span class="fbz-point"><b>All customers</b> no drive yet' +
           '<button type="button" data-action="hide-all" aria-label="Hide all customers">' + lucideIcon("x") + "</button></span>" : "");
       if (topEl) sizeTop();
     }
     function addPoint(p) {
       if (st.points.length >= BZ_MAX_POINTS) { st.error = "A drive takes at most " + BZ_MAX_POINTS + " points (start, 8 via points, end). Remove one first."; render(); return; }
+      keepPlan();
+      p = newPt(p);
       if (st.points.length < 2) st.points.push(p);
       else st.points.splice(st.points.length - 1, 0, p);   // a via point, before the end
       pointsChanged();
     }
+    // How the drive's times stand: "opt" / "keep" while they match the
+    // list (or are being asked for), else "".
+    function planMode() { return st.data && st.data.route && (st.legsLoading || planned().legs) ? st.legsMode : ""; }
+    // Before the points change or the drive is asked for again: keep the
+    // ticks, and plan the drive again the same way once it answers
+    // (2026-12-07, on request: "when its been optimized, and I click to add
+    // a location, automatically re-optimize").
+    function keepPlan() { st.reopt = planMode(); st.keepOff = true; }
     function pointsChanged() {
       st.fit = true;
       syncUrl();
@@ -14455,6 +14572,9 @@
     // ── Loading ──
     function load() {
       var req = ++st.req;
+      // keepPlan() asked for: the ticks carried over, the stops planned again.
+      var reopt = st.reopt, keepOff = st.keepOff ? st.off : null;
+      st.reopt = ""; st.keepOff = false;
       st.legsReq++;
       st.legs = null; st.legsSig = ""; st.legsLoading = false; st.legsError = "";
       st.error = "";
@@ -14465,25 +14585,35 @@
       // turn it back into a drive.
       if (st.points.length >= 2) st.all = false;
       if (st.points.length < 2 && !st.all) { st.data = null; st.loading = false; render(); return; }
-      var allSig = st.all ? st.owner + "|" + st.ownerId : "";
+      var allSig = st.all ? whoSig() : "";
       // Already listed for this owner (a point was added, a width clicked): no new request.
       if (st.all && st.data && st.data.all && st.allSig === allSig) { st.loading = false; st.fit = false; render(); return; }
       st.loading = true;
       render();
-      var ask = { owner: st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      var wa = whoAsk();
+      var ask = { owner: wa.owner, owner_id: wa.owner_id, e_user_id: user.e_user_id || "" };
       if (st.all) ask.all = 1;
-      else { ask.points = st.points.map(bzPt).join(";"); ask.width = st.width; }
+      else {
+        ask.points = st.points.map(bzPt).join(";"); ask.width = st.width;
+        if (st.depart) ask.depart = departAsk();
+      }
+      var askedAt = Date.now();
       getJson(BLITZ_ROUTE_API, ask, 45000).then(function (d) {
         if (req !== st.req) return;
         var all = d.rows || [];
         d.rows = all.filter(function (r) { return !bzIgnored(r); });
+        d.asked_at = askedAt;
+        d.traffic = !d.all && !!st.depart;
         st.ignored = all.length - d.rows.length;
-        st.data = d; st.loading = false; st.off = {}; st.picked = "";
+        st.data = d; st.loading = false; st.off = {};
+        if (keepOff) d.rows.forEach(function (r) { if (keepOff[r.hs_id]) st.off[r.hs_id] = true; });
+        else st.picked = "";
         st.allSig = d.all ? allSig : "";
         if (d.all) st.fit = true;
         if (!st.ownersLoaded) st.owners = d.owners || [];
         if (st.extra && d.route) loadExtra();   // draws the page itself
         else render();
+        if (reopt && d.route) planDrive(reopt === "keep");
       }).catch(function (err) {
         if (req !== st.req) return;
         st.data = null; st.loading = false; st.error = err.message || "Could not load the drive.";
@@ -14493,15 +14623,24 @@
     // "Plan the drive": the ticked stops, routed by street address. Only on
     // the button, never on its own: one click is a Google request for every
     // 10 stops, billed at Google's higher rate for putting stops in order.
-    function planDrive() {
+    // keep (2026-12-07): the stops in the list's own order (optimize=0),
+    // after the rep dragged it; otherwise Google's best order.
+    function planDrive(keep) {
       var seq = sequence();
-      if (seq.length < 3 || !st.data || seq.length > BZ_LEG_POINTS || st.legsLoading) return;
+      if (seq.length < 3 || !st.data || !st.data.route || seq.length > BZ_LEG_POINTS) return;
       var sig = seqSig(seq);
       var req = ++st.legsReq;
       st.legsSig = sig; st.legs = null; st.legsLoading = true; st.legsError = "";
+      st.legsMode = keep ? "keep" : "opt";
       render();
-      getJson(BLITZ_LEGS_API, { points: sig }, 90000).then(function (d) {
+      var ask = { points: sig };
+      if (keep) ask.optimize = 0;
+      if (st.depart) ask.depart = departAsk();
+      var askedAt = Date.now();
+      getJson(BLITZ_LEGS_API, ask, 90000).then(function (d) {
         if (req !== st.legsReq) return;
+        d.asked_at = askedAt;
+        d.traffic = !!st.depart;
         st.legs = d; st.legsLoading = false;
         render();
       }).catch(function (err) {
@@ -14541,19 +14680,28 @@
     // ── Rendering ──
     // One owner dropdown, no My / All switch (2026-12-03, on request): All
     // owners (the default), My customers, No owner, then every owner A to Z.
+    // Several can be ticked (2026-12-06, on request): the list stays open
+    // while ticking (select[data-multi] in dropdown.js) and the drive is
+    // asked for again once it closes. The closed face names the pick.
     function paintWho() {
       var sel = cell("who");
+      if (window.FbDropdown && FbDropdown.isOpen(sel)) return;   // mid-tick: leave the ticks alone
       var list = (st.owners || []).filter(function (o) { return !CU_OWNER_HIDDEN.hasOwnProperty(o.id); })
         .slice().sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" }); });
-      // A ?owner_id= from the URL before the list arrives still shows as picked.
-      if (st.ownerId && st.ownerId !== "none" && !list.some(function (o) { return o.id === st.ownerId; })) {
-        list.unshift({ id: st.ownerId, name: "Owner " + st.ownerId });
-      }
-      var html = '<option value="all">All owners</option><option value="mine">My customers</option><option value="none">No owner</option>' +
-        list.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name) + "</option>"; }).join("");
+      // An ?owner_id= from the URL before the list arrives still shows as picked.
+      st.who.forEach(function (t) {
+        if (t !== "mine" && t !== "none" && !list.some(function (o) { return o.id === t; })) list.unshift({ id: t, name: "Owner " + t });
+      });
+      var on = function (v) { return st.who.indexOf(v) !== -1 ? "1" : "0"; };
+      var face = !st.who.length ? "All owners" : st.who.length === 1 ? whoName(st.who[0]) : whoName(st.who[0]) + " +" + (st.who.length - 1);
+      var html = '<option value="" data-face hidden selected>' + esc(face) + "</option>" +
+        '<option value="all" data-multi-all data-on="' + (st.who.length ? "0" : "1") + '">All owners</option>' +
+        '<option value="mine" data-on="' + on("mine") + '">My customers</option><option value="none" data-on="' + on("none") + '">No owner</option>' +
+        list.map(function (o) { return '<option value="' + esc(o.id) + '" data-on="' + on(String(o.id)) + '">' + esc(o.name) + "</option>"; }).join("");
       if (sel.getAttribute("data-html") !== html) { sel.innerHTML = html; sel.setAttribute("data-html", html); }
-      sel.value = st.ownerId || st.owner;
-      sel.classList.toggle("fcu-owner--on", !!st.ownerId || st.owner === "mine");
+      sel.value = "";
+      sel.title = st.who.length > 1 ? st.who.map(whoName).join(", ") : "Whose accounts to list";
+      sel.classList.toggle("fcu-owner--on", st.who.length > 0);
     }
     function render() {
       root.querySelectorAll("[data-width]").forEach(function (b) { b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-width")) === st.width)); });
@@ -14573,13 +14721,16 @@
     // The "Show all customers" button names the owner picked (2026-12-03, on
     // request: "Show all of Dave's customers"), by first name.
     function showAllLabel() {
-      if (st.ownerId === "none") return "Show all customers with no owner";
-      if (st.ownerId) {
-        var o = (st.owners || []).filter(function (x) { return String(x.id) === st.ownerId; })[0];
+      if (st.who.length > 1) return "Show all customers for these owners";
+      var w = st.who[0] || "";
+      if (w === "none") return "Show all customers with no owner";
+      if (w === "mine") return "Show all of my customers";
+      if (w) {
+        var o = (st.owners || []).filter(function (x) { return String(x.id) === w; })[0];
         var first = o && String(o.name || "").trim().split(/\s+/)[0];
         return first ? "Show all of " + first + "'s customers" : "Show all of this owner's customers";
       }
-      return st.owner === "mine" ? "Show all of my customers" : "Show all customers";
+      return "Show all customers";
     }
     function renderSide() {
       var d = st.data;
@@ -14591,7 +14742,10 @@
         else if (st.error) frame.innerHTML = '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
           '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="retry">Try again</button></div>';
         else frame.innerHTML = '<div class="fcu-empty-state">' + lucideIcon("route") + "<div>" +
-          (st.points.length === 1 ? "Now pick where the drive ends." : "Pick where the drive starts: " + (GMAPS_JS_KEY ? "click the map, or type an address above." : "type an address above.")) +
+          // The start has no row of its own until there is a drive.
+          (st.points.length === 1 ? "<b>Start:</b> " + esc(st.points[0].label || bzPt(st.points[0]).replace(",", ", ")) +
+            ' <button type="button" class="fbz-ptrm" data-rm-point="0" aria-label="Remove the start">' + lucideIcon("x") + "</button><br>Now pick where the drive ends."
+            : "Pick where the drive starts: " + (GMAPS_JS_KEY ? "click the map, or type an address above." : "type an address above.")) +
           '</div><div class="fop-muted">Then every customer and prospect near the drive is listed here.</div>' +
           '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="show-all" title="List the customers for the owner picked above, without a drive">' + esc(showAllLabel()) + "</button></div>";
         return;
@@ -14635,7 +14789,7 @@
           (extraCount ? ", " + extraCount.toLocaleString("en-US") + " not along the route" : "");
       say.innerHTML = allMode
         ? "<b>" + bzPlural(rows.length, "customer", "customers") + "</b>" +
-          (st.owner === "mine" ? " of yours" : st.ownerId === "none" ? " with no owner" : st.ownerId ? " for this owner" : "") +
+          (st.who.length > 1 ? " for these owners" : st.who[0] === "mine" ? " of yours" : st.who[0] === "none" ? " with no owner" : st.who[0] ? " for this owner" : "") +
           ", highest sales first." +
           '<span class="fbz-say__cities">Pick where a drive starts and ends' + (GMAPS_JS_KEY ? " (click the map, or type an address above)" : " (type an address above)") + " to plan stops.</span>"
         : stops.length
@@ -14652,6 +14806,12 @@
       var tile = function (l, v, tip, sub) { return '<div class="frp-tile"' + (tip ? ' title="' + esc(tip) + '"' : "") + '><span class="frp-tile__l">' + esc(l) + '</span><span class="frp-tile__v">' + esc(v) + (sub ? ' <small>' + esc(sub) + "</small>" : "") + "</span></div>"; };
       var places = {};
       if (allMode) rows.forEach(function (r) { places[bzKey(r)] = 1; });
+      // With a departure time (2026-12-07): traffic in the tip, and when the
+      // drive ends (driving only, no time spent at the stops).
+      var trafficTip = function (src) { return src.traffic ? ", with traffic, leaving " + bzClock(new Date(departBase(src.asked_at))) : ", without traffic"; };
+      var driveSub = function (miles, secs, src) {
+        return [bzMiles(miles), src.traffic ? "arrive " + bzClock(new Date(departBase(src.asked_at) + secs * 1000)) : ""].filter(Boolean).join(" · ");
+      };
       totals.innerHTML = allMode
         ? tile("Customers", rows.length.toLocaleString("en-US"), "Customers listed with the filters above") +
           tile("Places", Object.keys(places).length.toLocaleString("en-US"), "Accounts at the same street address count as one place") +
@@ -14659,22 +14819,26 @@
           tile("LY full", rpMoney(sum("ly_full")), "Last year's invoiced sales of the listed customers")
         : tile("Stops", String(stops.length), bzPlural(on.length, "account", "accounts") + " at " + bzPlural(stops.length, "place", "places")) +
         // One drive tile (2026-12-03, on request): the straight drive until
-        // Optimize has answered, then the drive with every stop in its
+        // the stops are planned, then the drive with every stop in its
         // place. Working, too many stops and errors show in the action row.
-        (legs ? tile("With every stop", bzDur(st.legs.total_seconds), "Driving to each ticked stop's street address, in Google's order", bzMiles(st.legs.total_miles))
-          : tile("Straight drive", bzDur(d.route.seconds), "Start to end through the via points, no stops", bzMiles(d.route.miles))) +
+        (legs ? tile("With every stop", bzDur(st.legs.total_seconds), "Driving to each ticked stop's street address, " +
+            (st.legsMode === "keep" ? "in the list's order" : "in Google's order") + trafficTip(st.legs), driveSub(st.legs.total_miles, st.legs.total_seconds, st.legs))
+          : tile("Straight drive", bzDur(d.route.seconds), "Start to end through the via points, no stops" + trafficTip(d), driveSub(d.route.miles, d.route.seconds, d))) +
         tile("TY YTD", rpMoney(sum("ty_ytd")), "This year's invoiced sales of the ticked accounts") +
         tile("LY full", rpMoney(sum("ly_full")), "Last year's invoiced sales of the ticked accounts");
       var ml = stops.length ? mapLinks(seq) : [];
-      // Plan the drive (street addresses), then the Google Maps links.
+      // Plan the drive (street addresses), then the Google Maps links. After
+      // a drag the drive is timed in the list's order ("Your order"), and
+      // Optimize is still there to let Google reorder it.
+      var optBtn = '<button type="button" class="fop-btn fop-btn--sm" data-action="plan" title="Routes the ticked stops by street address: best order, drive times, and pins at the real addresses">Optimize</button>';
       var planHtml = !stops.length ? ""
-        : legs ? '<span class="fbz-done" title="' + esc("Routed by street address, in Google's order." +
+        : st.legsLoading ? '<button type="button" class="fop-btn fop-btn--sm" disabled>' + (st.legsMode === "keep" ? "Timing the drive…" : "Optimizing…") + "</button>"
+        : legs && st.legsMode !== "keep" ? '<span class="fbz-done" title="' + esc("Routed by street address, in Google's order." +
             (plan.zip ? " " + bzPlural(plan.zip, "stop has", "stops have") + " no usable street address and " + (plan.zip === 1 ? "uses" : "use") + " the ZIP code's centre." : "")) + '">' +
-            "Optimized" +(plan.zip ? " · " + plan.zip + " by ZIP" : "") + "</span>"
-        : st.legsLoading ? '<button type="button" class="fop-btn fop-btn--sm" disabled>Optimizing…</button>'
+            "Optimized" + (plan.zip ? " · " + plan.zip + " by ZIP" : "") + "</span>"
         : tooMany ? '<span class="fbz-links__l fbz-links__note">Tick ' + (BZ_LEG_POINTS - 2) + " or fewer stops to optimize the drive (" + stops.length.toLocaleString("en-US") + " now). Narrow it with My customers, a sales minimum or a thinner corridor.</span>"
-        : '<button type="button" class="fop-btn fop-btn--sm" data-action="plan" title="Routes the ticked stops by street address: best order, drive times, and pins at the real addresses">Optimize</button>' +
-          (st.legsError ? '<span class="fbz-links__l fbz-links__note">' + esc(st.legsError) + "</span>" : "");
+        : (legs ? '<span class="fbz-done" title="Drive times for the stops in the order of the list, by street address. Optimize lets Google reorder them.">Your order</span>' : "") +
+          optBtn + (st.legsError ? '<span class="fbz-links__l fbz-links__note">' + esc(st.legsError) + "</span>" : "");
       links.innerHTML = planHtml + (ml.length
         // No "Google Maps" label at all (2026-12-03, on request); each
         // chip's title still says it opens in Google Maps.
@@ -14698,35 +14862,44 @@
         if (x.type !== "stop") return;
         x.rows.forEach(function (r, j) { info[r.hs_id] = { n: x.n, first: j === 0, leg: legs && i > 0 ? legs[i - 1] : null, how: x.how, partial: x.partial }; });
       });
-      // Once planned, the list follows the plan: ticked rows by stop number,
-      // an unticked row after the ticked one it followed. Unticked rows from
-      // "not along the route" stay last, under their heading (2026-12-03, on
-      // request: with an optimized plan whose order differs from the drive's,
-      // they were put after stop 6 and stops 7 and 8 ended up below them).
-      if (legs) {
-        var lastN = 0;
-        rows = rows.map(function (r, i) {
-          var x = info[r.hs_id];
-          if (x) lastN = x.n;
-          return { r: r, k: x ? x.n : r.extra ? Infinity : lastN + 0.5, i: i };
-        }).sort(function (a, b) { return a.k - b.k || a.i - b.i; }).map(function (o) { return o.r; });
-      }
       if (allMode && !rows.length) {
         frame.innerHTML = '<div class="fcu-empty-state"><div>' + (st.kind === "prospect" ? "Show all customers lists customers only." : "No customers match these filters.") + "</div>" +
           '<div class="fop-muted">' + (st.kind === "prospect" ? "Switch to All or Customers, or pick a start and an end to see the prospects near a drive." : "Try another owner or a lower sales minimum.") + "</div></div>";
         return;
       }
-      if (!rows.length) {
-        // Only what can still be tried (2026-12-03, on request): no "wider
-        // corridor" at the widest setting, no "All owners" when already there.
-        var tries = [];
-        if (d.width < Math.max.apply(null, BZ_WIDTHS)) tries.push("a wider corridor");
-        if (st.owner === "mine" || st.ownerId) tries.push("All owners");
-        if (st.min) tries.push("a lower sales minimum");
-        var tryText = !tries.length ? "" : "Try " + (tries.length > 1 ? tries.slice(0, -1).join(", ") + " or " : "") + tries[tries.length - 1] + ".";
-        frame.innerHTML = '<div class="fcu-empty-state"><div>No ' + (st.kind === "prospect" ? "prospects" : "customers") +
-          " within " + d.width + " miles of this drive" + (st.owner === "mine" || st.ownerId ? " for this owner" : "") + ".</div>" +
-          (tryText ? '<div class="fop-muted">' + esc(tryText) + "</div>" : "") + "</div>";
+      // The list (2026-12-07, on request): the drive in order, the start,
+      // end and via points among the stops as rows of their own, so the
+      // whole drive reads top to bottom and can be dragged into another
+      // order (the six dots left of the tick boxes; see dropMove()). An
+      // unticked row sits after the stop or point it follows along the
+      // drive; unticked rows from "not along the route" stay last, under
+      // their heading.
+      var entries = [];
+      if (allMode) entries = rows.map(function (r) { return { r: r }; });
+      else {
+        var after = seq.map(function () { return []; }), tail = [];
+        var tailAnchor = seq.length > 1 ? seq[seq.length - 2].key : "";
+        rows.forEach(function (r) {
+          if (info[r.hs_id]) return;   // ticked: drawn with its stop
+          if (r.extra) { tail.push(r); return; }
+          var a = Number(r.along_miles) || 0, best = 0, bestAlong = -Infinity;
+          seq.forEach(function (x, i) {
+            if (x.type === "end") return;
+            var xa = x.type === "start" ? -1 : Number(x.along) || 0;
+            if (xa <= a && xa >= bestAlong) { bestAlong = xa; best = i; }
+          });
+          after[best].push(r);
+        });
+        seq.forEach(function (x, i) {
+          var leg = legs && i > 0 ? legs[i - 1] : null;
+          if (x.type !== "stop") entries.push({ pt: x, leg: leg });
+          else x.rows.forEach(function (r) { entries.push({ r: r, key: x.key }); });
+          after[i].forEach(function (r) { entries.push({ r: r, anchor: x.key }); });
+        });
+        tail.forEach(function (r) { entries.push({ r: r, anchor: tailAnchor }); });
+      }
+      if (!entries.some(function (e) { return e.r; }) && !st.points.length) {
+        frame.innerHTML = '<div class="fcu-empty-state"><div>No customers match these filters.</div></div>';
         return;
       }
       // The tick-all box covers the drive's own rows only, never the
@@ -14734,12 +14907,13 @@
       var allOn = rows.every(function (r) { return r.extra || !st.off[r.hs_id]; });
       var sepDone = false;
       var empty = '<span class="fcu-empty">--</span>';
+      var grip = '<span class="fbz-grip__h" title="Drag to reorder">' + lucideIcon("gripVertical") + "</span>";
       // The header row is drawn twice: in the bar above the list, which
       // sticks to the top of the window (sizeHead()), and as a flat row
       // (.fbz-ghost) in the list's own table, which only sets the column widths.
       var headRow = function (ghost) { return "<tr>" +
-        (allMode ? "" : '<th class="fbz-check">' + (ghost ? "" : '<input type="checkbox" data-check-all aria-label="Tick every stop"' + (allOn ? " checked" : "") + ">") + "</th>" +
-        '<th class="fop-num" data-tip="The order you reach it on the drive (by ZIP code until the drive is optimized)">#</th>') + "<th>Customer</th><th>Address</th><th>Owner</th>" +
+        (allMode ? "" : '<th class="fbz-grip" aria-hidden="true"></th><th class="fbz-check">' + (ghost ? "" : '<input type="checkbox" data-check-all aria-label="Tick every stop"' + (allOn ? " checked" : "") + ">") + "</th>" +
+        '<th class="fop-num" data-tip="The order you reach it on the drive (by ZIP code until the drive is optimized or dragged into order)">#</th>') + "<th>Customer</th><th>Address</th><th>Owner</th>" +
         '<th class="fop-num" data-tip="Invoiced sales this year to date">TY YTD</th>' +
         '<th class="fop-num" data-tip="Invoiced sales last year to the same date">LY YTD</th>' +
         '<th class="fop-num" data-tip="Invoiced sales for all of last year">LY full</th>' +
@@ -14747,14 +14921,33 @@
         (allMode ? "" : '<th class="fop-num" data-tip="Straight-line miles from the drive to the centre of its ZIP code">Off route</th>' +
         '<th class="fop-num" data-tip="Drive from the stop before it (or from the start)">Drive from previous</th>') +
         '<th class="fcu-fill" aria-hidden="true"></th></tr>'; };
+      var legHtml = function (leg, how, partial) {
+        return esc(bzDur(leg.seconds)) + ' <span class="fop-muted">' + esc(bzMiles(leg.miles)) + "</span>" +
+          (how === "zip" ? ' <span class="fop-muted" title="No usable street address: routed to the centre of its ZIP code">ZIP</span>'
+            : partial ? ' <span class="fop-muted" title="Google matched only part of this address, so check it">?</span>' : "");
+      };
+      // A start, end or via point. The start and end stay first and last;
+      // via points drag like stops.
+      var pointRow = function (e) {
+        var x = e.pt, via = x.type === "via";
+        return '<tr class="fbz-ptrow fbz-ptrow--' + x.type + '" data-key="' + esc(x.key) + '" data-pt-i="' + x.pi + '"' + (via ? ' data-drag="1"' : "") + ">" +
+          '<td class="fbz-grip">' + (via ? grip : "") + '</td><td class="fbz-check"></td>' +
+          '<td class="fop-num"><span class="fbz-ptbadge">' + esc(pointLetter(x.pi)) + "</span></td>" +
+          '<td class="fbz-name"><div class="fbz-ptcell"><b class="fbz-ptname">' + esc(pointName(x.pi)) + "</b>" +
+          '<span class="fbz-namecell__t">' + esc(x.label || "Pin on the map") + "</span>" +
+          '<button type="button" class="fbz-ptrm" data-rm-point="' + x.pi + '" aria-label="Remove ' + esc(pointName(x.pi)) + '" title="Remove ' + esc(pointName(x.pi)) + '">' + lucideIcon("x") + "</button></div></td>" +
+          '<td class="fop-muted">' + esc(bzPt(x).replace(",", ", ")) + "</td><td></td><td></td><td></td><td></td><td></td><td></td>" +
+          '<td class="fop-num">' + (e.leg ? legHtml(e.leg, "", false) : x.type === "start" ? "" : st.legsLoading ? '<span class="fop-muted">…</span>' : "") + "</td>" +
+          '<td class="fcu-fill" aria-hidden="true"></td></tr>';
+      };
       cell("headbar").firstChild.innerHTML = '<table class="fcu-grid fbz-grid fbz-grid--head"><thead>' + headRow(false) + "</thead></table>";
       frame.innerHTML = '<table class="fcu-grid fbz-grid"><thead class="fbz-ghost" aria-hidden="true">' + headRow(true) + "</thead><tbody>" +
-        rows.map(function (r) {
+        entries.map(function (e) {
+          if (e.pt) return pointRow(e);
+          var r = e.r;
           var x = info[r.hs_id];
           var drive = !x ? "" : !x.first ? '<span class="fop-muted">same stop</span>'
-            : x.leg ? esc(bzDur(x.leg.seconds)) + ' <span class="fop-muted">' + esc(bzMiles(x.leg.miles)) + "</span>" +
-              (x.how === "zip" ? ' <span class="fop-muted" title="No usable street address: routed to the centre of its ZIP code">ZIP</span>'
-                : x.partial ? ' <span class="fop-muted" title="Google matched only part of this address, so check it">?</span>' : "")
+            : x.leg ? legHtml(x.leg, x.how, x.partial)
             : (st.legsLoading ? '<span class="fop-muted">…</span>' : empty);
           var name = cuShortName(r.name) || r.name || "--";
           var nameHtml = r.e_customer_id
@@ -14766,8 +14959,11 @@
             sepDone = true;
             sep = '<tr class="fbz-sep"><td colspan="20">Not along the route, closest to the drive first</td></tr>';
           }
-          return sep + '<tr data-hs="' + esc(r.hs_id) + '" class="' + (x || allMode ? "" : "fbz-off") + (st.picked === r.hs_id ? " fcu-picked" : "") + '">' +
-            (allMode ? "" : '<td class="fbz-check"><input type="checkbox" data-check="' + esc(r.hs_id) + '" aria-label="Stop at ' + esc(name) + '"' + (x ? " checked" : "") + "></td>" +
+          // Ticked rows carry their stop's key, unticked ones the stop or
+          // point they sit after (dropping onto them puts a row there).
+          var dragAttrs = allMode ? "" : ' data-drag="1"' + (x ? ' data-key="' + esc(e.key) + '"' : ' data-ukey="' + esc(bzKey(r)) + '" data-anchor="' + esc(e.anchor || "") + '"');
+          return sep + '<tr data-hs="' + esc(r.hs_id) + '"' + dragAttrs + ' class="' + (x || allMode ? "" : "fbz-off") + (st.picked === r.hs_id ? " fcu-picked" : "") + '">' +
+            (allMode ? "" : '<td class="fbz-grip">' + grip + '</td><td class="fbz-check"><input type="checkbox" data-check="' + esc(r.hs_id) + '" aria-label="Stop at ' + esc(name) + '"' + (x ? " checked" : "") + "></td>" +
             '<td class="fop-num">' + (x ? x.n : "") + "</td>") +
             // The Customers table's fixed slots (id, AG / LP, Bill / Ship;
             // 2026-12-03, on request), then Customer / Prospect and PH, so
@@ -14789,7 +14985,20 @@
             (allMode ? "" : '<td class="fop-num">' + esc(bzMiles(r.off_route_miles)) + "</td>" +
             '<td class="fop-num">' + drive + "</td>") +
             '<td class="fcu-fill" aria-hidden="true"></td></tr>';
-        }).join("") + "</tbody></table>";
+        }).join("") + "</tbody></table>" +
+        (!allMode && !rows.length ? '<div class="fcu-empty-state fbz-none"><div>' + esc(noRowsText(d)) + "</div></div>" : "");
+    }
+    // Under the start and end rows when no customer is near the drive. Only
+    // what can still be tried (2026-12-03, on request): no "wider corridor"
+    // at the widest setting, no "All owners" when already there.
+    function noRowsText(d) {
+      var tries = [];
+      if (d.width < Math.max.apply(null, BZ_WIDTHS)) tries.push("a wider corridor");
+      if (st.who.length) tries.push("All owners");
+      if (st.min) tries.push("a lower sales minimum");
+      var tryText = !tries.length ? "" : " Try " + (tries.length > 1 ? tries.slice(0, -1).join(", ") + " or " : "") + tries[tries.length - 1] + ".";
+      return "No " + (st.kind === "prospect" ? "prospects" : "customers") + " within " + d.width + " miles of this drive" +
+        (st.who.length > 1 ? " for these owners" : st.who.length ? " for this owner" : "") + "." + tryText;
     }
     // The list is as tall as its rows and the page scrolls (2026-12-03, on
     // request). Its header row sits in a bar above it (.fbz-headbar) that is
@@ -14890,9 +15099,10 @@
           window.removeEventListener("pointermove", hot, true);
           var drop = overTrash(m);
           if (trashEl) { trashEl.classList.remove("fbz-trash--on", "fbz-trash--hot"); trashEl.hidden = true; }
+          keepPlan();
           if (drop) { st.points.splice(i, 1); pointsChanged(); return; }
           var at = markerPos(m);
-          st.points[i] = { lat: at.lat, lng: at.lng, label: "" };
+          st.points[i] = newPt({ lat: at.lat, lng: at.lng, id: st.points[i].id });
           pointsChanged();
         });
         return m;
@@ -15153,7 +15363,13 @@
 
     // ── Address type-ahead (the New customer form's endpoint; one Google
     // session from the first keystroke to the pick) ──
-    var addr = { items: [], active: 0, session: "", seq: 0 };
+    // Customers too (2026-12-07, on request: "in the searchbar, i should
+    // also be able to search for customers"): the Customers page's HubSpot
+    // search runs beside Google's, and its matches come first. A customer
+    // already in the list is ticked and shown; any other is added as a point
+    // of the drive at its street address (see custPick()).
+    var BZ_AC_CUST = 6;
+    var addr = { items: [], active: 0, session: "", seq: 0, cust: [], places: [], custWait: false, placeWait: false, placeMsg: "" };
     var addrInput = root.querySelector("#fbz-addr");
     var addrList = root.querySelector("#fbz-addr-list");
     function addrSession() {
@@ -15161,16 +15377,46 @@
       return "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     }
     function addrShow(items, msg) {
-      addr.items = items; addr.active = 0;
-      addrList.innerHTML = (msg ? '<div class="fop-ac__msg">' + esc(msg) + "</div>" : items.map(function (it, i) {
-        return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-addr="' + i + '" role="option">' +
-          "<b>" + esc(it.main) + "</b>" + (it.secondary ? ' <span class="fop-muted">' + esc(it.secondary) + "</span>" : "") + "</div>";
-      }).join("")) + '<div class="fop-nc__google">Powered by Google</div>';
+      addr.places = items; addr.placeWait = false; addr.placeMsg = msg || "";
+      addrPaint();
+    }
+    function addrPaint() {
+      var items = [], html = "";
+      var item = function (it, inner) {
+        var i = items.length;
+        items.push(it);
+        return '<div class="fop-ac__item' + (i === addr.active ? " fop-ac__item--active" : "") + '" data-addr="' + i + '" role="option">' + inner + "</div>";
+      };
+      var listed = {};
+      visible().forEach(function (r) { listed[r.hs_id] = r; });
+      if (addr.cust.length) {
+        html += '<div class="fop-ac__msg fbz-ac__head">Customers</div>' + addr.cust.map(function (c) {
+          var where = [c.city, c.state].filter(Boolean).join(", ");
+          var r = listed[c.hs_id];
+          return item({ cust: c }, "<b>" + esc(cuShortName(c.name) || c.name) + "</b>" +
+            ' <span class="fop-muted">' + esc([c.e_customer_id ? "#" + c.e_customer_id : "", where].filter(Boolean).join(" · ")) + "</span>" +
+            (r && st.data && st.data.route ? ' <span class="fbz-ac__tag">' + (st.off[r.hs_id] ? "in the list" : "on the drive") + "</span>" : ""));
+        }).join("");
+      }
+      if (addr.places.length) {
+        html += (addr.cust.length ? '<div class="fop-ac__msg fbz-ac__head">Addresses</div>' : "") + addr.places.map(function (it) {
+          return item({ place: it }, "<b>" + esc(it.main) + "</b>" + (it.secondary ? ' <span class="fop-muted">' + esc(it.secondary) + "</span>" : ""));
+        }).join("");
+      }
+      if (!items.length) {
+        html = '<div class="fop-ac__msg">' + esc(addr.custWait || addr.placeWait ? "Searching…" : addr.placeMsg && addr.placeMsg !== "No matching addresses" ? addr.placeMsg : "No matching customers or addresses") + "</div>";
+      } else if (addr.placeMsg && !addr.places.length && !addr.placeWait && addr.placeMsg !== "No matching addresses") {
+        html += '<div class="fop-ac__msg">' + esc(addr.placeMsg) + "</div>";
+      }
+      addr.items = items;
+      if (addr.active >= items.length) addr.active = 0;
+      addrList.innerHTML = html + (addr.places.length ? '<div class="fop-nc__google">Powered by Google</div>' : "");
       addrList.classList.add("fop-ac__list--open");
       addrInput.setAttribute("aria-expanded", "true");
     }
     function addrClose() {
-      addr.items = [];
+      addr.items = []; addr.cust = []; addr.places = []; addr.active = 0;
+      addr.custWait = addr.placeWait = false; addr.placeMsg = "";
       addrList.classList.remove("fop-ac__list--open");
       addrList.innerHTML = "";
       addrInput.setAttribute("aria-expanded", "false");
@@ -15178,9 +15424,25 @@
     var addrSearch = debounce(function () {
       var q = addrInput.value.trim();
       if (document.activeElement !== addrInput) return;
-      if (q.length < 3) { addrClose(); return; }
-      if (!addr.session) addr.session = addrSession();
+      if (q.length < 2) { addrClose(); return; }
       var seq = ++addr.seq;
+      addr.active = 0;
+      // Customers from 2 characters, addresses (a billed Google request)
+      // from 3.
+      addr.custWait = true;
+      getJson(CUSTOMERS_API, { q: q, owner: "all", owner_id: "", after: "", e_user_id: user.e_user_id || "" }, 30000).then(function (d) {
+        if (seq !== addr.seq || document.activeElement !== addrInput) return;
+        addr.cust = (d.customers || []).slice(0, BZ_AC_CUST); addr.custWait = false;
+        addrPaint();
+      }).catch(function () {
+        if (seq !== addr.seq) return;
+        addr.cust = []; addr.custWait = false;
+        if (document.activeElement === addrInput) addrPaint();
+      });
+      if (q.length < 3) { addr.places = []; addr.placeWait = false; addr.placeMsg = ""; addrPaint(); return; }
+      if (!addr.session) addr.session = addrSession();
+      addr.placeWait = true;
+      addrPaint();
       getJson(API.newCustomerAddress, { q: q, session: addr.session }).then(function (d) {
         if (seq !== addr.seq || document.activeElement !== addrInput) return;
         var items = d.suggestions || [];
@@ -15190,18 +15452,57 @@
       });
     }, 300);
     function addrPick(i) {
-      var it = addr.items[i];
-      if (!it) return;
+      var pickIt = addr.items[i];
+      if (!pickIt) return;
       addrClose();
       addr.seq++;
       var session = addr.session;
       addr.session = "";
       addrInput.value = "";
+      if (pickIt.cust) { custPick(pickIt.cust); return; }
+      var it = pickIt.place;
       getJson(API.newCustomerAddress, { place_id: it.place_id, session: session }).then(function (d) {
         if (d.lat == null || d.lng == null) throw new Error("Google has no location for it.");
         addPoint({ lat: d.lat, lng: d.lng, label: [it.main, it.secondary].filter(Boolean).join(", ") });
       }).catch(function (err) {
         st.error = "Could not use that address: " + err.message;
+        render();
+      });
+    }
+    // A customer picked in the search box. Already in the list on a drive:
+    // ticked (re-planning an optimized or dragged drive), its row
+    // highlighted and its pin opened. In "Show all customers": shown.
+    // Otherwise: added as a point at its street address, found with the same
+    // Google lookup as a typed address (an autocomplete and a details request).
+    function custPick(c) {
+      var r = visible().filter(function (x) { return String(x.hs_id) === String(c.hs_id); })[0];
+      if (r && st.data) {
+        var mode = st.data.route && st.off[r.hs_id] ? planMode() : "";
+        if (st.data.route) delete st.off[r.hs_id];
+        render();
+        if (mode) planDrive(mode === "keep");
+        pick(r.hs_id, true);
+        pick(r.hs_id, false);
+        return;
+      }
+      var name = cuShortName(c.name) || c.name || "Customer";
+      var zip = (/\d{5}/.exec(String(c.zip || "")) || [""])[0];
+      var text = [c.address, c.city, [c.state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      if (!String(c.city || "").trim() && !zip) {
+        st.error = name + " has no address in HubSpot, so it cannot be put on the map.";
+        render();
+        return;
+      }
+      var session = addrSession();
+      getJson(API.newCustomerAddress, { q: text, session: session }).then(function (d) {
+        var top = (d.suggestions || [])[0];
+        if (!top) throw new Error("Google did not find " + text + ".");
+        return getJson(API.newCustomerAddress, { place_id: top.place_id, session: session });
+      }).then(function (d) {
+        if (d.lat == null || d.lng == null) throw new Error("Google has no location for it.");
+        addPoint({ lat: d.lat, lng: d.lng, label: name });
+      }).catch(function (err) {
+        st.error = "Could not put " + name + " on the map: " + err.message;
         render();
       });
     }
@@ -15230,8 +15531,12 @@
       if (!b) return;
       e.stopPropagation();
       var hs = b.getAttribute("data-hs");
+      var mode = planMode();
       if (st.off[hs]) delete st.off[hs]; else st.off[hs] = true;
       render();
+      // An optimized (or dragged) drive is planned again with the stop in
+      // or out (2026-12-07, on request).
+      if (mode) planDrive(mode === "keep");
       var r = visible().filter(function (x) { return String(x.hs_id) === hs; })[0];
       var mk = r && markerByKey[bzKey(r)];
       if (mk && infoWin) { infoWin.setContent(stopInfoHtml(mk.list)); infoWin.open({ map: map, anchor: mk.marker }); }
@@ -15260,15 +15565,18 @@
       b = t.closest("[data-kind]");
       if (b) { st.kind = b.getAttribute("data-kind"); syncUrl(); render(); return; }
       b = t.closest("[data-rm-point]");
-      if (b) { st.points.splice(Number(b.getAttribute("data-rm-point")), 1); pointsChanged(); return; }
+      if (b) { keepPlan(); st.points.splice(Number(b.getAttribute("data-rm-point")), 1); pointsChanged(); return; }
       b = t.closest("[data-action]");
       if (b) {
         var act = b.getAttribute("data-action");
-        if (act === "clear-points") { st.points = []; pointsChanged(); }
+        if (act === "clear-points") { st.points = []; st.order = null; pointsChanged(); }
+        else if (act === "time") openTime(cell("time-pop").hidden);
+        else if (act === "time-cancel") openTime(false);
+        else if (act === "time-apply") applyTime();
         else if (act === "retry") load();
         else if (act === "show-all") { st.all = true; syncUrl(); paintPoints(); load(); }
         else if (act === "hide-all") { st.all = false; st.data = null; syncUrl(); paintPoints(); load(); }
-        else if (act === "plan") planDrive();
+        else if (act === "plan") planDrive(false);
         else if (act === "extra") {
           st.extra = !st.extra;
           syncUrl();
@@ -15289,14 +15597,125 @@
       }
       if (t.closest("input, a, button")) return;
       var tr = t.closest("tr[data-hs]");
-      if (tr) pick(tr.getAttribute("data-hs"), false);
+      if (tr) { pick(tr.getAttribute("data-hs"), false); return; }
+      // A start, end or via row: the map pans to that point.
+      tr = t.closest("tr[data-pt-i]");
+      var pt = tr && st.points[Number(tr.getAttribute("data-pt-i"))];
+      if (pt && map) map.panTo({ lat: pt.lat, lng: pt.lng });
     });
+    // The departure popup closes on a click outside it, or Escape.
+    document.addEventListener("mousedown", function (e) {
+      var pop = cell("time-pop");
+      if (!pop.hidden && !e.target.closest(".fbz-time")) openTime(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !cell("time-pop").hidden) openTime(false);
+    });
+    root.addEventListener("focusin", function (e) {
+      if (e.target.matches && e.target.matches('[data-cell="time-at"]')) {
+        var at = cell("time-pop").querySelector('input[name="fbz-time"][value="at"]');
+        if (at) at.checked = true;
+      }
+    });
+
+    // ── Drag to reorder (2026-12-07, on request: "the whole list can be
+    // draggable-reorderable with six dots to the left of the checkboxes") ──
+    // A row drags only from its six dots (the row is made draggable while
+    // the pointer is down on them). Dropping it puts its stop, or via point,
+    // above or below the row it lands on; an unticked row is ticked on the
+    // way. The start and end stay first and last. See dropMove().
+    var drag = { tr: null, over: null, after: false };
+    function dragMark(tr, after) {
+      if (drag.over) drag.over.classList.remove("fbz-drop--before", "fbz-drop--after");
+      drag.over = tr; drag.after = after;
+      if (tr) tr.classList.add(after ? "fbz-drop--after" : "fbz-drop--before");
+    }
+    frame.addEventListener("pointerdown", function (e) {
+      var h = e.target.closest(".fbz-grip__h");
+      var tr = h && h.closest("tr[data-drag]");
+      if (tr) tr.draggable = true;
+    });
+    frame.addEventListener("pointerup", function () {
+      frame.querySelectorAll("tr[draggable]").forEach(function (tr) { if (tr !== drag.tr) tr.removeAttribute("draggable"); });
+    });
+    frame.addEventListener("dragstart", function (e) {
+      var tr = e.target.closest && e.target.closest("tr[data-drag]");
+      if (!tr || !tr.draggable) { e.preventDefault(); return; }
+      drag.tr = tr;
+      e.dataTransfer.effectAllowed = "move";
+      try { e.dataTransfer.setData("text/plain", tr.getAttribute("data-key") || tr.getAttribute("data-ukey") || ""); } catch (err) { /* old browsers */ }
+      tr.classList.add("fbz-dragging");
+    });
+    frame.addEventListener("dragover", function (e) {
+      if (!drag.tr) return;
+      var tr = e.target.closest && e.target.closest("tr[data-key], tr[data-ukey]");
+      if (!tr) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      var box = tr.getBoundingClientRect();
+      var after = e.clientY > box.top + box.height / 2;
+      // Nothing goes above the start or below the end.
+      if (tr.classList.contains("fbz-ptrow--start")) after = true;
+      if (tr.classList.contains("fbz-ptrow--end")) after = false;
+      if (tr === drag.tr) { dragMark(null, false); return; }
+      dragMark(tr, after);
+    });
+    frame.addEventListener("drop", function (e) {
+      if (!drag.tr) return;
+      e.preventDefault();
+      var src = drag.tr, dst = drag.over, after = drag.after;
+      dragMark(null, false);
+      if (dst && dst !== src) dropMove(src, dst, after);
+    });
+    frame.addEventListener("dragend", function () {
+      dragMark(null, false);
+      if (drag.tr) { drag.tr.classList.remove("fbz-dragging"); drag.tr.removeAttribute("draggable"); }
+      drag.tr = null;
+    });
+    // The new order goes in st.order (sequence() follows it). If the via
+    // points changed order among themselves, the drive itself changes, so it
+    // is asked for again. Drive times already on screen are asked for again
+    // in the new order (optimize=0), so the drag is kept.
+    function dropMove(src, dst, after) {
+      var plan = planned();
+      var hadTimes = !!(plan.legs || st.legsLoading);
+      var keys = plan.seq.map(function (x) { return x.key; });
+      var mk = src.getAttribute("data-key");
+      if (!mk) {
+        mk = src.getAttribute("data-ukey");
+        delete st.off[src.getAttribute("data-hs")];   // an unticked row is ticked by the drag
+      }
+      keys = keys.filter(function (k) { return k !== mk; });
+      var at, dk = dst.getAttribute("data-key");
+      if (dk) { at = keys.indexOf(dk); at = at === -1 ? keys.length - 1 : at + (after ? 1 : 0); }
+      else { var an = keys.indexOf(dst.getAttribute("data-anchor")); at = an === -1 ? keys.length - 1 : an + 1; }
+      at = Math.max(1, Math.min(keys.length - 1, at));
+      keys.splice(at, 0, mk);
+      st.order = keys;
+      var byKey = {};
+      st.points.forEach(function (p) { byKey["pt" + p.id] = p; });
+      var first = st.points[0], last = st.points[st.points.length - 1];
+      var vias = keys.filter(function (k) { return byKey[k] && byKey[k] !== first && byKey[k] !== last; }).map(function (k) { return byKey[k]; });
+      var was = st.points.slice(1, -1);
+      if (vias.length === was.length && vias.some(function (p, i) { return p !== was[i]; })) {
+        st.reopt = hadTimes ? "keep" : ""; st.keepOff = true;
+        st.points = [first].concat(vias, [last]);
+        pointsChanged();
+        return;
+      }
+      render();
+      if (hadTimes) planDrive(true);
+    }
     root.addEventListener("change", function (e) {
       var t = e.target;
       if (t.closest('[data-cell="panel"], [data-cell="orders"]')) return;
       if (t.matches('[data-cell="who"]')) {
-        if (t.value === "all" || t.value === "mine") { st.owner = t.value; st.ownerId = ""; }
-        else { st.owner = "all"; st.ownerId = t.value; }
+        var was = whoSig();
+        st.who = Array.prototype.slice.call(t.options).filter(function (o) {
+          return o.getAttribute("data-on") === "1" && o.value && o.value !== "all";
+        }).map(function (o) { return o.value; });
+        t.removeAttribute("data-html");   // repaint the face and ticks from st.who
+        if (whoSig() === was) { paintWho(); return; }
         syncUrl(); load(); return;
       }
       if (t.matches('[data-cell="min"]')) { st.min = Number(t.value) || 0; syncUrl(); render(); return; }
@@ -15384,6 +15803,7 @@
       if (!st.data && !st.loading) renderSide();   // the Show all button names the owner
     }).catch(function () { /* the drive's answer fills it */ });
 
+    paintTime();
     paintPoints();
     syncUrl();
     load();

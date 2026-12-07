@@ -25,8 +25,8 @@
    link set. So rail.js loads without defer. The rail's mark and Search carry
    data-side="home" / "search" so order placement can open
    its customer search in place (initApp()); elsewhere they are plain links.
-   The rail's empty [data-cell="hdr-links"] is filled by order placement
-   with HS Deal / HS Customer (FbRail.item()).
+   The rail's [data-cell="hdr-links"] stays empty: HS Deal / HS Customer /
+   Raw JSON no longer show in the sidebar (2026-12-07, on request).
 
    Layout (in the format of the ProfitPad CRM's Sidebar.tsx and, on phones,
    its BottomBar in MobileNav.tsx):
