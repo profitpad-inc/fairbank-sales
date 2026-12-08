@@ -554,6 +554,31 @@
       },
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Rep activity log (fairbank_sales_activity, 2026-12-08). One row per id in $5\n-- (comma list); an empty $5 writes nothing. Continues on error: the action\n-- itself already happened.\n-- $1 activity, $2 rep e_user_id, $3 login e_user_id, $4 login email,\n-- $5 ref ids, $6 e_customer_id, $7 HubSpot object id, $8 detail JSON.\nINSERT INTO fairbank_sales_activity (activity, e_user_id, login_e_user_id, login_email, ref_id, e_customer_id, hs_object_id, detail)\nSELECT $1::text, NULLIF(upper(btrim($2::text)), ''), NULLIF(upper(btrim($3::text)), ''), NULLIF(lower(btrim($4::text)), ''),\n  btrim(r), NULLIF(btrim($6::text), ''), NULLIF(btrim($7::text), ''), COALESCE(NULLIF(btrim($8::text), ''), '{}')::jsonb\nFROM unnest(string_to_array(NULLIF(btrim($5::text), ''), ',')) AS r\nWHERE btrim(r) <> ''\nRETURNING activity_id;\n",
+        "options": {
+          "queryReplacement": "={{ ['customer_created', $('Validate').first().json.input.eUserId, ($('Webhook').first().json.jwtPayload || {}).e_user_id || '', ($('Webhook').first().json.jwtPayload || {}).email || '', String(($json.body || {}).e_customer_id || ''), String(($json.body || {}).e_customer_id || ''), String(($json.body || {}).hs_id || ''), JSON.stringify({ name: ($json.body || {}).name || '', is_bill_to: !!($json.body || {}).is_bill_to, is_ship_to: !!($json.body || {}).is_ship_to, bill_to_id: ($json.body || {}).bill_to_id || '' })] }}"
+        }
+      },
+      "id": "3988b9cc-0f92-449d-a9a3-f02d76c33b81",
+      "name": "Postgres: log activity",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4560,
+        560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "One fairbank_sales_activity row (customer_created per Eclipse customer made). Continues on error."
     }
   ],
   "connections": {
@@ -802,6 +827,11 @@
         [
           {
             "node": "Respond",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Postgres: log activity",
             "type": "main",
             "index": 0
           }

@@ -4980,7 +4980,8 @@
       m.sending = true;
       setSendNote(null, null);
       refreshEmails(null);
-      postJson(API.sendOrderConfirmation, { e_sorder_id: m.id, to_emails: to, from_email: user.email })
+      // e_user_id: the rep the activity log credits (the one acted as, if any).
+      postJson(API.sendOrderConfirmation, { e_sorder_id: m.id, to_emails: to, from_email: user.email, e_user_id: user.e_user_id || "" })
         .then(function (d) {
           if (state.quoteModal !== m) return;
           m.sending = false;
@@ -5453,8 +5454,9 @@
       // (null while a price is still loading).
       var sum = summary();
       var subtotal = sum.unknown ? null : Math.round(sum.subtotal * 100) / 100;
-      // file_id: the PDF this dialog shows, attached to the email.
-      postJson(API.sendQuote, { e_sorder_id: m.id, file_id: m.quote.file_id, to_emails: to, from_email: user.email, subtotal: subtotal })
+      // file_id: the PDF this dialog shows, attached to the email. e_user_id:
+      // the rep the activity log credits (the one acted as, if any).
+      postJson(API.sendQuote, { e_sorder_id: m.id, file_id: m.quote.file_id, to_emails: to, from_email: user.email, subtotal: subtotal, e_user_id: user.e_user_id || "" })
         .then(function (d) {
           if (state.quoteModal !== m) return;
           m.sending = false;
@@ -8244,6 +8246,8 @@
     save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
     folderOpen: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
     userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
+    // Users page Dashboard Refresh (2026-12-08).
+    refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -14763,11 +14767,23 @@
       selected: null, draft: null, saving: false, saveError: "", saved: false,
     };
 
+    // Dashboard and Users tabs (2026-12-08, on request: "in the users pane,
+    // similar to the outlook sync, i'd like to add a dashboard tab, and then
+    // the users tab (which has what's already there)"). ?tab=users keeps the
+    // Users tab; ?hs_user_id= (an open user) implies it. Each tab loads its
+    // data the first time it is shown.
+    st.tab = params.get("tab") === "users" || params.get("hs_user_id") ? "users" : "dashboard";
+
     root.innerHTML =
-      '<div class="fcu">' +
+      '<div class="fcu" data-tab="' + st.tab + '">' +
       '<header class="fcu-head">' +
       '<div class="fcu-title">' + lucideIcon("userCog") + '<h1>Users</h1><span class="fcu-count" data-cell="count"></span></div>' +
       "</header>" +
+      '<div class="fop-switch fus-switch"><div class="fop-tabs" role="tablist">' +
+      '<button type="button" class="fop-tab" role="tab" data-utab="dashboard">Dashboard</button>' +
+      '<button type="button" class="fop-tab" role="tab" data-utab="users">Users</button>' +
+      "</div></div>" +
+      '<div class="fud" data-cell="dash" role="tabpanel"></div>' +
       '<div class="fcu-toolbar">' +
       '<label class="fcu-search">' + lucideIcon("search") +
       '<input type="search" id="fus-q" placeholder="Search users" aria-label="Search users" autocomplete="off"' +
@@ -15275,7 +15291,339 @@
     });
 
     cuBindPhone(root, render);
-    load();
+
+    var shell = root.querySelector(".fcu");
+    var dash = null, usersLoaded = false;
+    function showTab(tab) {
+      st.tab = tab;
+      shell.setAttribute("data-tab", tab);
+      setUrlParam("tab", tab === "users" ? "users" : null);
+      root.querySelectorAll("[data-utab]").forEach(function (b) {
+        var on = b.getAttribute("data-utab") === tab;
+        b.classList.toggle("fop-tab--active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      if (tab === "dashboard") {
+        if (!panel.hidden) closePanel();
+        if (!dash) dash = usersDashboard(root.querySelector('[data-cell="dash"]'));
+        dash.show();
+      } else if (!usersLoaded) {
+        usersLoaded = true;
+        load();
+      }
+    }
+    root.querySelector(".fus-switch").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-utab]");
+      if (!b || b.getAttribute("data-utab") === st.tab) return;
+      if (st.tab === "users" && !panel.hidden && !leaveEdit()) return;
+      showTab(b.getAttribute("data-utab"));
+    });
+    showTab(st.tab);
+  }
+
+  // ── Users page Dashboard tab (2026-12-08) ─────────────────────────────────
+  // On request: "in the dashboard tab, show these reports: Deals Created in
+  // HubSpot (webtool) by Outside Sales vs Bids/Orders Created in Eclipse by
+  // Outside Sales (screenshot1); same for contacts & customers". The sales-
+  // site versions of HubSpot reports 349638278 / 349636378, 349641160 /
+  // 349641345 and 349641997 / 349642069. Data: e-order-placement/admin/dashboard
+  // (admins only, read-only; n8n-flows/admin-dashboard.sdk.js).
+  // Decisions (user, 2026-12-08): a record is "made in the webtool" when the
+  // warehouse table fairbank_sales_activity logged it (HubSpot itself stores
+  // webtool and Eclipse-synced records alike, source "n8n"; the log replaced
+  // the HubSpot property webtool_created_by as the source the same day, on
+  // request: "swap to a postgres table for user activities"); the webtool
+  // side counts only those, not records made by hand in HubSpot; Outside Sales = users
+  // with an Eclipse ID. Each pair is two stacked column charts per month, one
+  // segment per rep. A rep keeps one colour across a pair: the eight reps with
+  // the largest share (webtool share + Eclipse share) get the eight series
+  // colours, everyone else is "Other". ?months= (3, 7 or 13; 7 like the
+  // HubSpot reports' Jun to Dec).
+  var ADMIN_DASHBOARD_API = N8N + "e-order-placement/admin/dashboard";
+  var FUD_MONTHS = [3, 7, 13];
+  var FUD_PAIRS = [
+    { key: "deals", noun: "Bids/Orders", unit: "bids/orders" },
+    { key: "contacts", noun: "Contacts", unit: "contacts" },
+    { key: "customers", noun: "Customers", unit: "customers" },
+  ];
+  var FUD_SLOTS = 8;
+
+  function usersDashboard(box) {
+    var params = readParams();
+    var months = Number(params.get("months"));
+    if (FUD_MONTHS.indexOf(months) < 0) months = 7;
+    var st = { data: null, loading: false, error: "", views: {} };
+    var shown = false;
+
+    function monthLabel(m, i, all) {
+      var d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1);
+      var withYear = i === 0 || m.slice(5) === "01" || all.length <= 7;
+      return d.toLocaleDateString(undefined, withYear ? { month: "short", year: "numeric" } : { month: "short" });
+    }
+    function monthLong(m) {
+      return new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    }
+    function fmt(n) { return Number(n || 0).toLocaleString(); }
+    // "2026-12-08" as a local date (new Date() would read it as UTC midnight,
+    // the day before in US time zones).
+    function dayText(ymd) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
+      return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+    }
+    function shortNum(n) { return n >= 10000 ? (n / 1000).toFixed(0) + "K" : n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 2 : 0).replace(/\.?0+$/, "") + "K" : String(n); }
+    function ticks(max) {
+      if (max <= 0) return [0, 1];
+      var raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step;
+      var f = raw / mag;
+      step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+      if (step < 1) step = 1;
+      var out = [];
+      for (var t = 0; t <= max + step * 0.001; t += step) out.push(Math.round(t * 100) / 100);
+      if (out[out.length - 1] < max) out.push(out[out.length - 1] + step);
+      return out;
+    }
+
+    function nameOf(id) {
+      var u = (st.data.users || []).filter(function (x) { return x.e_user_id === id; })[0];
+      return (u && u.name) || id;
+    }
+
+    // rows [month, rep, n] → { reps, cols: [{ m, total, parts: { rep: n } }] }
+    function tableOf(rows) {
+      var byM = {};
+      st.data.months.forEach(function (m) { byM[m] = { m: m, total: 0, parts: {} }; });
+      (rows || []).forEach(function (r) {
+        var c = byM[r[0]];
+        if (!c) return;
+        var n = Number(r[2]) || 0;
+        c.parts[r[1]] = (c.parts[r[1]] || 0) + n;
+        c.total += n;
+      });
+      return st.data.months.map(function (m) { return byM[m]; });
+    }
+
+    // The pair's colour slots: rank reps by webtool share + Eclipse share.
+    function slotsFor(a, b) {
+      var score = {};
+      [a, b].forEach(function (cols) {
+        var sum = cols.reduce(function (s, c) { return s + c.total; }, 0);
+        if (!sum) return;
+        cols.forEach(function (c) {
+          Object.keys(c.parts).forEach(function (rep) { score[rep] = (score[rep] || 0) + c.parts[rep] / sum; });
+        });
+      });
+      var reps = Object.keys(score).sort(function (x, y) { return score[y] - score[x] || (x < y ? -1 : 1); });
+      var slot = {};
+      reps.slice(0, FUD_SLOTS).forEach(function (rep, i) { slot[rep] = i + 1; });
+      return { order: reps.slice(0, FUD_SLOTS), slot: slot, other: reps.length > FUD_SLOTS };
+    }
+
+    // One column's segments, bottom up: the colour slots in order, then Other.
+    function segments(col, slots) {
+      var segs = [], other = 0, otherReps = 0;
+      slots.order.forEach(function (rep) { if (col.parts[rep]) segs.push({ rep: rep, n: col.parts[rep], slot: slots.slot[rep] }); });
+      Object.keys(col.parts).forEach(function (rep) { if (!slots.slot[rep] && col.parts[rep]) { other += col.parts[rep]; otherReps++; } });
+      if (other) segs.push({ rep: "", n: other, slot: 0, reps: otherReps });
+      return segs;
+    }
+
+    function legendHtml(slots) {
+      var items = slots.order.map(function (rep) {
+        return '<li><span class="fud-sw fud-s' + slots.slot[rep] + '"></span>' + esc(nameOf(rep)) + "</li>";
+      });
+      if (slots.other) items.push('<li><span class="fud-sw fud-s0"></span>Other reps</li>');
+      return items.length ? '<ul class="fud-legend" aria-label="Reps">' + items.join("") + "</ul>" : "";
+    }
+
+    function chartHtml(cols, slots, unit) {
+      var max = cols.reduce(function (m, c) { return Math.max(m, c.total); }, 0);
+      var tk = ticks(max), top = tk[tk.length - 1];
+      var pct = function (v) { return (v / top * 100).toFixed(3) + "%"; };
+      var grid = tk.map(function (t) {
+        return '<span class="fud-grid' + (t === 0 ? " is-zero" : "") + '" style="bottom:' + pct(t) + '"></span>';
+      }).join("");
+      var yAxis = tk.map(function (t) { return '<span class="fud-ytick" style="bottom:' + pct(t) + '">' + shortNum(t) + "</span>"; }).join("");
+      var bars = cols.map(function (c, i) {
+        var segs = segments(c, slots);
+        var stack = segs.map(function (s, k) {
+          return '<span class="fud-seg fud-s' + s.slot + (k === segs.length - 1 ? " is-top" : "") + '" style="height:' + (s.n / top * 100).toFixed(3) + '%"></span>';
+        }).join("");
+        return '<div class="fud-col" data-i="' + i + '">' +
+          (c.total ? '<span class="fud-total" style="bottom:' + pct(c.total) + '">' + shortNum(c.total) + "</span>" : "") +
+          '<span class="fud-stack" style="height:' + pct(c.total) + '">' + stack + "</span></div>";
+      }).join("");
+      var xAxis = cols.map(function (c, i, all) { return "<span>" + esc(monthLabel(c.m, i, all.map(function (x) { return x.m; }))) + "</span>"; }).join("");
+      return '<div class="fud-plotwrap">' +
+        '<div class="fud-y" aria-hidden="true">' + yAxis + "</div>" +
+        '<div class="fud-plot">' +
+          '<div class="fud-grids" aria-hidden="true">' + grid + "</div>" +
+          '<div class="fud-cols" role="img" aria-label="' + esc("Number of " + unit + " per month, stacked by rep. The Table view lists every value.") + '">' + bars + "</div>" +
+        "</div>" +
+        '<div class="fud-x" aria-hidden="true">' + xAxis + "</div>" +
+        "</div>";
+    }
+
+    function tableHtml(cols, slots) {
+      var reps = {};
+      cols.forEach(function (c) { Object.keys(c.parts).forEach(function (r) { reps[r] = (reps[r] || 0) + c.parts[r]; }); });
+      var list = Object.keys(reps).sort(function (a, b) { return reps[b] - reps[a] || (nameOf(a) < nameOf(b) ? -1 : 1); });
+      if (!list.length) return "";
+      var head = "<tr><th>Rep</th>" + cols.map(function (c, i, all) { return '<th class="num">' + esc(monthLabel(c.m, i, all.map(function (x) { return x.m; }))) + "</th>"; }).join("") + '<th class="num">Total</th></tr>';
+      var body = list.map(function (r) {
+        return "<tr><td>" + (slots.slot[r] ? '<span class="fud-sw fud-s' + slots.slot[r] + '"></span>' : '<span class="fud-sw fud-s0"></span>') + esc(nameOf(r)) + "</td>" +
+          cols.map(function (c) { return '<td class="num">' + (c.parts[r] ? fmt(c.parts[r]) : "") + "</td>"; }).join("") +
+          '<td class="num">' + fmt(reps[r]) + "</td></tr>";
+      }).join("");
+      var sum = cols.reduce(function (s, c) { return s + c.total; }, 0);
+      var foot = '<tr class="fud-total-row"><td>Total</td>' + cols.map(function (c) { return '<td class="num">' + fmt(c.total) + "</td>"; }).join("") + '<td class="num">' + fmt(sum) + "</td></tr>";
+      return '<div class="fud-table"><table><thead>' + head + "</thead><tbody>" + body + foot + "</tbody></table></div>";
+    }
+
+    function cardHtml(id, title, cols, slots, unit, note, emptyText) {
+      var view = st.views[id] || "chart";
+      var sum = cols.reduce(function (s, c) { return s + c.total; }, 0);
+      var bodyHtml = !sum
+        ? '<div class="fud-empty">' + esc(emptyText) + "</div>"
+        : view === "table" ? tableHtml(cols, slots) : chartHtml(cols, slots, unit);
+      return '<section class="fud-card" data-card="' + id + '">' +
+        '<header class="fud-card__head"><h2>' + esc(title) + "</h2>" +
+        '<span class="fud-card__sum">' + fmt(sum) + "</span>" +
+        '<div class="fcu-toggle fud-view" role="group" aria-label="View">' +
+        '<button type="button" data-view="chart" aria-pressed="' + (view === "chart") + '">Chart</button>' +
+        '<button type="button" data-view="table" aria-pressed="' + (view === "table") + '">Table</button></div></header>' +
+        (sum && view === "chart" ? legendHtml(slots) : "") +
+        '<div class="fud-body" data-cols="' + id + '">' + bodyHtml + "</div>" +
+        (note ? '<p class="fud-note">' + esc(note) + "</p>" : "") +
+        "</section>";
+    }
+
+    var tip = null;
+    var colsById = {};
+
+    function render() {
+      var monthBtns = FUD_MONTHS.map(function (n) {
+        return '<button type="button" data-months="' + n + '" aria-pressed="' + (n === months) + '">' + n + " months</button>";
+      }).join("");
+      var head = '<div class="fud-bar">' +
+        '<p class="fud-intro">Outside sales: users with an Eclipse ID. Made in the webtool: records whose HubSpot "Created in Webtool by" is set. Made in Eclipse: everything else synced from Eclipse.</p>' +
+        '<div class="fcu-toggle fud-months" role="group" aria-label="Months shown">' + monthBtns + "</div>" +
+        '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reload">' + lucideIcon("refresh") + "<span>Refresh</span></button>" +
+        "</div>";
+      if (st.loading && !st.data) {
+        box.innerHTML = head + '<div class="fcu-empty-state"><span class="fop-spinner" aria-hidden="true"></span><strong>Loading the dashboard…</strong><span>Counting HubSpot records; this can take about 20 seconds.</span></div>';
+        return;
+      }
+      if (st.error && !st.data) {
+        box.innerHTML = head + '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>";
+        return;
+      }
+      var d = st.data;
+      var warn = (d.warnings || []).concat(st.error ? ["Could not refresh: " + st.error] : []);
+      var marked = dayText(d.activity_logged_since || d.webtool_marked_since);
+      var logged = d.orders_logged_since;
+      colsById = {};
+      var html = FUD_PAIRS.map(function (p) {
+        var rep = (d.reports || {})[p.key] || {};
+        var a = tableOf(rep.webtool), b = tableOf(rep.eclipse);
+        var slots = slotsFor(a, b);
+        colsById[p.key + "-w"] = { cols: a, slots: slots };
+        colsById[p.key + "-e"] = { cols: b, slots: slots };
+        var eNote = p.key === "deals" && logged && d.months[0] + "-01" < logged
+          ? "Eclipse orders come from the warehouse copy, which has logged orders since " + dayText(logged) + "; months before that count only orders changed after that date."
+          : "";
+        return '<div class="fud-pair">' +
+          cardHtml(p.key + "-w", p.noun + " Created in the Webtool", a, slots, p.unit, "",
+            "No " + p.unit + " logged as made in the webtool in these months." + (marked ? " Logging started " + marked + "; earlier ones count as Eclipse." : " Earlier ones count as Eclipse.")) +
+          cardHtml(p.key + "-e", p.noun + " Created in Eclipse", b, slots, p.unit, eNote, "No " + p.unit + " in these months.") +
+          "</div>";
+      }).join("");
+      box.innerHTML = head +
+        (warn.length ? '<div class="fcu-warn">' + warn.map(esc).join("<br>") + "</div>" : "") +
+        (st.loading ? '<div class="fud-refreshing">Refreshing…</div>' : "") +
+        html + '<div class="fud-tip" role="tooltip" hidden></div>';
+      tip = box.querySelector(".fud-tip");
+    }
+
+    function load() {
+      var key = viewCacheKey("admin-dashboard", { months: months });
+      var cached = viewCacheGet(key);
+      if (cached) st.data = cached;
+      st.loading = true;
+      st.error = "";
+      render();
+      getJson(ADMIN_DASHBOARD_API, { months: months }, 60000).then(function (d) {
+        if (!d || !d.success) throw new Error((d && d.error) || "Could not load the dashboard.");
+        st.data = d;
+        viewCacheSet(key, d);
+      }).catch(function (err) {
+        st.error = (err && err.message) || "Could not load the dashboard.";
+      }).then(function () {
+        st.loading = false;
+        render();
+      });
+    }
+
+    box.addEventListener("click", function (e) {
+      var m = e.target.closest("[data-months]");
+      if (m) {
+        var n = Number(m.getAttribute("data-months"));
+        if (n !== months) { months = n; setUrlParam("months", n === 7 ? null : n); load(); }
+        return;
+      }
+      if (e.target.closest('[data-action="reload"]')) {
+        try { window.sessionStorage.removeItem(viewCacheKey("admin-dashboard", { months: months })); } catch (x) { /* ignore */ }
+        load();
+        return;
+      }
+      var v = e.target.closest("[data-view]");
+      if (v) {
+        var card = v.closest("[data-card]").getAttribute("data-card");
+        st.views[card] = v.getAttribute("data-view");
+        render();
+      }
+    });
+
+    // Hover card for the column under the pointer: every rep that month.
+    function hideTip() {
+      if (tip) tip.hidden = true;
+      box.querySelectorAll(".fud-col.hover").forEach(function (c) { c.classList.remove("hover"); });
+    }
+    box.addEventListener("mousemove", function (e) {
+      var colsEl = e.target.closest(".fud-cols");
+      if (!colsEl || !tip) { hideTip(); return; }
+      var id = colsEl.closest("[data-cols]").getAttribute("data-cols");
+      var info = colsById[id];
+      if (!info) return;
+      var r = colsEl.getBoundingClientRect();
+      var i = Math.min(info.cols.length - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * info.cols.length)));
+      var c = info.cols[i];
+      box.querySelectorAll(".fud-col.hover").forEach(function (x) { x.classList.remove("hover"); });
+      if (colsEl.children[i]) colsEl.children[i].classList.add("hover");
+      var reps = Object.keys(c.parts).sort(function (a, b) { return c.parts[b] - c.parts[a]; });
+      var shownReps = reps.slice(0, 12);
+      tip.innerHTML = '<div class="fud-tip__head">' + esc(monthLong(c.m)) + "</div>" +
+        (reps.length ? shownReps.map(function (rep) {
+          var s = info.slots.slot[rep] || 0;
+          return '<div class="fud-tip__row"><span><span class="fud-sw fud-s' + s + '"></span>' + esc(nameOf(rep)) + "</span><strong>" + fmt(c.parts[rep]) + "</strong></div>";
+        }).join("") : '<div class="fud-tip__row"><span>None</span></div>') +
+        (reps.length > shownReps.length ? '<div class="fud-tip__more">' + (reps.length - shownReps.length) + " more reps</div>" : "") +
+        '<div class="fud-tip__row fud-tip__total"><span>Total</span><strong>' + fmt(c.total) + "</strong></div>";
+      tip.hidden = false;
+      var br = box.getBoundingClientRect();
+      var x = e.clientX - br.left + 16, y = e.clientY - br.top + 16;
+      if (x + tip.offsetWidth > box.clientWidth - 8) x = Math.max(8, e.clientX - br.left - tip.offsetWidth - 16);
+      tip.style.left = x + "px";
+      tip.style.top = y + "px";
+    });
+    box.addEventListener("mouseleave", hideTip);
+
+    return {
+      show: function () {
+        if (shown) return;
+        shown = true;
+        load();
+      },
+    };
   }
 
   // True when this page is framed inside the Customers page's orders panel

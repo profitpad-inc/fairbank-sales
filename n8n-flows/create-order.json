@@ -1024,6 +1024,31 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Rep activity log (fairbank_sales_activity, 2026-12-08). One row per id in $5\n-- (comma list); an empty $5 writes nothing. Continues on error: the action\n-- itself already happened.\n-- $1 activity, $2 rep e_user_id, $3 login e_user_id, $4 login email,\n-- $5 ref ids, $6 e_customer_id, $7 HubSpot object id, $8 detail JSON.\nINSERT INTO fairbank_sales_activity (activity, e_user_id, login_e_user_id, login_email, ref_id, e_customer_id, hs_object_id, detail)\nSELECT $1::text, NULLIF(upper(btrim($2::text)), ''), NULLIF(upper(btrim($3::text)), ''), NULLIF(lower(btrim($4::text)), ''),\n  btrim(r), NULLIF(btrim($6::text), ''), NULLIF(btrim($7::text), ''), COALESCE(NULLIF(btrim($8::text), ''), '{}')::jsonb\nFROM unnest(string_to_array(NULLIF(btrim($5::text), ''), ',')) AS r\nWHERE btrim(r) <> ''\nRETURNING activity_id;\n",
+        "options": {
+          "queryReplacement": "={{ ['order_created', $('Validate').first().json.input.writer, ($('Webhook').first().json.jwtPayload || {}).e_user_id || '', ($('Webhook').first().json.jwtPayload || {}).email || '', ($json.e_sorder_ids || []).join(','), $('Validate').first().json.input.billToId, '', JSON.stringify({ status: $('Validate').first().json.input.orderStatus, ship_to_id: $('Validate').first().json.input.shipToId, ship_branch: $('Validate').first().json.input.shipBranch, warning: $json.warning || '' })] }}"
+        }
+      },
+      "id": "b6b1466c-edcc-4074-ae07-e3b585942c6e",
+      "name": "Postgres: log activity",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4780,
+        1000
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "One fairbank_sales_activity row (order_created per generation made). Continues on error."
     }
   ],
   "connections": {
@@ -1508,6 +1533,11 @@
         [
           {
             "node": "Emit changelog",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Postgres: log activity",
             "type": "main",
             "index": 0
           }

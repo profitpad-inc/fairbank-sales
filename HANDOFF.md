@@ -59,7 +59,7 @@ docs/
   order-placement/new-customer/   New customer / new ship-to form (index.html only; same ../app.js and ../styles.css, data-page="new-customer")
   order-placement/customers/      Customers table (index.html only; same ../app.js and ../styles.css, data-page="customers"), webhook e-order-placement/customers
   order-placement/orders/         Orders table, HubSpot deals (index.html only; same ../app.js and ../styles.css, data-page="deals"), webhook e-order-placement/deals
-  order-placement/users/          Users (admins only; index.html only; same ../app.js and ../styles.css, data-page="users"), webhooks e-order-placement/admin/users and admin/user-update
+  order-placement/users/          Users (admins only; Dashboard and Users tabs; index.html only; same ../app.js and ../styles.css, data-page="users"), webhooks e-order-placement/admin/users, admin/user-update and admin/dashboard
   sales-outreach/                 Sales Outreach call list (plain page like product-lookup; reuses ../order-placement/styles.css), webhook sales-outreach/customers
   sales-blitz/                    Sales Blitz route planner, desktop only (index.html only; ../order-placement/app.js and styles.css, data-page="blitz"), webhooks e-order-placement/sales-blitz/route and .../legs, saved routes .../routes and .../route-save (table sales_blitz_routes)
 n8n-flows/
@@ -100,6 +100,8 @@ n8n-flows/
   contact-create.sdk.js           POST e-order-placement/contact-create     (Contacts tab Create contact: HubSpot contact owned by the customer's owner, linked to the customer, plus the warehouse rows; live workflow BPW30TOUEWBgC4de, published 2026-12-08)
   contact-update.sdk.js           POST e-order-placement/contact-update     (Contacts tab edit pencil: changes name, title, first email, first phone in HubSpot, then rewrites the hs_contacts row; live workflow MemHa2wVF86sV1W3, published 2026-12-08)
   stale-bids-duplicate.sdk.js     daily: 6-month-old bids whose bill-to has a later order → Lost, Lost Reason Duplicate (HubSpot only; workflow 09DMxBwGy8i91mIf, created 2026-12-08, not published)
+  admin-dashboard.sdk.js          GET  e-order-placement/admin/dashboard    (Users page Dashboard tab: webtool vs Eclipse counts per rep and month; admins only; workflow xh5BU4ksQ85m8Ed2, published 2026-12-08)
+  webtool-created-by-property.sdk.js  one-off: HubSpot property webtool_created_by on deals, contacts, companies (Hx05KXUp1pQL3L7n, run 2026-12-08)
   admin-users-list.json           GET  e-order-placement/admin/users        (Users page: every HubSpot user + property options; admins only; live workflow o3Bs8lVlNzV65Jk6, published 2026-11-26)
   admin-user-update.json          POST e-order-placement/admin/user-update  (Users page: change one user's settings; admins only; live workflow Sy6ilKGU1dxjIQ6r, published 2026-11-26)
   v1-inventory-lookup.json        POST e-order-placement/v1/inventory-lookup

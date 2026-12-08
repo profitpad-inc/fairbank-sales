@@ -245,6 +245,28 @@
         }
       },
       "notes": "Login log for the sales site (session renewals). Safe to re-run."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- What reps do in the sales site, one row per thing done (2026-12-08, on request:\n-- \"throw a log in there whenever a rep creates an order, contact, or customer, or\n-- sends a quote or an order confirmation\"). Written by create order, contact\n-- create, new prospect, new customer, send quote, send order confirmation; read by\n-- e-order-placement: admin dashboard. Safe to re-run: never drops anything.\n-- activity: order_created | contact_created | prospect_created | customer_created\n--           | quote_sent | confirmation_sent\n-- e_user_id: the rep it counts for (the order's writer, or the rep the page is\n-- acting as); login_*: who was signed in. ref_id: e_sorder_id, HubSpot contact or\n-- company id, or e_customer_id.\nCREATE TABLE IF NOT EXISTS fairbank_sales_activity (\n  activity_id      BIGSERIAL PRIMARY KEY,\n  logged_at        TIMESTAMPTZ NOT NULL DEFAULT now(),\n  activity         TEXT NOT NULL,\n  e_user_id        TEXT,\n  login_e_user_id  TEXT,\n  login_email      TEXT,\n  ref_id           TEXT,\n  e_customer_id    TEXT,\n  hs_object_id     TEXT,\n  detail           JSONB NOT NULL DEFAULT '{}'::jsonb\n);\n\nCREATE INDEX IF NOT EXISTS fairbank_sales_activity_at ON fairbank_sales_activity (logged_at DESC);\nCREATE INDEX IF NOT EXISTS fairbank_sales_activity_kind_at ON fairbank_sales_activity (activity, logged_at DESC);\nCREATE INDEX IF NOT EXISTS fairbank_sales_activity_user_at ON fairbank_sales_activity (e_user_id, logged_at DESC);\n\nSELECT count(*)::int AS rows FROM fairbank_sales_activity;",
+        "options": {}
+      },
+      "id": "7355029c-f75c-4ee7-bcff-1843fb79f619",
+      "name": "fairbank_sales_activity table",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        224,
+        -672
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "notes": "Rep activity log for the sales site (orders, contacts, customers, quote and confirmation sends). Safe to re-run."
     }
   ],
   "connections": {
@@ -268,6 +290,11 @@
           },
           {
             "node": "fairbank_sales_logins table",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "fairbank_sales_activity table",
             "type": "main",
             "index": 0
           }

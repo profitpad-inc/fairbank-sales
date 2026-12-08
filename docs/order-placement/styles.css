@@ -4071,3 +4071,98 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
   html.fop-on-order .fop-tabbar { display: none; }
   html.fop-on-order body.fop-has-rail .fop-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 }
+
+/* ── Users page tabs and Dashboard (2026-12-08) ─────────────────────────────
+   Dashboard / Users tabs under the title (the Outlook Sync page's .fop-tabs).
+   .fcu[data-tab] hides the other tab's parts. The Dashboard (.fud) is three
+   pairs of stacked column charts: made in the webtool vs made in Eclipse, per
+   month, one segment per rep. Series colours: the dataviz reference
+   categorical palette (8 slots, validated; dark steps for the dark default,
+   light steps under html[data-theme="light"]); slot 0 = "Other reps", gray.
+   2px surface gap between segments, 4px rounded top on each column. */
+.fus-switch { margin: 12px 0 14px; }
+.fcu[data-tab="dashboard"] > :is(.fcu-toolbar, .fcu-warn, .fcu-frame),
+.fcu[data-tab="dashboard"] .fcu-count { display: none !important; }
+.fcu[data-tab="users"] > .fud { display: none; }
+.fud {
+  --fud-surface: #0f2042;
+  --fud-s0: #5b6b84;
+  --fud-s1: #338ced; --fud-s2: #e76624; --fud-s3: #00a888; --fud-s4: #d28e05;
+  --fud-s5: #e24d8b; --fud-s6: #0aac23; --fud-s7: #9887ef; --fud-s8: #eb6263;
+  position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 24px;
+}
+html[data-theme="light"] .fud {
+  --fud-surface: #ffffff;
+  --fud-s0: #b4bcc8;
+  --fud-s1: #257de0; --fud-s2: #f47230; --fud-s3: #00b894; --fud-s4: #f2a600;
+  --fud-s5: #ee7fac; --fud-s6: #008a17; --fud-s7: #6a4ce2; --fud-s8: #ec4647;
+}
+.fud-s0 { background: var(--fud-s0); } .fud-s1 { background: var(--fud-s1); } .fud-s2 { background: var(--fud-s2); }
+.fud-s3 { background: var(--fud-s3); } .fud-s4 { background: var(--fud-s4); } .fud-s5 { background: var(--fud-s5); }
+.fud-s6 { background: var(--fud-s6); } .fud-s7 { background: var(--fud-s7); } .fud-s8 { background: var(--fud-s8); }
+
+.fud-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.fud-intro { flex: 1 1 320px; margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.fud-bar .fop-btn svg { width: 16px; height: 16px; }
+.fud-refreshing { margin: -6px 0 10px; font-size: 12px; color: var(--muted); }
+.fud > .fcu-warn { margin-bottom: 12px; }
+
+.fud-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 1023px) { .fud-pair { grid-template-columns: minmax(0, 1fr); } }
+.fud-card { min-width: 0; padding: 16px 18px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--fud-surface); }
+.fud-card__head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fud-card__head h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; color: var(--white); }
+.fud-card__sum { font-size: 13px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fud-view button { padding: 2px 10px; }
+.fud-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--text); }
+.fud-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.fud-sw { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.fud-legend .fud-sw { margin-right: 0; }
+.fud-body { margin-top: 10px; }
+.fud-empty { display: grid; place-items: center; min-height: 160px; padding: 16px; text-align: center; font-size: 13px; color: var(--muted); }
+.fud-note { margin: 10px 0 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+
+/* Plot: y ticks on the left, columns, month labels under. */
+.fud-plotwrap { display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: 220px auto; }
+.fud-y { position: relative; grid-row: 1; grid-column: 1; }
+.fud-ytick { position: absolute; right: 8px; transform: translateY(50%); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fud-plot { position: relative; grid-row: 1; grid-column: 2; margin-top: 18px; }
+.fud-y { margin-top: 18px; }
+.fud-grids { position: absolute; inset: 0; pointer-events: none; }
+.fud-grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.fud-grid.is-zero { border-top-color: var(--steel); }
+.fud-cols { position: absolute; inset: 0; display: flex; }
+.fud-col { position: relative; flex: 1 1 0; display: flex; justify-content: center; align-items: flex-end; height: 100%; }
+.fud-col.hover { background: rgba(143, 164, 194, 0.08); }
+.fud-stack { display: flex; flex-direction: column-reverse; width: 56%; max-width: 64px; min-width: 10px; overflow: hidden; border-radius: 4px 4px 0 0; }
+.fud-seg { display: block; flex: none; min-height: 1px; box-shadow: 0 2px 0 var(--fud-surface) inset; }
+.fud-seg:first-child { box-shadow: none; }
+.fud-total { position: absolute; left: 0; right: 0; transform: translateY(-4px); text-align: center; font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.fud-x { grid-row: 2; grid-column: 2; display: flex; padding-top: 6px; }
+.fud-x span { flex: 1 1 0; min-width: 0; text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Table view */
+.fud-table { overflow-x: auto; }
+.fud-table table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.fud-table th { padding: 5px 6px; text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.fud-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--text); white-space: nowrap; }
+.fud-table .num { text-align: right; }
+.fud-total-row td { font-weight: 600; border-bottom: 0; }
+
+/* Hover card */
+.fud-tip { position: absolute; z-index: 20; min-width: 190px; max-width: 280px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel); box-shadow: 0 8px 24px var(--shadow); pointer-events: none; font-size: 12px; color: var(--text); }
+.fud-tip[hidden] { display: none; }
+.fud-tip__head { margin-bottom: 6px; font-weight: 600; color: var(--white); }
+.fud-tip__row { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
+.fud-tip__row span { display: inline-flex; align-items: center; min-width: 0; }
+.fud-tip__more { padding: 2px 0; color: var(--muted); }
+.fud-tip__total { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); font-weight: 600; }
+
+@media (max-width: 767px) {
+  .fud { overflow: visible; }
+  .fud-card { padding: 14px 12px 12px; }
+  .fud-plotwrap { grid-template-columns: 30px minmax(0, 1fr); grid-template-rows: 180px auto; }
+  .fud-total { font-size: 10px; }
+  .fud-x span { font-size: 10px; }
+}

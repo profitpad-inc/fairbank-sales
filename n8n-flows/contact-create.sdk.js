@@ -212,6 +212,21 @@ const msg = String((j.error && (j.error.message || j.error)) || 'no answer from 
 return { "statusCode": 200, "body": { "success": true, "contact": { "id": id }, "warning": "Saved in HubSpot; the tool shows it after the next sync (" + msg + ")." } };
 ` } } });
 
+const logActivity = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { name: 'Postgres: log activity', position: [3080, 240], credentials: PG,
+  onError: 'continueRegularOutput', notes: 'One fairbank_sales_activity row (contact_created). Continues on error.',
+  parameters: { operation: 'executeQuery', query: `-- Rep activity log (fairbank_sales_activity, 2026-12-08). One row per id in $5
+-- (comma list); an empty $5 writes nothing. Continues on error: the action
+-- itself already happened.
+-- $1 activity, $2 rep e_user_id, $3 login e_user_id, $4 login email,
+-- $5 ref ids, $6 e_customer_id, $7 HubSpot object id, $8 detail JSON.
+INSERT INTO fairbank_sales_activity (activity, e_user_id, login_e_user_id, login_email, ref_id, e_customer_id, hs_object_id, detail)
+SELECT $1::text, NULLIF(upper(btrim($2::text)), ''), NULLIF(upper(btrim($3::text)), ''), NULLIF(lower(btrim($4::text)), ''),
+  btrim(r), NULLIF(btrim($6::text), ''), NULLIF(btrim($7::text), ''), COALESCE(NULLIF(btrim($8::text), ''), '{}')::jsonb
+FROM unnest(string_to_array(NULLIF(btrim($5::text), ''), ',')) AS r
+WHERE btrim(r) <> ''
+RETURNING activity_id;
+`, options: { queryReplacement: expr("{{ ['contact_created', $('Check').first().json.params[1], $('Check').first().json.params[1], (($('Verify session').first().json.payload || $('Verify session').first().json || {}).email || ''), String($('HubSpot OK?').first().json.id || ''), '', String($('HubSpot OK?').first().json.id || ''), JSON.stringify({ company_id: $('Check').first().json.company })] }}") } } } });
+
 const respond = node({ type: 'n8n-nodes-base.respondToWebhook', version: 1.1, config: { name: 'Respond', position: [3080, 0],
   parameters: { respondWith: 'json', responseBody: expr('{{ JSON.stringify($json.body) }}'), options: { responseCode: expr('{{ $json.statusCode || 200 }}') } } } });
 
@@ -220,7 +235,7 @@ export default workflow('contact-create', 'e-order-placement: contact create')
     .onTrue(verify.to(check).to(okQ
       .onTrue(allowed.to(decide).to(okQ2
         .onTrue(hsCreate.to(afterHs).to(okQ3
-          .onTrue(save.to(shape).to(respond))
+          .onTrue(save.to(shape).to([respond, logActivity]))
           .onFalse(respond)))
         .onFalse(respond)))
       .onFalse(respond)))
