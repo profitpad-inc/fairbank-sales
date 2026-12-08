@@ -2608,6 +2608,8 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-prop__btns { display: flex; gap: 2px; margin: -4px 0 -4px auto; }
 .fcu-prop__btns .fcu-copy { margin: 0; }
 @media (hover: none) { .fcu-copy { opacity: 1; } }
+/* Keeps a copy button on the line of its value's last word (2026-12-08). */
+.fcu-nobr { white-space: nowrap; }
 .fcu-ed { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .fcu-ed .fop-input { width: 100%; box-sizing: border-box; font-size: 14px; }
 .fcu-ed__text { resize: vertical; min-height: 84px; font-family: inherit; line-height: 1.45; }
@@ -2711,6 +2713,8 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
   font-size: 11px; line-height: 18px; vertical-align: 1px;
   color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent);
 }
+/* No Primary tag on phones (2026-12-08, on request); the first row is still the primary. */
+@media (max-width: 767px) { .fcu-mv__primary { display: none; } }
 /* Created / Modified: a footer bar at the bottom of the panel, Created left,
    Modified right (2026-11-27, like ProfitPad CRM's record card). Same
    background as the panel (white in light), body text colour (dark gray in

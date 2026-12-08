@@ -33,6 +33,10 @@ Cross references written before the split ("see X above") may point to a section
 
 A static GitHub Pages site (`/docs`) that replaces the HubSpot CMS pages on `sales.fairbankequipment.com`. Reps use it for product inquiry (pricing and stock) and order placement. Every HubSpot and Eclipse call goes through n8n webhooks on `n8n.fairbankequipment.com`. The original HubSpot app (deal-based CRM card plus two serverless functions) is symlinked at `eclipse-branch-selector/` for reference only. It is read-only.
 
+## HubSpot → Eclipse flows: keep the cancellation one (2026-12-08, user)
+
+Many HubSpot → Eclipse flows will probably be turned off, since the webtool now does what they did. **Do not turn off the "cancelled - HubSpot → eclipse" flow**: it is how a deal moved to Lost in HubSpot gets cancelled in Eclipse, and `stale bids: lost as duplicate` (see `handoff/flows-crm.md`) depends on it.
+
 ## Screen sizes to test (2026-12-08, on request)
 
 Some reps use phones that show only **320 CSS px** of width. Dave's Samsung measured about 320 x 515 visible, likely with display zoom turned up. That is narrower than the usual 360 to 412. **Every UI check must include 320px wide**, as well as the usual phone width and desktop. At that size, check for no sideways page scroll (`document.documentElement.scrollWidth` equals the width), no clipped button labels, and that fixed bars don't cover the content. See "Existing order on a narrow phone" in `handoff/order-placement.md` for what broke at that width.
@@ -95,6 +99,7 @@ n8n-flows/
   deals-list.json                 GET  e-order-placement/deals       (Orders table, HubSpot deals 100 a page; live workflow 9bYJRApdEU5meibv, published 2026-11-26)
   contact-create.sdk.js           POST e-order-placement/contact-create     (Contacts tab Create contact: HubSpot contact owned by the customer's owner, linked to the customer, plus the warehouse rows; live workflow BPW30TOUEWBgC4de, published 2026-12-08)
   contact-update.sdk.js           POST e-order-placement/contact-update     (Contacts tab edit pencil: changes name, title, first email, first phone in HubSpot, then rewrites the hs_contacts row; live workflow MemHa2wVF86sV1W3, published 2026-12-08)
+  stale-bids-duplicate.sdk.js     daily: 6-month-old bids whose bill-to has a later order → Lost, Lost Reason Duplicate (HubSpot only; workflow 09DMxBwGy8i91mIf, created 2026-12-08, not published)
   admin-users-list.json           GET  e-order-placement/admin/users        (Users page: every HubSpot user + property options; admins only; live workflow o3Bs8lVlNzV65Jk6, published 2026-11-26)
   admin-user-update.json          POST e-order-placement/admin/user-update  (Users page: change one user's settings; admins only; live workflow Sy6ilKGU1dxjIQ6r, published 2026-11-26)
   v1-inventory-lookup.json        POST e-order-placement/v1/inventory-lookup

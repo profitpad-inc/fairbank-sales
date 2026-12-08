@@ -10001,11 +10001,18 @@
   function cuCopyBtn(text, what) {
     return '<button type="button" class="fcu-copy" data-action="copy" data-copy="' + esc(text) + '" title="Copy ' + esc(what) + '" aria-label="Copy ' + esc(what) + '">' + lucideIcon("copy") + "</button>";
   }
+  // Text with its copy button glued to the last word (2026-12-08, on
+  // request): the button never wraps onto a line of its own. `between` is
+  // HTML that sits between the text and the button (the Primary pill).
+  function cuWithCopy(text, what, between) {
+    var t = String(text == null ? "" : text), i = t.lastIndexOf(" ");
+    return esc(t.slice(0, i + 1)) + '<span class="fcu-nobr">' + esc(t.slice(i + 1)) + (between || "") + cuCopyBtn(t, what) + "</span>";
+  }
   function cuPhonesHtml(list, what) {
     if (!list.length) return '<span class="fcu-empty">--</span>';
     return '<table class="fcu-mv"><tbody>' + list.map(function (p, i) {
-      return "<tr><td class=\"fcu-mv__value\"><span>" + esc(p.number) + "</span>" +
-        (i === 0 && list.length > 1 ? '<span class="fcu-mv__primary">Primary</span>' : "") + cuCopyBtn(p.number, what || "phone") + "</td>" +
+      return "<tr><td class=\"fcu-mv__value\">" +
+        cuWithCopy(p.number, what || "phone", i === 0 && list.length > 1 ? '<span class="fcu-mv__primary">Primary</span>' : "") + "</td>" +
         '<td class="fcu-mv__label">' + esc(p.label) + "</td></tr>";
     }).join("") + "</tbody></table>";
   }
@@ -12182,7 +12189,7 @@
           ? '<div class="fcu-prop fcu-prop--btns"><div class="fcu-prop__lbl">Address<span class="fcu-prop__btns">' +
             '<a class="fcu-copy" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open in Google Maps" href="' +
             esc(GMAPS_SEARCH + encodeURIComponent(cuMapAddress(r))) + '">' + lucideIcon("mapPin") + "</a>" +
-            '</span></div><div class="fcu-prop__val">' + esc(cuAddress(r)) + cuCopyBtn(cuAddress(r), "address") + "</div></div>"
+            '</span></div><div class="fcu-prop__val">' + cuWithCopy(cuAddress(r), "address") + "</div></div>"
           : propHtml("Address", "")) +
         // Editable (2026-11-27, on request): Phones, Industry, Description
         // here and Project Harvest customer type below Price class; see
@@ -15980,6 +15987,12 @@
       // How the drive's times were last asked for: "opt" (Optimize, Google's
       // order) or "keep" (the list's own order, after a drag).
       legsMode: "",
+      // The last optimized plan that matched the list (see planned()): its
+      // order (seq keys), street-address pins and drive line. While the drive
+      // is being optimized again it stays on screen instead of falling back
+      // to ZIP order (2026-12-08, on request: "have it just stay until its
+      // done reoptimizing").
+      lastPlan: null,
       // After the next drive answer, plan the stops again in this mode
       // (2026-12-07, on request: a point added to an optimized drive
       // re-optimizes it), and keep the ticks the rep set.
@@ -16308,17 +16321,44 @@
     function planned() {
       var seq = sequence(), p = st.legs;
       if (!p || st.legsSig !== seqSig(seq) || !Array.isArray(p.order) || p.order.length !== seq.length ||
-        !Array.isArray(p.legs) || p.legs.length !== seq.length - 1) return { seq: seq, legs: null };
-      var out = [], n = 0;
+        !Array.isArray(p.legs) || p.legs.length !== seq.length - 1) return stalePlan(seq);
+      var out = [], n = 0, place = {};
       for (var k = 0; k < p.order.length; k++) {
         var x = seq[p.order[k]], pl = (p.places || [])[k] || {};
-        if (!x || out.indexOf(x) !== -1) return { seq: seq, legs: null };
+        if (!x || out.indexOf(x) !== -1) return stalePlan(seq);
         x.how = pl.how || ""; x.partial = !!pl.partial;
         x.place = pl.how === "address" && pl.lat != null && pl.lng != null ? { lat: pl.lat, lng: pl.lng } : null;
         if (x.type === "stop") x.n = ++n;
+        place[x.key] = { how: x.how, partial: x.partial, place: x.place };
         out.push(x);
       }
+      if (st.legsMode === "opt") st.lastPlan = { keys: out.map(function (x) { return x.key; }), place: place, polylines: p.polylines };
       return { seq: out, legs: p.legs, zip: Number(p.zip_stops) || 0 };
+    }
+    // While an optimized drive is being optimized again (a stop ticked or
+    // unticked, a point added), the list and map keep the last optimized
+    // order, pins and line rather than jumping back to ZIP order. A stop new
+    // to the drive goes after whatever it follows in drive order; no drive
+    // times until the new answer is in.
+    function stalePlan(seq) {
+      var lp = st.lastPlan;
+      if (!lp || !st.legsLoading || st.legsMode !== "opt" || seq.length < 2) return { seq: seq, legs: null };
+      var pos = {}, lastRank = -1;
+      lp.keys.forEach(function (k, i) { pos[k] = i; });
+      seq.forEach(function (x, d) {
+        x.d = d;
+        if (x.type === "start") x.rank = -Infinity;
+        else if (x.type === "end") x.rank = Infinity;
+        else if (pos.hasOwnProperty(x.key)) { x.rank = pos[x.key]; lastRank = x.rank; }
+        else x.rank = lastRank + 0.5;
+      });
+      var out = seq.slice().sort(function (a, b) { return a.rank - b.rank || a.d - b.d; }), n = 0;
+      out.forEach(function (x) {
+        var pl = lp.place[x.key];
+        if (pl) { x.how = pl.how; x.partial = pl.partial; x.place = pl.place; }
+        if (x.type === "stop") x.n = ++n;
+      });
+      return { seq: out, legs: null, stale: true };
     }
 
     // ── Points ──
@@ -16448,6 +16488,8 @@
       // keepPlan() asked for: the ticks carried over, the stops planned again.
       var reopt = st.reopt, keepOff = st.keepOff ? st.off : null;
       st.reopt = ""; st.keepOff = false;
+      // A new drive that will not be optimized again drops the old plan.
+      if (reopt !== "opt") st.lastPlan = null;
       st.legsReq++;
       st.legs = null; st.legsSig = ""; st.legsLoading = false; st.legsError = "";
       st.error = "";
@@ -17374,9 +17416,13 @@
         // ticked stop (the legs flow's polylines, one per Google request,
         // in drive order), for as long as that plan still matches the
         // ticks (2026-12-03, on request). Otherwise the straight drive.
-        if (d.route && planned().legs && st.legs && Array.isArray(st.legs.polylines)) {
+        // While it is being optimized again, the last optimized line stays.
+        var linePlan = d.route ? planned() : null;
+        var lines = linePlan && linePlan.legs && st.legs ? st.legs.polylines
+          : linePlan && linePlan.stale && st.lastPlan ? st.lastPlan.polylines : null;
+        if (Array.isArray(lines)) {
           var through = [];
-          st.legs.polylines.forEach(function (enc) { if (enc) through = through.concat(bzDecode(enc)); });
+          lines.forEach(function (enc) { if (enc) through = through.concat(bzDecode(enc)); });
           if (through.length > 1) path = through;
         }
         if (d.route) routeLine = new gm.Polyline({ map: map, path: path, strokeColor: BZ_NAVY, strokeOpacity: 0.85, strokeWeight: 5, clickable: false });
