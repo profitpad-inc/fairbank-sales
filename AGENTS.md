@@ -7,7 +7,7 @@ Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does
 ## Rules
 
 - **Always update the handoff as you write.** Every change to a page, flow, endpoint, payload, or open question goes into the matching `handoff/<area>.md` file in the same session, not at the end, plus a short dated entry at the top of `CHANGELOG.md`. Change `HANDOFF.md` itself only when the layout or an area file changes.
-- **Only use preview when the user explicitly mentions it** (user, 2026-10-19): you may serve `docs/` locally and check pages in the Browser pane. Never click Place, Update or Cancel there.
+- **Only use preview when the user explicitly mentions it** (user, 2026-10-19): you may serve `docs/` locally and check pages in the Browser pane. Never click Place, Update or Cancel there. UI checks always include a **320px-wide** viewport, because some reps' phones are that narrow (see "Screen sizes to test" in HANDOFF.md).
 - **GET requests are allowed** for testing, for example with `curl`:
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/outlook?request=info` (also `settings`, `emails`; needs an admin's session token, 401 without, 403 for non-admins). Replaced the public `outlook-dash`, removed 2026-12-07.
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/user?e_user_id=...`
@@ -24,7 +24,8 @@ Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/sales-blitz/route?points=lat,lng;lat,lng&width=5` and `.../sales-blitz/legs?points=lat,lng;lat,lng;...` (Sales Blitz; read-only; need a session token; each call is one or more billed Google Routes requests)
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/sales-blitz/routes` (saved routes list; needs a session token). With `?id=N` it also marks an assigned route as seen when its owner opens it, so prefer the plain list for testing. Its partner `e-order-placement/sales-blitz/route-save` is a POST that writes `sales_blitz_routes`, so it is off limits.
   - `https://n8n.fairbankequipment.com/webhook/fairbank-product-inquiry?...` (customer search: `e_customer_name=<text>`; `e_customer_id` alone does not work)
-- **Do not send POST, PUT, PATCH or DELETE requests** to any webhook. A POST to `e-order-placement/outlook` overwrites the live Outlook sync settings in production; a POST to `e-order-placement/*` or `update-hs-deal` writes to live Eclipse orders or HubSpot deals.
+- `e-order-placement/reports` also takes `&contacts=none|some` (Top and All Customers, 2026-12-08).
+- **Do not send POST, PUT, PATCH or DELETE requests** to any webhook. That includes `e-order-placement/contact-create` (creates a real HubSpot contact), `e-order-placement/contact-update` (changes a real HubSpot contact) and `e-order-placement/contact-link`. A POST to `e-order-placement/outlook` overwrites the live Outlook sync settings in production; a POST to `e-order-placement/*` or `update-hs-deal` writes to live Eclipse orders or HubSpot deals.
 - Keep the existing navy and gold colour scheme, the Barlow and Barlow Condensed fonts, and the visual style unless the user asks otherwise.
 - Don't ask me to commit/push, the user will say when they want to commit
 

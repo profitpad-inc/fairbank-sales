@@ -342,15 +342,17 @@
     ["SALESMAN DELIVERY CC", "SALESMAN DELI CC"], ["SERVICE CALL", "SERVICE CALL"], ["SPEE-DEE", "SPEE-DEE"],
     ["SPEE-DEE CC", "SPEE-DEE CC"], ["UPS CC", "UPS CC"], ["UPS COLLECT", "UPS COLLECT"],
     ["UPS FREIGHT", "UPS FREIGHT"], ["UPS RED SAVER", "UPS RED SAVER"], ["UPS RESIDENTIAL", "UPS RESIDENTIAL"],
-    ["UPS.BLUE", "UPS.BLUE"], ["UPS.RED", "UPS.RED"], ["US ROAD", "US ROAD"],
+    ["UPS.BLUE", "UPS.BLUE"], ["UPS.RED (Next day air)", "UPS.RED"], ["US ROAD", "US ROAD"],
     ["VENDOR DIRECT", "VENDOR DIRECT"], ["WCPU WILL CPU", "WCPU WILL CPU"], ["WEEKLY", "WEEKLY"],
-    ["XPO", "XPO"], ["UPS.RED CC", "UPS.RED CC"], ["PONY EXPRESS", "PONY EXPRESS"],
+    ["XPO", "XPO"], ["UPS.RED CC (Next day air)", "UPS.RED CC"], ["PONY EXPRESS", "PONY EXPRESS"],
     ["WC WILL CALL", "WC WILL CALL"], ["SHOP ASSEMBLY", "SHOP ASSEMBLY"], ["OVERNIGHT", "OVERNIGHT"],
   ];
   var COMMON_SHIP_VIAS = 9;
 
   // The label a ship via value shows with (SALESMAN DELI CC shows as
-  // "SALESMAN DELIVERY CC"); the value itself when it is not in the list.
+  // "SALESMAN DELIVERY CC", UPS.RED as "UPS.RED (Next day air)", 2026-12-08);
+  // the value itself when it is not in the list. The value sent to Eclipse
+  // never changes.
   function viaLabel(v) {
     var o = SHIP_VIAS.filter(function (x) { return x[1] === v; })[0];
     return o ? o[0] : String(v || "");
@@ -525,8 +527,10 @@
   // Local date as YYYY-MM-DD (Eclipse validates dates in US Central, so a
   // UTC-based toISOString can land on the wrong day).
   // weekdayOnly pushes a Saturday or Sunday forward to Monday.
-  function isoDate(offsetDays, weekdayOnly) {
-    var d = new Date();
+  // from: an optional YYYY-MM-DD to count from (default today).
+  function isoDate(offsetDays, weekdayOnly, from) {
+    var m = from && /^(\d{4})-(\d{2})-(\d{2})$/.exec(from);
+    var d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
     d.setDate(d.getDate() + (offsetDays || 0));
     if (weekdayOnly) {
       if (d.getDay() === 6) d.setDate(d.getDate() + 2);
@@ -778,6 +782,9 @@
     function paintHeader() {
       // The feedback note only on a new or existing order.
       feedback.show(state.view === "order");
+      // Phones: no bottom nav bar on a new or existing order (2026-12-08, on
+      // request); the action bar takes its place and the back link leads out.
+      document.documentElement.classList.toggle("fop-on-order", state.view === "order");
       // In the Settings panel, which initHeader() moves to <body>.
       document.querySelector('[data-cell="hdr-feedback"]').href =
         feedbackUrl(user, pricingCustomerId(), state.existing && state.existing.e_sorder_id);
@@ -2081,7 +2088,7 @@
       var add = function (label, from, to, show) {
         if (t(from) !== t(to)) out.push({ label: label, from: show ? show(t(from)) : t(from), to: show ? show(t(to)) : t(to) });
       };
-      add("Ship via", ex.ship_via, h.shipVia);
+      add("Ship via", ex.ship_via, h.shipVia, viaLabel);
       add("Ship branch", branchIdOf(ex.ship_branch), h.shipBranch, branchName);
       add("Ship date", ex.ship_date, h.shipDate, dateText);
       add("Required date", ex.required_date, h.requiredDate, dateText);
@@ -2094,7 +2101,7 @@
       shipRows().forEach(function (b) {
         if (!b || b === h.shipBranch) return;
         var s = shipOf(b);
-        out.push({ label: "Branch " + branchName(b), from: "", to: (s.shipVia || "No ship via") + ", ship " + dateText(s.shipDate) + ", required " + dateText(s.requiredDate) +
+        out.push({ label: "Branch " + branchName(b), from: "", to: (s.shipVia ? viaLabel(s.shipVia) : "No ship via") + ", ship " + dateText(s.shipDate) + ", required " + dateText(s.requiredDate) +
           (String(s.shippingInstructions || "").trim() ? ', instructions "' + String(s.shippingInstructions).trim() + '"' : "") });
       });
       return out;
@@ -2283,25 +2290,35 @@
       var gens = (state.order.generations || []).filter(function (g) { return g.status !== "Cancel"; });
       var bs = orderBranches();
       for (var i = 0; i < bs.length; i++) {
-        var b = bs[i], s = shipOf(b);
-        if (!s.shipDate || !s.requiredDate) continue;
-        // The lines stay on the bid, or join another bid generation with that
-        // branch and required date: nothing new is created.
-        if (b === home && s.requiredDate === (ex.required_date || "")) continue;
-        if (gens.some(function (g) {
-          return g.status === "Bid" && String(g.generation_id) !== String(ex.generation_id) &&
-            branchIdOf(g.ship_branch) === b && g.required_date === s.requiredDate;
-        })) continue;
-        var hit = gens.filter(function (g) {
-          return branchIdOf(g.ship_branch) === b && g.ship_date === s.shipDate && g.status === status;
-        })[0];
-        if (hit) {
+        var b = bs[i];
+        if (dupGenerationOn(b, status, ex, home, gens)) {
           // Short on request (2026-12-02): the rep only needs what to do.
           return { branch: b, keys: ["shipDate", "requiredDate"], msg: "To change the required date, you must also change the ship date" +
             (orderBranches().length > 1 ? " for branch " + b : "") + "." };
         }
       }
       return null;
+    }
+
+    // Whether branch b's dates would make a generation Eclipse refuses or
+    // merges (dupGeneration()). ex, home and gens are optional.
+    function dupGenerationOn(b, status, ex, home, gens) {
+      ex = ex || state.existing;
+      if (!ex || !state.order || !status) return false;
+      if (home == null) home = branchIdOf(ex.ship_branch);
+      gens = gens || (state.order.generations || []).filter(function (g) { return g.status !== "Cancel"; });
+      var s = shipOf(b);
+      if (!s.shipDate || !s.requiredDate) return false;
+      // The lines stay on the bid, or join another bid generation with that
+      // branch and required date: nothing new is created.
+      if (b === home && s.requiredDate === (ex.required_date || "")) return false;
+      if (gens.some(function (g) {
+        return g.status === "Bid" && String(g.generation_id) !== String(ex.generation_id) &&
+          branchIdOf(g.ship_branch) === b && g.required_date === s.requiredDate;
+      })) return false;
+      return gens.some(function (g) {
+        return branchIdOf(g.ship_branch) === b && g.ship_date === s.shipDate && g.status === status;
+      });
     }
 
     function placeBlockedReason(mode) {
@@ -2380,21 +2397,38 @@
     // opening or reloading an order jumps straight there.
     var tabsWas = null;
     function tabsOrderId() { return state.order ? String(state.order.order_id) : ""; }
+    // 2026-12-08 (on request): a strip with more tabs off an edge fades on
+    // that edge (fop-tabs--l / --r, styles.css), and the selected tab stops
+    // TABS_PEEK px short of the edge so the fade never covers it and the
+    // neighbouring tab shows enough to read as "more this way".
+    var TABS_PEEK = 28;
+    function tabsEdges(strip) {
+      var max = strip.scrollWidth - strip.clientWidth;
+      strip.classList.toggle("fop-tabs--l", max > 1 && strip.scrollLeft > 1);
+      strip.classList.toggle("fop-tabs--r", max > 1 && strip.scrollLeft < max - 1);
+    }
     function scrollActiveTab() {
       var strip = root.querySelector(".fop-tabs");
       var tab = strip && strip.querySelector(".fop-tab--active");
+      if (strip) tabsEdges(strip);
       if (!tab) return; // e.g. a loading screen between tabs: keep tabsWas
       if (strip.scrollWidth <= strip.clientWidth) { tabsWas = null; return; }
       var slide = tabsWas && tabsWas.order === tabsOrderId();
       if (slide) strip.scrollLeft = tabsWas.left;
       tabsWas = null;
+      var max = strip.scrollWidth - strip.clientWidth;
       var left = tab.offsetLeft - strip.offsetLeft, target = strip.scrollLeft;
-      if (left < target) target = left;
-      else if (left + tab.offsetWidth > target + strip.clientWidth) target = left + tab.offsetWidth - strip.clientWidth;
+      if (left - TABS_PEEK < target) target = Math.max(0, left - TABS_PEEK);
+      else if (left + tab.offsetWidth + TABS_PEEK > target + strip.clientWidth) target = Math.min(max, left + tab.offsetWidth + TABS_PEEK - strip.clientWidth);
       if (target === strip.scrollLeft) return;
       if (slide) strip.scrollTo({ left: target, behavior: "smooth" });
-      else strip.scrollLeft = target;
+      else { strip.scrollLeft = target; tabsEdges(strip); }
     }
+    // Scroll events do not bubble; catch the strip's on the way down.
+    root.addEventListener("scroll", function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains("fop-tabs")) tabsEdges(t);
+    }, true);
 
     // Phones: the action bar is `position: fixed`, so the page needs bottom
     // padding at least as tall as it, or content underneath (the header's
@@ -2468,6 +2502,15 @@
         var key = fp.input.getAttribute("data-date");
         if (key === "requiredDate") fp.altInput.classList.toggle("fop-input--err", dateErrorOn(shipTargetOf(fp.input)));
         if (key === "shipDate") fp.altInput.classList.toggle("fop-input--err", pastShipDateOn(shipTargetOf(fp.input)));
+      });
+      // A bid whose required date changed but not its ship date: a note
+      // under that row's Required date (2026-12-08, on request), since
+      // Update Bid won't save it (dupGeneration()). Only on the bid's own
+      // ship branch: none once the ship branch was changed too (on request).
+      root.querySelectorAll("#fop-head [data-date-note]").forEach(function (el) {
+        var ex = state.existing, b = el.getAttribute("data-date-note");
+        el.hidden = !(ex && ex.editable && !linesLocked() &&
+          String(b) === String(branchIdOf(ex.ship_branch)) && dupGenerationOn(b, "Bid"));
       });
     }
 
@@ -2548,25 +2591,7 @@
             // "Oct 26, 2026", with no keyboard.
             allowInput: !phoneDates(),
             parseDate: typedDateParser(function () { return fp; }),
-            onChange: function (_dates, dateStr) {
-              tgt[key] = dateStr;
-              // The same date in another box (the dialog's Ship date and the
-              // header's) follows it; false = no onChange loop.
-              datePickers.forEach(function (p) {
-                if (p !== fp && sameRow(p) && p.input.getAttribute("data-date") === key && p.input.value !== dateStr) {
-                  if (dateStr) p.setDate(dateStr, false); else p.clear(false);
-                }
-              });
-              if (key === "shipDate" && !headLocked("requiredDate")) {
-                datePickers.forEach(function (p) {
-                  if (sameRow(p) && p.input.getAttribute("data-date") === "requiredDate") p.set("minDate", dateStr || "today");
-                });
-              }
-              refreshDateError();
-              refreshTotals();
-              var cd = root.querySelector('[data-cell="confirm-ship"]');
-              if (cd) cd.innerHTML = confirmShipHtml();
-            },
+            onChange: function (_dates, dateStr) { applyDate(dateStr); },
             // Opening Required date while it is before Ship date moves it to
             // the ship date (selected, so closing keeps it).
             onOpen: function () {
@@ -2580,11 +2605,44 @@
             },
             onValueUpdate: function () { showIso(fp); },
             // Back to "Oct 26, 2026" once closed (an unparseable entry
-            // falls back to the selected date).
+            // falls back to the selected date). A date typed and then left by
+            // clicking elsewhere is set by flatpickr without onChange
+            // (v4.6.13 sets it with triggerChange false), so it is applied
+            // here when the box and the state disagree (2026-12-08).
             onClose: function () {
               if (fp.altInput) fp.altInput.value = fp.selectedDates.length ? fp.formatDate(fp.selectedDates[0], fp.config.altFormat) : "";
+              if (fp.input.value !== (tgt[key] || "")) applyDate(fp.input.value);
             },
           });
+          // Sets the state from this box and carries the change to the boxes
+          // that depend on it.
+          function applyDate(dateStr) {
+            tgt[key] = dateStr;
+            // The same date in another box (the dialog's Ship date and the
+            // header's) follows it; false = no onChange loop.
+            datePickers.forEach(function (p) {
+              if (p !== fp && sameRow(p) && p.input.getAttribute("data-date") === key && p.input.value !== dateStr) {
+                if (dateStr) p.setDate(dateStr, false); else p.clear(false);
+              }
+            });
+            // A ship date past the required date moves the required date to
+            // 7 days after it, a weekend moving to Monday, as for a new order
+            // (2026-12-08). Raising minDate alone made flatpickr clear the
+            // required box, unseen when the ship date was changed in the
+            // Place Order dialog.
+            if (key === "shipDate" && !headLocked("requiredDate")) {
+              if (dateStr && tgt.requiredDate && tgt.requiredDate < dateStr) tgt.requiredDate = isoDate(7, true, dateStr);
+              datePickers.forEach(function (p) {
+                if (!sameRow(p) || p.input.getAttribute("data-date") !== "requiredDate") return;
+                p.set("minDate", dateStr || "today");
+                if (tgt.requiredDate && p.input.value !== tgt.requiredDate) p.setDate(tgt.requiredDate, false);
+              });
+            }
+            refreshDateError();
+            refreshTotals();
+            var cd = root.querySelector('[data-cell="confirm-ship"]');
+            if (cd) cd.innerHTML = confirmShipHtml();
+          }
           // Typing a full YYYY-MM-DD moves the calendar to that month.
           // Emptying the box clears the date (2026-10-23): flatpickr kept the
           // old one, so a bid placed with the box empty went out with it.
@@ -3356,7 +3414,8 @@
           (multi ? '<div class="fop-ship-lines">' + esc(branchLinesText(b)) + "</div>" : "") +
           field("Ship via", shipViaSelectHtml(s.shipVia, b), "fop-field--mfull", "shipVia") +
           field("Ship date", '<input class="fop-input fop-date" data-date="shipDate"' + ba + ' value="' + esc(s.shipDate) + '"' + lockAttr("shipDate") + ">", "", "shipDate") +
-          field("Required date", '<input class="fop-input fop-date" data-date="requiredDate"' + ba + ' value="' + esc(s.requiredDate) + '"' + lockAttr("requiredDate") + ">", "", "requiredDate") +
+          field("Required date", '<input class="fop-input fop-date" data-date="requiredDate"' + ba + ' value="' + esc(s.requiredDate) + '"' + lockAttr("requiredDate") + ">" +
+            '<div class="fop-date-note" data-date-note="' + esc(b) + '" role="status" hidden>Changing only the required date is not allowed: also change the ship date.</div>', "", "requiredDate") +
           // Per generation too (2026-11-04, on request), full width under
           // the branch's ship via and dates. Multi-line, grows with its text.
           field("Shipping instructions", '<textarea class="fop-input fop-notes" rows="1" data-head="shippingInstructions"' + ba + lockAttr("shippingInstructions") + ">" +
@@ -4487,8 +4546,14 @@
       if (!ex) return "";
       var msg = existingNoteMsg();
       var n = state.notice;
-      return (n ? '<div class="fop-alert fop-alert--success">' + esc(n.text) + "</div>" +
-          (n.warning ? '<div class="fop-alert fop-alert--warning">' + esc(n.warning) + "</div>" : "") +
+      // A partial outcome (n.partial, e.g. invoiced but the ticket did not
+      // print; 2026-12-08, on request) is one amber box with the reason under
+      // the headline, not a green box plus an amber one.
+      return (n ? (n.partial
+            ? '<div class="fop-alert fop-alert--warning fop-alert--partial"><b>' + esc(n.text) + "</b>" +
+              (n.warning ? '<span class="fop-alert__detail">' + esc(n.warning) + "</span>" : "") + "</div>"
+            : '<div class="fop-alert fop-alert--success">' + esc(n.text) + "</div>" +
+              (n.warning ? '<div class="fop-alert fop-alert--warning">' + esc(n.warning) + "</div>" : "")) +
           (n.hubspotError ? '<div class="fop-alert fop-alert--warning">HubSpot sync did not start: ' + esc(n.hubspotError) +
             ". The deal will appear on the next scheduled sync.</div>" : "") : "") +
         '<div class="fop-alert fop-alert--info" data-cell="existing-note-msg">' + esc(msg) + "</div>";
@@ -4514,7 +4579,8 @@
           return '<button class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on + '" data-gen="' + esc(g.generation_id) +
             '" title="' + esc(g.e_sorder_id + " · " + statusLabel(g.status)) + '">' +
             // Full words on desktop, "Gen. 1 / Inv. 2" on phones (CSS swaps them).
-            '<span class="fop-tab__full">' + esc(genLabel(g)) + '</span><span class="fop-tab__short">' + esc(genLabel(g, true)) + "</span>" +
+            // Cancelled tabs always use the short label (2026-12-08, on request).
+            '<span class="fop-tab__full">' + esc(genLabel(g, String(g.status || "") === "Cancel")) + '</span><span class="fop-tab__short">' + esc(genLabel(g, true)) + "</span>" +
             tabStatusHtml(g) + "</button>";
         }).join("") + "</div>" : "") +
         // Far right of the row (on request): Clone order, Change log, then Exit.
@@ -4537,9 +4603,11 @@
 
     // The buttons at the top of an existing order: Clone order (2026-11-06,
     // on request), Change log. (Exit was here until 2026-11-26; the back
-    // link above the title replaces it.)
+    // link above the title replaces it.) On phones Clone order reads just
+    // "Clone" (2026-12-08, on request), so the pair fits beside the back link.
     function topBtnsHtml() {
-      return '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="ask-clone">Clone order</button>' +
+      return '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="ask-clone" aria-label="Clone order">' +
+        '<span class="fop-lbl-full">Clone order</span><span class="fop-lbl-short">Clone</span></button>' +
         '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-log">Change log</button>' +
         // Raw JSON (2026-12-03, on request; BECCHR only). The only copy on
         // the order page since the sidebar one was dropped (2026-12-07).
@@ -5579,13 +5647,14 @@
         // Side layout widens the page only while the card is open; closed, it
         // is the same centred width as the regular page.
         '<div class="fop-wrap fop-wrap--wide' + (sideLayout && stockShown() ? " fop-wrap--sideopen" : "") + '">' +
-        backLinkHtml() +
-        '<div class="fop-top">' +
         // Phones, existing orders: Clone order and Change log above the order number
         // (2026-11-06, on request); the switcher row's pair is hidden there.
         // Exit is gone: the back link above goes to the orders (2026-11-26).
-        (state.existing ? '<div class="fop-row fop-top__phone">' +
-          topBtnsHtml() + "</div>" : "") +
+        // Since 2026-12-08 the pair sits on the back link's row (right side)
+        // instead of a row of its own, which saves a row on a phone.
+        (state.existing ? '<div class="fop-backrow">' + backLinkHtml() +
+          '<div class="fop-row fop-top__phone">' + topBtnsHtml() + "</div></div>" : backLinkHtml()) +
+        '<div class="fop-top">' +
         '<div data-cell="order-title">' + orderTitleHtml() + "</div>" +
         "</div>" +
         switcherHtml() +
@@ -5731,7 +5800,7 @@
       if (rows.length < 2) {
         var h = state.header;
         return "<div><span>Branch</span> " + esc(h.shipBranch) + "</div>" +
-          "<div><span>Ship via</span> " + esc(h.shipVia || "None") + "</div>" +
+          "<div><span>Ship via</span> " + esc(h.shipVia ? viaLabel(h.shipVia) : "None") + "</div>" +
           "<div><span>Ship / Req</span> " + esc(h.shipDate) + " / " + esc(h.requiredDate) + "</div>";
       }
       // One full-width line per branch, "Branch 16  SEE INSTRUCTION ·
@@ -5739,7 +5808,7 @@
       // two-column grid).
       return rows.map(function (b) {
         var s = shipOf(b);
-        return '<div class="fop-confirm-meta__wide"><span>Branch ' + esc(b) + "</span> " + esc(s.shipVia || "None") + " · " +
+        return '<div class="fop-confirm-meta__wide"><span>Branch ' + esc(b) + "</span> " + esc(s.shipVia ? viaLabel(s.shipVia) : "None") + " · " +
           esc(s.shipDate) + " / " + esc(s.requiredDate) + "</div>";
       }).join("");
     }
@@ -5970,6 +6039,14 @@
       );
     }
 
+    // A flow's hubspot_sync.error as text. The flows sent "[object Object]"
+    // when update-hs-deal failed (fixed 2026-12-08); an object gives its
+    // message, and that old text a plain one.
+    function hubspotSyncError(e) {
+      var m = e && typeof e === "object" ? (e.message || JSON.stringify(e)) : String(e || "");
+      return !m || m === "[object Object]" ? "the sync flow answered with an error" : m;
+    }
+
     function viewDone() {
       var r = state.result || {};
       var c = state.customer || {};
@@ -5989,7 +6066,7 @@
         '<div class="fop-wrap fop-wrap--narrow">' + backLinkHtml() + titleHtml("Order Placement", title) +
         '<div class="fop-alert fop-alert--success">' + msg + "</div>" +
         (r.hubspot_sync && r.hubspot_sync.ok === false
-          ? '<div class="fop-alert fop-alert--warning">HubSpot sync did not start: ' + esc(r.hubspot_sync.error) + ". The deal will appear on the next scheduled sync.</div>"
+          ? '<div class="fop-alert fop-alert--warning">HubSpot sync did not start: ' + esc(hubspotSyncError(r.hubspot_sync.error)) + ". The deal will appear on the next scheduled sync.</div>"
           : "") +
         '<div class="fop-row">' +
         (r.mode === "update" ? '<button class="fop-btn fop-btn--ghost" data-action="reload-order">Back to bid</button>' : "") +
@@ -6632,10 +6709,12 @@
               : data.mode === "po" ? (data.unchanged ? "Nothing to update; the order already matched Eclipse." : "Order updated" + savedAt(o) + ".")
               : data.mode === "convert" ? "Bid converted to an order (" + statusLabel(data.status) + ")" + savedAt(o) + "." + movedNote(data)
               : data.unchanged ? "Nothing to update; the bid already matched Eclipse." : "Bid updated" + savedAt(o) + "." + movedNote(data),
+            // Pick Up Now that did not print (or could not invoice): amber.
+            partial: !!data.noticePartial,
             // create-order: a generation for another branch could not be
             // finished; or a HubSpot write after the save failed.
             warning: [data.warning || "", hubspotWriteWarning(data)].filter(Boolean).join(" "),
-            hubspotError: data.hubspot_sync && data.hubspot_sync.ok === false ? String(data.hubspot_sync.error || "") : "",
+            hubspotError: data.hubspot_sync && data.hubspot_sync.ok === false ? hubspotSyncError(data.hubspot_sync.error) : "",
           };
           state.orderId = String(id).toUpperCase();
           state.order = o;
@@ -6904,6 +6983,7 @@
               } else if (pr) {
                 printBusy = false;
                 data.noticeText = "Order " + id + " invoiced, but the ticket did not print.";
+                data.noticePartial = true;
                 data.warning = "Printing on " + printer[1] + " failed: " + (pr.error || "no reason given");
               } else {
                 data.noticeText = "Order " + id + " updated, now printing on " + printer[1] + "… Stay on this page until it prints.";
@@ -6914,6 +6994,7 @@
               });
             }, function (err) {
               data.noticeText = "Order " + id + " is Pick Up Now, but it could not be invoiced, so nothing was printed.";
+              data.noticePartial = true;
               data.warning = err.message;
               return reopenAfterSave(id, data);
             });
@@ -6960,11 +7041,12 @@
       // Every outcome below (printed, 60 s without it, print call failed)
       // goes through tell(), which ends the leave warning; so does leaving
       // the order, which ends the watch.
-      function tell(text, warning) {
+      function tell(text, warning, partial) {
         printBusy = false;
         if (!here()) return;
         note.text = text;
         note.warning = warning || "";
+        note.partial = !!partial;
         render();
       }
       function poll() {
@@ -7005,7 +7087,7 @@
           start = Date.now();
           setTimeout(poll, 1000);
         }, function (err) {
-          tell("Order " + id + " invoiced, but the ticket did not print.", "Printing on " + printer[1] + " failed: " + err.message);
+          tell("Order " + id + " invoiced, but the ticket did not print.", "Printing on " + printer[1] + " failed: " + err.message, true);
         });
     }
 
@@ -9249,6 +9331,10 @@
   // warehouse copy (hs_contacts, refreshed every 15 minutes by the
   // hs contacts sync flow). n8n-flows/contacts-list.json.
   var CONTACTS_API = N8N + "e-order-placement/contacts";
+  // Create contact in the Contacts tab (2026-12-08): POST { company_id,
+  // firstname, lastname, title, email, phone }; n8n-flows/contact-create.sdk.js.
+  var CONTACT_CREATE_API = N8N + "e-order-placement/contact-create";
+  var CONTACT_UPDATE_API = N8N + "e-order-placement/contact-update";
   var PRICE_CLASS_FORM = "https://n8n.fairbankequipment.com/form/price-class-change";
   // The E customer id, Bill To / Ship To and AG / LP are pills before the
   // name (2026-11-26, on request), so none has a column of its own.
@@ -11084,6 +11170,9 @@
       else mailLoad(r, false);
     }
     kit.mailOpen = function (r, id) { if (r && r.hs_id && kit.selected === r) { mailSetTab("emails"); mailOpen(r, id); } };
+    // Switch the open customer's panel tab (details | contacts | emails);
+    // Project Harvest's # contacts column opens on contacts.
+    kit.setTab = function (key) { mailSetTab(key); };
     // Clicks on the tabs and inside the Emails tab; true when handled.
     function onMailClick(b) {
       var r = kit.selected;
@@ -11098,6 +11187,12 @@
       else if (act === "mail-ct-emails") mailForContact(r, b.getAttribute("data-contact"), b.getAttribute("data-name"));
       else if (act === "mail-ct-clear") mailForContact(r, "", "");
       else if (act === "mail-ct-retry") ctLoad(r);
+      else if (act === "mail-ct-create") ctOpenTool("create");
+      else if (act === "mail-ct-link") ctOpenTool("link");
+      else if (act === "mail-ct-cancel") ctOpenTool(ct.mode);
+      else if (act === "mail-ct-pick") ctLink(r, b.getAttribute("data-contact"));
+      else if (act === "mail-ct-edit") ctEditOpen(b.getAttribute("data-contact"));
+      else if (act === "mail-ct-edit-cancel") ctEditOpen("");
       return true;
     }
     // Emails for one contact (id) or the whole customer (""): the Emails tab
@@ -11123,6 +11218,7 @@
     function ctLoad(r) {
       var box = ctBox();
       if (!box || !r.hs_id) return;
+      if (ct.hs !== String(r.hs_id)) ctReset(r);
       var seq = ++ctSeq;
       if (!box.getAttribute("data-filled")) box.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading contacts…</div></div>';
       cachedGetJson(CONTACTS_API, { hs_company_id: r.hs_id }, LOAD_TIMEOUT_MS).then(function (d) {
@@ -11139,9 +11235,15 @@
       var box = ctBox();
       if (!box) return;
       box.setAttribute("data-filled", "1");
+      ct.ids = {};
+      ct.byId = {};
+      ct.last = { list: list, syncedAt: syncedAt };
+      list.forEach(function (c) { ct.ids[String(c.id)] = true; ct.byId[String(c.id)] = c; });
+      if (ct.edit && !ct.byId[ct.edit.id]) ct.edit = null;
       if (!list.length) {
-        box.innerHTML = '<div class="fcu-mail__empty"><div>No contacts linked to this customer.</div>' +
-          '<div class="fop-muted">Contacts linked to this record in HubSpot show here.</div></div>';
+        box.innerHTML = ctToolsHtml() + '<div class="fcu-mail__empty"><div>No contacts linked to this customer.</div>' +
+          '<div class="fop-muted">Create one, or link a contact that is already in HubSpot.</div></div>';
+        ctPaintTool(true);
         return;
       }
       function vals(list2, what) {
@@ -11156,10 +11258,14 @@
       // Cards do not open anything; only # emails is a link (2026-12-07, on
       // request: "the contact here should not be clickable, only the #
       // emails. i'm in a customer sidebar"). The contact sidebar opens from
-      // Contacts table rows only.
-      box.innerHTML = '<ul class="fct-list">' + list.map(function (c) {
+      // Contacts table rows only. Pencil on each card (2026-12-08, on request:
+      // "also need a crayon to edit the contact"): the card turns into a form.
+      box.innerHTML = ctToolsHtml() + '<ul class="fct-list">' + list.map(function (c) {
         var n = c.email_count || 0;
-        return '<li class="fct-card"><div class="fct-card__name">' + esc(ctName(c)) + "</div>" +
+        if (ct.edit && ct.edit.id === String(c.id)) return '<li class="fct-card fct-card--edit">' + ctEditHtml(c) + "</li>";
+        return '<li class="fct-card"><div class="fct-card__head"><div class="fct-card__name">' + esc(ctName(c)) + "</div>" +
+          '<button type="button" class="fct-card__edit" data-action="mail-ct-edit" data-contact="' + esc(c.id) +
+          '" title="Edit this contact" aria-label="Edit ' + esc(ctName(c)) + '">' + lucideIcon("pencil") + "</button></div>" +
           prop("Title", c.title ? esc(c.title) : '<span class="fcu-empty">--</span>') +
           prop("Emails", vals(c.emails, "email")) +
           prop("Phones", vals(c.phones, "phone")) +
@@ -11172,7 +11278,450 @@
         '<div class="fcu-mail__foot"><span>' + list.length + (list.length === 1 ? " contact" : " contacts") + "</span>" +
         (syncedAt ? '<span class="fop-muted" title="Contacts and # emails are copied from HubSpot every 15 minutes">Synced ' + esc(cuDate(syncedAt, true)) + "</span>" : "") +
         "</div>";
+      ctPaintTool(true);
     }
+
+    // ── Create contact / Link contact (2026-12-08, on request: "in the
+    // contact tab, there should be a button to create a contact and a button
+    // to link an existing contact") ──
+    // Two buttons over the list; the box under them (.fct-tool) holds the
+    // create form or the link search, one at a time. State lives in ct (per
+    // customer, kept across tab switches; a new customer starts fresh), so a
+    // repaint of the list keeps what was typed. Create: CONTACT_CREATE_API
+    // (the contact is owned by the customer's owner; the flow refuses an
+    // email already on a contact with 409 and its id, offered as "Link it
+    // instead"). Link: contacts ?q= (the flow keeps reps to their own
+    // contacts), then CONTACT_LINK_API. Both reload the tab after.
+    var ct = { hs: "", mode: "", form: {}, q: "", req: 0, list: [], loading: false, err: "", dup: null, busy: false, note: "", ids: {}, byId: {}, last: null, edit: null };
+    var CT_FIELDS = [
+      { key: "firstname", label: "First name", max: 100, auto: "given-name" },
+      { key: "lastname", label: "Last name", max: 100, auto: "family-name" },
+      { key: "title", label: "Title", max: 150, wide: true, auto: "organization-title" },
+      { key: "email", label: "Email", max: 200, type: "email", auto: "email" },
+      { key: "phone", label: "Phone", max: 40, type: "tel", auto: "tel" },
+    ];
+    function ctReset(r) {
+      ct = { hs: r && r.hs_id ? String(r.hs_id) : "", mode: "", form: {}, q: "", req: ct.req + 1, list: [], loading: false, err: "", dup: null, busy: false, note: "", ids: {}, byId: {}, last: null, edit: null };
+    }
+    function ctDirty() {
+      return ct.mode === "create" && CT_FIELDS.some(function (f) { return String(ct.form[f.key] || "").trim(); });
+    }
+    // ── Email and phone in the contact forms (2026-12-08, on request: "phone
+    // needs the regular lookup thing. this is an invalid number" and "email
+    // should also be validated as normal") ──
+    // Phone: the Customers phone editor's parser (cuLoadPhoneLib(),
+    // cuPhoneCheck(), the country picker, checked when focus leaves the
+    // number): a valid number is shown formatted ("+1 613-222-0328") and its
+    // country picked; an invalid one gets "Not a valid phone number (...)"
+    // under it. Without the parser: at least 7 digits. Email: lower case and
+    // CU_EMAIL_RE, as the Customers email editor, "Not a valid email address."
+    // on blur. Create / Save run the same checks. st is ct.form or
+    // ct.edit.form; st.$err holds the two field messages.
+    function ctFieldHtml(f, st, auto) {
+      var err = (st.$err && st.$err[f.key]) || "";
+      var errHtml = '<span class="fcu-ed__err" data-ct-ferr="' + f.key + '" role="alert"' + (err ? "" : " hidden") + ">" + esc(err) + "</span>";
+      var cls = "fop-input" + (err ? " fop-input--err" : "");
+      if (f.key === "phone") {
+        if (cuPhoneRegionList && !st.phoneRegion) st.phoneRegion = cuRegionForNumber(st.phone, CU_PHONE_REGION) || CU_PHONE_REGION;
+        return '<div class="fct-form__field"><span>' + f.label + '</span><div class="fcu-ph__group" data-ct-phone>' +
+          (cuPhoneRegionList ? ctCountryHtml(st.phoneRegion) : "") +
+          '<input class="' + cls + ' fcu-ph__num" name="phone" type="tel" maxlength="64" placeholder="888-234-5678 ext9" autocomplete="' + auto +
+          '" aria-label="Phone" value="' + esc(st.phone || "") + '"></div>' + errHtml + "</div>";
+      }
+      return '<label' + (f.wide ? ' class="fct-form__wide"' : "") + ">" + f.label +
+        '<input class="' + cls + '" name="' + f.key + '" type="' + (f.type || "text") + '" maxlength="' + f.max + '" autocomplete="' + auto + '"' +
+        (f.key === "email" ? ' autocapitalize="off" spellcheck="false"' : "") + ' value="' + esc(st[f.key] || "") + '">' + errHtml + "</label>";
+    }
+    function ctCountryHtml(region) {
+      return '<select class="fop-input fcu-ph__country" name="phoneRegion" aria-label="Country">' +
+        cuPhoneRegionList.map(function (r) {
+          return '<option value="' + r.region + '"' + (r.region === region ? " selected" : "") +
+            ' data-list-label="' + esc((r.flag + " " + r.name + " +" + r.code).trim()) + '">' + esc(r.flag || r.region) + "</option>";
+        }).join("") + "</select>";
+    }
+    // Loads the parser the first time a form opens, then adds the country
+    // picker to any open form in place (no redraw, so focus stays).
+    function ctPhoneLib() {
+      if (cuPhoneRegionList) return;
+      cuLoadPhoneLib().then(function (lib) {
+        cuPhoneRegions(lib);
+        var box = ctBox();
+        if (!box) return;
+        box.querySelectorAll("[data-ct-phone]").forEach(function (g) {
+          if (g.querySelector("select")) return;
+          var st = ctStateOf(g);
+          if (!st) return;
+          if (!st.phoneRegion) st.phoneRegion = cuRegionForNumber(st.phone, CU_PHONE_REGION) || CU_PHONE_REGION;
+          g.insertAdjacentHTML("afterbegin", ctCountryHtml(st.phoneRegion));
+        });
+      }).catch(function () { /* plain 7-digit check */ });
+    }
+    function ctStateOf(el) {
+      if (el.closest("[data-ct-edit-form]")) return ct.edit ? ct.edit.form : null;
+      if (el.closest("[data-ct-form]")) return ct.form;
+      return null;
+    }
+    function ctFormOf(st) {
+      var box = ctBox();
+      if (!box) return null;
+      return box.querySelector(ct.edit && st === ct.edit.form ? "[data-ct-edit-form]" : "[data-ct-form]");
+    }
+    function ctSetFieldErr(st, key, msg) {
+      st.$err = st.$err || {};
+      st.$err[key] = msg || "";
+      var form = ctFormOf(st);
+      if (!form) return;
+      var input = form.querySelector('input[name="' + key + '"]');
+      var el = form.querySelector('[data-ct-ferr="' + key + '"]');
+      if (input) input.classList.toggle("fop-input--err", !!msg);
+      if (el) { el.textContent = msg || ""; el.hidden = !msg; }
+    }
+    // { msg, value }: value is the address to send (lower case).
+    function ctCheckEmail(raw) {
+      var a = String(raw || "").trim().toLowerCase();
+      if (!a) return { msg: "", value: "" };
+      if (a.length > 200 || !CU_EMAIL_RE.test(a)) return { msg: "Not a valid email address.", value: a };
+      return { msg: "", value: a };
+    }
+    // { msg, value, region }: value is the number to send, formatted.
+    function ctCheckPhone(st) {
+      var n = String(st.phone || "").trim();
+      if (!n) return { msg: "", value: "" };
+      if (window.libphonenumber && cuPhoneRegionList) {
+        var res = cuPhoneCheck(window.libphonenumber, cuComposePhone(n, st.phoneRegion), st.phoneRegion);
+        if (!res.valid) return { msg: "Not a valid phone number" + (res.reason ? " (" + res.reason + ")" : ""), value: n };
+        return { msg: "", value: res.display, region: res.region };
+      }
+      if (cuSplitExt(n).main.replace(/\D/g, "").length < 7) return { msg: "Not a valid phone number.", value: n };
+      return { msg: "", value: n };
+    }
+    // Runs a check, shows its message, and on success writes the cleaned
+    // value back to the state and the input. Returns true when valid.
+    function ctApplyCheck(st, key) {
+      var r = key === "email" ? ctCheckEmail(st.email) : ctCheckPhone(st);
+      ctSetFieldErr(st, key, r.msg);
+      if (r.msg) return false;
+      st[key] = r.value;
+      var form = ctFormOf(st);
+      var input = form && form.querySelector('input[name="' + key + '"]');
+      if (input && input.value !== r.value) input.value = r.value;
+      if (key === "phone" && r.region && cuPhoneRegionList && cuPhoneRegionList.some(function (x) { return x.region === r.region; })) {
+        st.phoneRegion = r.region;
+        var sel = form && form.querySelector('select[name="phoneRegion"]');
+        if (sel) sel.value = r.region;
+      }
+      return true;
+    }
+    function ctToolsHtml() {
+      function btn(mode, icon, label) {
+        var on = ct.mode === mode;
+        return '<button type="button" class="fop-btn ' + (on ? "" : "fop-btn--ghost ") + 'fop-btn--sm" data-action="mail-ct-' + mode + '" aria-expanded="' + on + '">' +
+          lucideIcon(icon) + "<span>" + label + "</span></button>";
+      }
+      return '<div class="fct-tools">' + btn("create", "plus", "Create contact") + btn("link", "search", "Link contact") + "</div>" +
+        '<div class="fct-tool" data-ct-tool></div>' +
+        (ct.note ? '<p class="fop-muted fct-tool__note" data-ct-note>' + esc(ct.note) + "</p>" : "");
+    }
+    // full: rebuild the box (form or search box too); else only the parts
+    // that change while typing (results, error), so focus stays put.
+    function ctPaintTool(full) {
+      var box = ctBox();
+      var tool = box && box.querySelector("[data-ct-tool]");
+      if (!tool) return;
+      box.querySelectorAll('[data-action="mail-ct-create"], [data-action="mail-ct-link"]').forEach(function (b) {
+        var on = b.getAttribute("data-action") === "mail-ct-" + ct.mode;
+        b.classList.toggle("fop-btn--ghost", !on);
+        b.setAttribute("aria-expanded", on ? "true" : "false");
+      });
+      if (!ct.mode) { tool.innerHTML = ""; return; }
+      if (full) {
+        if (ct.mode === "create") {
+          tool.innerHTML = '<form class="fct-form" data-ct-form novalidate>' + CT_FIELDS.map(function (f) {
+            return ctFieldHtml(f, ct.form, f.auto);
+          }).join("") +
+            '<div class="fct-tool__err" data-ct-err></div>' +
+            '<div class="fct-form__acts"><button type="submit" class="fop-btn fop-btn--sm" data-ct-save>Create contact</button>' +
+            '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="mail-ct-cancel">Cancel</button>' +
+            '<span class="fop-muted">Needs a name and an email or phone. Owned by the customer\'s owner.</span></div></form>';
+        } else {
+          tool.innerHTML = '<label class="fcu-search">' + lucideIcon("search") +
+            '<input type="search" data-ct-q placeholder="Search contacts by name, email or phone" aria-label="Search contacts" autocomplete="off" value="' + esc(ct.q) + '"></label>' +
+            '<div class="fct-tool__err" data-ct-err></div><div data-ct-results></div>';
+        }
+      }
+      var errEl = tool.querySelector("[data-ct-err]");
+      if (errEl) {
+        var eh = ct.err ? esc(ct.err) : "";
+        if (ct.dup && ct.dup.existing_id) {
+          eh += ct.dup.linked ? " It is already linked to this customer."
+            : ' <button type="button" class="fcu-link" data-action="mail-ct-pick" data-contact="' + esc(ct.dup.existing_id) + '">Link it instead</button>';
+        }
+        errEl.innerHTML = eh;
+      }
+      var save = tool.querySelector("[data-ct-save]");
+      if (save) { save.disabled = ct.busy; save.textContent = ct.busy ? "Creating…" : "Create contact"; }
+      var res = tool.querySelector("[data-ct-results]");
+      if (!res) return;
+      if (!ct.q) { res.innerHTML = '<p class="fop-muted fct-tool__note">Type a name, email or phone.</p>'; return; }
+      if (ct.loading || ct.busy) { res.innerHTML = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div></div>'; return; }
+      var list = ct.list.filter(function (c) { return !ct.ids[String(c.id)]; });
+      if (!list.length) { res.innerHTML = ct.err ? "" : '<p class="fop-muted fct-tool__note">No contacts found that are not already linked here.</p>'; return; }
+      res.innerHTML = '<ul class="fct-pick-list">' + list.map(function (c) {
+        var custs = c.customers || [];
+        var sub = [c.title, c.emails && c.emails[0], (c.phones && !(c.emails && c.emails.length)) ? c.phones[0] : "",
+          custs.length ? (cuShortName(custs[0].name) || custs[0].name) + (custs.length > 1 ? " +" + (custs.length - 1) : "") : "No customers"].filter(Boolean).join(" · ");
+        return '<li><button type="button" class="fct-pick-item" data-action="mail-ct-pick" data-contact="' + esc(c.id) + '">' +
+          '<span class="fct-pick-item__main"><span class="fct-pick-item__name">' + esc(ctName(c)) + "</span>" +
+          '<span class="fct-pick-item__sub" title="' + esc(sub) + '">' + esc(sub) + "</span></span>" +
+          '<span class="fct-pick-item__go">Link</span></button></li>';
+      }).join("") + "</ul>";
+    }
+    function ctOpenTool(mode) {
+      if (ct.busy) return;
+      var next = ct.mode === mode ? "" : mode;
+      if (next !== "create" && ctDirty() && !window.confirm("Discard this new contact? What you typed is not saved.")) return;
+      if (ct.mode === "create" && next !== "create") ct.form = {};
+      if (next === "create") ctPhoneLib();
+      ct.mode = next;
+      ct.err = "";
+      ct.dup = null;
+      ct.note = "";
+      var note = ctBox() && ctBox().querySelector("[data-ct-note]");
+      if (note) note.parentNode.removeChild(note);
+      ctPaintTool(true);
+      var f = ctBox() && ctBox().querySelector(next === "create" ? 'input[name="firstname"]' : "[data-ct-q]");
+      if (f) f.focus();
+    }
+    var ctSearchSoon = debounce(function () {
+      var r = kit.selected;
+      if (!r || ct.mode !== "link") return;
+      var q = ct.q;
+      var id = ++ct.req;
+      ct.err = "";
+      if (!q) { ct.list = []; ct.loading = false; ctPaintTool(false); return; }
+      ct.loading = true;
+      ctPaintTool(false);
+      getJson(CONTACTS_API, { q: q.toLowerCase(), owner: "all", e_user_id: user.e_user_id || "", limit: 20 }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (id !== ct.req) return;
+        ct.list = d.contacts || [];
+      }).catch(function (err) {
+        if (id !== ct.req) return;
+        ct.list = [];
+        ct.err = (err && err.message) || "Could not search contacts.";
+      }).then(function () {
+        if (id !== ct.req) return;
+        ct.loading = false;
+        ctPaintTool(false);
+      });
+    }, 250);
+    function ctLink(r, contactId) {
+      if (ct.busy || !/^\d{1,20}$/.test(String(contactId || ""))) return;
+      ct.busy = true;
+      ct.err = "";
+      ctPaintTool(false);
+      postJson(CONTACT_LINK_API, { contact_id: String(contactId), company_id: String(r.hs_id), action: "link" }).then(function (d) {
+        if (kit.selected !== r) return;
+        var keepNote = d && d.warning ? d.warning : "";
+        ctReset(r);
+        ct.note = keepNote;
+        ctLoad(r);
+      }).catch(function (err) {
+        if (kit.selected !== r) return;
+        ct.busy = false;
+        ct.err = "Could not link: " + ((err && err.message) || "server error");
+        ctPaintTool(false);
+      });
+    }
+    function ctCreate(r) {
+      if (ct.busy) return;
+      var f = {};
+      CT_FIELDS.forEach(function (x) { f[x.key] = String(ct.form[x.key] || "").trim(); });
+      ct.dup = null;
+      if (!f.firstname && !f.lastname) ct.err = "Enter a first or last name.";
+      else if (!f.email && !f.phone) ct.err = "Enter an email or a phone.";
+      else ct.err = "";
+      if (ct.err) { ctPaintTool(false); return; }
+      var okEmail = ctApplyCheck(ct.form, "email");
+      var okPhone = ctApplyCheck(ct.form, "phone");
+      ctPaintTool(false);
+      if (!okEmail || !okPhone) return;
+      f.email = ct.form.email || "";
+      f.phone = ct.form.phone || "";
+      ct.busy = true;
+      ctPaintTool(false);
+      postJson(CONTACT_CREATE_API, Object.assign({ company_id: String(r.hs_id) }, f)).then(function (d) {
+        if (kit.selected !== r) return;
+        var keepNote = d && d.warning ? d.warning : "";
+        ctReset(r);
+        ct.note = keepNote;
+        ctLoad(r);
+      }).catch(function (err) {
+        if (kit.selected !== r) return;
+        ct.busy = false;
+        ct.err = (err && err.message) || "Could not create the contact.";
+        if (err && err.status === 409 && err.data && err.data.existing_id) ct.dup = err.data;
+        ctPaintTool(false);
+      });
+    }
+    // ── Edit contact (2026-12-08, on request: "also need a crayon to edit the
+    // contact") ──
+    // The pencil on a card turns that card into a form (one card at a time;
+    // ct.edit = { id, orig, form, err, busy }). Email and Phone are the first
+    // of each list; the others stay as they are. Save sends only the changed
+    // fields to CONTACT_UPDATE_API (an empty field clears it in HubSpot; reps
+    // may edit only contacts they own, the flow decides), then reloads the tab.
+    function ctEditVals(c) {
+      return { firstname: c.firstname || "", lastname: c.lastname || "", title: c.title || "",
+        email: (c.emails && c.emails[0]) || "", phone: (c.phones && c.phones[0]) || "" };
+    }
+    function ctEditDirty() {
+      var e = ct.edit;
+      return !!e && CT_FIELDS.some(function (f) {
+        var a = String(e.form[f.key] || "").trim(), b = String(e.orig[f.key] || "").trim();
+        if (f.key === "phone" && a && b) return cuPhoneKey(a) !== cuPhoneKey(b);
+        if (f.key === "email") return a.toLowerCase() !== b.toLowerCase();
+        return a !== b;
+      });
+    }
+    function ctEditHtml(c) {
+      var e = ct.edit;
+      var more = [];
+      if (c.emails && c.emails.length > 1) more.push("the other " + (c.emails.length - 1 === 1 ? "email" : (c.emails.length - 1) + " emails"));
+      if (c.phones && c.phones.length > 1) more.push("the other phone");
+      return '<form class="fct-form" data-ct-edit-form data-contact="' + esc(c.id) + '" novalidate>' +
+        '<div class="fct-form__wide fct-card__name">Edit ' + esc(ctName(c)) + "</div>" +
+        CT_FIELDS.map(function (f) { return ctFieldHtml(f, e.form, "off"); }).join("") +
+        '<div class="fct-tool__err" data-ct-edit-err>' + esc(e.err) + "</div>" +
+        '<div class="fct-form__acts"><button type="submit" class="fop-btn fop-btn--sm" data-ct-edit-save' + (e.busy ? " disabled" : "") + ">" + (e.busy ? "Saving…" : "Save") + "</button>" +
+        '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="mail-ct-edit-cancel">Cancel</button>' +
+        (more.length ? '<span class="fop-muted">Changes the first email and phone; ' + more.join(" and ") + " stay.</span>" : "") +
+        "</div></form>";
+    }
+    function ctRepaint() {
+      if (ct.last) ctPaint(ct.last.list, ct.last.syncedAt);
+    }
+    // Only the error and the Save button, so focus stays in the form.
+    function ctEditPaint() {
+      var box = ctBox();
+      var form = box && box.querySelector("[data-ct-edit-form]");
+      if (!form || !ct.edit) return;
+      var err = form.querySelector("[data-ct-edit-err]");
+      if (err) err.textContent = ct.edit.err;
+      var save = form.querySelector("[data-ct-edit-save]");
+      if (save) { save.disabled = ct.edit.busy; save.textContent = ct.edit.busy ? "Saving…" : "Save"; }
+    }
+    function ctEditOpen(id) {
+      id = String(id || "");
+      if (ct.edit && ct.edit.busy) return;
+      if (ct.edit && ct.edit.id === id) return;
+      if (ctEditDirty() && !window.confirm("Discard your changes to this contact?")) return;
+      var c = id && ct.byId[id];
+      ct.edit = c ? { id: id, orig: ctEditVals(c), form: ctEditVals(c), err: "", busy: false } : null;
+      if (c) ctPhoneLib();
+      ctRepaint();
+      var box = ctBox();
+      var f = c && box && box.querySelector('[data-ct-edit-form] input[name="firstname"]');
+      if (f) f.focus();
+      else if (!c && id === "" && box) {
+        var pen = box.querySelector(".fct-card__edit");
+        if (pen) pen.focus();
+      }
+    }
+    function ctEditSave(r) {
+      var e = ct.edit;
+      if (!e || e.busy) return;
+      // Email and phone are checked only when they changed, so an old value
+      // the checks would refuse does not block a title change. A phone that
+      // only gained formatting (blur) counts as unchanged (cuPhoneKey).
+      var same = function (key, a, b) {
+        a = String(a || "").trim(); b = String(b || "").trim();
+        if (key === "email") return a.toLowerCase() === b.toLowerCase();
+        if (key === "phone") return a === b || (!!a && !!b && cuPhoneKey(a) === cuPhoneKey(b));
+        return a === b;
+      };
+      var okEmail = same("email", e.form.email, e.orig.email) || ctApplyCheck(e.form, "email");
+      var okPhone = same("phone", e.form.phone, e.orig.phone) || ctApplyCheck(e.form, "phone");
+      var f = {};
+      CT_FIELDS.forEach(function (x) { f[x.key] = String(e.form[x.key] || "").trim(); });
+      var changed = {};
+      CT_FIELDS.forEach(function (x) { if (!same(x.key, f[x.key], e.orig[x.key])) changed[x.key] = f[x.key]; });
+      if (!okEmail || !okPhone) { e.err = ""; ctEditPaint(); return; }
+      if (!Object.keys(changed).length) { ctEditOpen(""); return; }
+      e.err = !f.firstname && !f.lastname ? "Keep a first or last name." : "";
+      if (e.err) { ctEditPaint(); return; }
+      e.busy = true;
+      ctEditPaint();
+      postJson(CONTACT_UPDATE_API, { contact_id: e.id, company_id: String(r.hs_id), fields: changed }).then(function (d) {
+        if (kit.selected !== r || ct.edit !== e) return;
+        ct.edit = null;
+        ct.note = d && d.warning ? d.warning : "";
+        ctLoad(r);
+      }).catch(function (err) {
+        if (kit.selected !== r || ct.edit !== e) return;
+        e.busy = false;
+        e.err = (err && err.message) || "Could not save the contact.";
+        ctEditPaint();
+      });
+    }
+
+    // Typing, Enter and Escape in the tool box.
+    panel.addEventListener("input", function (e) {
+      var t = e.target;
+      if (t.name && t.closest && (t.closest("[data-ct-edit-form]") || t.closest("[data-ct-form]"))) {
+        var st = ctStateOf(t);
+        if (!st) return;
+        st[t.name] = t.value;
+        // Typing clears the field's message; it is checked again on blur.
+        if ((t.name === "email" || t.name === "phone") && st.$err && st.$err[t.name]) ctSetFieldErr(st, t.name, "");
+        return;
+      }
+      if (!t.closest || !t.closest("[data-ct-tool]")) return;
+      if (t.hasAttribute("data-ct-q")) { ct.q = t.value.trim(); ctSearchSoon(); }
+    });
+    // Email and phone are checked when focus leaves them (the phone: not
+    // when it moves to its country picker); a new country re-checks a number.
+    panel.addEventListener("focusout", function (e) {
+      var t = e.target;
+      if (!t.name || (t.name !== "email" && t.name !== "phone") || !t.closest) return;
+      var st = ctStateOf(t);
+      if (!st) return;
+      if (t.name === "phone") {
+        var g = t.closest("[data-ct-phone]");
+        if (g && e.relatedTarget && g.contains(e.relatedTarget)) return;
+      }
+      ctApplyCheck(st, t.name);
+    });
+    panel.addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.name !== "phoneRegion" || !t.closest) return;
+      var st = ctStateOf(t);
+      if (!st) return;
+      st.phoneRegion = t.value;
+      if (String(st.phone || "").trim()) ctApplyCheck(st, "phone");
+    });
+    panel.addEventListener("submit", function (e) {
+      if (e.target.closest && e.target.closest("[data-ct-edit-form]")) {
+        e.preventDefault();
+        if (kit.selected) ctEditSave(kit.selected);
+        return;
+      }
+      if (!e.target.closest || !e.target.closest("[data-ct-form]")) return;
+      e.preventDefault();
+      if (kit.selected) ctCreate(kit.selected);
+    });
+    panel.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && e.target.closest && e.target.closest("[data-ct-edit-form]")) {
+        e.preventDefault();
+        ctEditOpen("");
+        return;
+      }
+      if (e.key !== "Escape" || !e.target.closest || !e.target.closest("[data-ct-tool]")) return;
+      // Escape closes the box, not the panel (the panel's own Escape
+      // listener skips a prevented event).
+      e.preventDefault();
+      if (ct.busy) return;
+      ctOpenTool(ct.mode);
+    });
 
     // ── Contact sidebar (2026-12-07, on request: "in the contacts tab, when i
     // click on a contact it should show a right sidebar which has [two] tabs:
@@ -13048,7 +13597,7 @@
         "<td>" + cell(dlDate(r.required_date)) + "</td>" +
         "<td>" + cell(r.price_branch) + "</td>" +
         "<td>" + cell(r.ship_branch) + "</td>" +
-        "<td>" + cell(r.ship_via) + "</td>" +
+        "<td>" + cell(r.ship_via ? viaLabel(r.ship_via) : "") + "</td>" +
         '<td title="' + esc(cuDate(r.modified, true)) + '">' + cell(cuDate(r.modified)) + "</td>" +
         '<td title="' + esc(cuDate(r.created, true)) + '">' + cell(cuDate(r.created)) + "</td>" +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
@@ -13065,7 +13614,7 @@
           { label: "Amount", text: amountText(r) },
           { label: "Order date", text: dlDate(r.order_date) },
           { label: "Req date", text: dlDate(r.required_date) },
-          { label: "Ship via", text: r.ship_via },
+          { label: "Ship via", text: r.ship_via ? viaLabel(r.ship_via) : "" },
         ],
       };
     }
@@ -13438,6 +13987,9 @@
     equipment: rpProspectCols("equipment", "Equip"),
     parts: rpProspectCols("parts", "Parts"),
     top: RP_LEAD.concat([
+      // # contacts (2026-12-08, on request): a click opens the customer's
+      // Contacts tab (rpCellHtml() makes it a button, data-contacts).
+      { key: "contacts_count", label: "# contacts", kind: "contacts", tip: "Contacts linked to this customer in HubSpot (copied every 15 minutes). Click to open the customer's Contacts tab." },
       { key: "open_to_team_selling", label: "Open to team selling", kind: "bool", tip: "Whether the customer is open to team selling, as set in HubSpot." },
       { key: "scale_total", label: "Scale of customer - total", kind: "money", tip: "Scale of customer (total), as entered in HubSpot." },
       { key: "ly_full", label: "Last year full", kind: "money", tip: "Revenue for all of last year." + RP_REV },
@@ -13461,7 +14013,7 @@
   var RP_DEFAULT_SORT = { top: ["ty_ytd", "desc"], all: ["ty_ytd", "desc"], leaky: ["variance_ly", "asc"], new: ["hs_created_at", "desc"], equipment: ["ly_ytd_equipment", "desc"], parts: ["ly_ytd_parts", "desc"] };
 
   function rpColumns(report) { return RP_COLUMNS[report] || RP_COLUMNS.top; }
-  function rpIsNum(kind) { return kind === "money" || kind === "var" || kind === "num" || kind === "pct"; }
+  function rpIsNum(kind) { return kind === "money" || kind === "var" || kind === "num" || kind === "pct" || kind === "contacts"; }
   // a - b, or null when either is missing (an older flow without the field).
   function rpDiff(a, b) { var x = rpNum(a), y = rpNum(b); return x == null || y == null ? null : Math.round((x - y) * 100) / 100; }
   // The value a column shows and sorts on. Segment variances, segment targets
@@ -13522,8 +14074,14 @@
     var s = Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     return (n < 0 ? "-$" : "$") + s;
   }
-  function rpCellHtml(r, c) {
+  // i: the row's index in the shown list (for the # contacts button).
+  function rpCellHtml(r, c, i) {
     var v = rpValue(r, c.key);
+    if (c.kind === "contacts") {
+      var nc = rpNum(v);
+      if (nc == null || !r.hs_id) return '<td class="fop-num">' + (nc == null ? '<span class="fcu-empty">--</span>' : esc(String(nc))) + "</td>";
+      return '<td class="fop-num"><button type="button" class="fcu-link frp-ct" data-contacts="' + i + '" title="Open this customer\'s contacts">' + esc(nc.toLocaleString("en-US")) + "</button></td>";
+    }
     if (c.kind === "money" || c.kind === "var") {
       var t = rpMoney(v);
       if (!t) return '<td class="fop-num"><span class="fcu-empty">--</span></td>';
@@ -13560,6 +14118,10 @@
       ownerId: params.get("owner_id") || "", owners: [],
       // ?q= keeps the filter box (2026-11-30, on request), like Customers.
       q: String(params.get("q") || "").trim(), sort: RP_DEFAULT_SORT[startReport][0], dir: RP_DEFAULT_SORT[startReport][1],
+      // With 0 / With 1+ contacts (2026-12-08, on request), Top and All only;
+      // the reports flow filters in SQL (contacts=none|some), so the totals
+      // and All Customers' paging follow it.
+      contacts: /^(none|some)$/.test(params.get("contacts") || "") ? params.get("contacts") : "",
       rows: [], totals: {}, rowLimit: null, refreshedAt: null, warnings: [],
       loading: false, error: "", req: 0,
     };
@@ -13587,6 +14149,10 @@
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
       cuWhoHtml() +
+      // Right of the owner picker (2026-12-08, on request); "Any contacts" is
+      // the default (the user did not want "All customers" here).
+      '<select class="fop-input frp-contacts" data-cell="contacts" aria-label="Contacts">' +
+      '<option value="">Any contacts</option><option value="none">With 0 contacts</option><option value="some">With 1+ contacts</option></select>' +
       "</div>" +
       '<p class="frp-desc" data-cell="desc"></p>' +
       '<div class="frp-totals" data-cell="totals"></div>' +
@@ -13686,7 +14252,8 @@
     // A report row's customer: the panel opens at once with the row's pills
     // and name, then fills in from e-order-placement/customers (by hs_id,
     // else by Eclipse id), the same record the Customers table has.
-    function openCustomer(r) {
+    // tab: a panel tab to open on ("contacts" from the # contacts column).
+    function openCustomer(r, tab) {
       kit.openPending(r);
       var q = r.hs_id ? { hs_id: r.hs_id, owner: "all", e_user_id: user.e_user_id || "" }
         : { q: "." + r.e_customer_id, owner: "all", e_user_id: user.e_user_id || "" };
@@ -13695,7 +14262,7 @@
         var c = (d.customers || []).filter(function (x) {
           return r.hs_id ? String(x.hs_id) === String(r.hs_id) : String(x.e_customer_id) === String(r.e_customer_id);
         })[0];
-        if (c) kit.openPanel(c);
+        if (c) { kit.openPanel(c); if (tab) kit.setTab(tab); }
         else kit.failPending(r, "This customer was not found in HubSpot.");
       }).catch(function (err) {
         kit.failPending(r, (err && err.message) || "Could not load the customer.");
@@ -13713,6 +14280,8 @@
     // .12345 for an Eclipse customer id, over every account, not only the
     // 2,000 rows loaded. The reports flow does it in SQL (Build).
     function serverSearch() { return st.report === "all"; }
+    // The reports with the # contacts column and filter.
+    function hasContacts() { return st.report === "top" || st.report === "all"; }
     function shownCols() {
       var list = rpColumns(st.report);
       return showOwner() ? list : list.filter(function (c) { return c.key !== "owner_name"; });
@@ -13731,12 +14300,23 @@
         b.setAttribute("aria-pressed", !st.ownerId && b.getAttribute("data-owner") === st.owner ? "true" : "false");
       });
       cuPaintOwners(root, st.owners, st.ownerId);
+      ctSel.hidden = !hasContacts();
+      ctSel.value = st.contacts;
     }
     root.querySelector('[data-cell="owner"]').addEventListener("change", function (e) {
       var v = e.target.value;
       if (v === st.ownerId) return;
       st.ownerId = v;
       setUrlParam("owner_id", v || null);
+      load();
+    });
+    var ctSel = root.querySelector('[data-cell="contacts"]');
+    ctSel.value = st.contacts;
+    ctSel.addEventListener("change", function () {
+      var v = ctSel.value;
+      if (v === st.contacts) return;
+      st.contacts = v;
+      setUrlParam("contacts", v || null);
       load();
     });
 
@@ -13794,19 +14374,29 @@
         '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" +
         '<span class="fcu-slot fcu-slot--flag">' + cuFlagPills(r.billto_shipto_flag) + "</span>" +
         '<button type="button" class="fcu-name" data-open="' + i + '" title="' + esc(r.name) + '"><span class="fcu-name__t">' + esc(cuShortName(r.name) || "--") + "</span></button></div></td>" +
-        cols.slice(1).map(function (c) { return rpCellHtml(r, c); }).join("") +
+        cols.slice(1).map(function (c) { return rpCellHtml(r, c, i); }).join("") +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
     }
     function cardItem(r, i) {
       var seg = st.report === "equipment" || st.report === "parts" ? "_" + st.report : "";
+      var count = function (x) { return rpNum(x) == null ? "" : rpNum(x).toLocaleString("en-US"); };
       var fields = st.report === "new"
         ? [{ label: "Owner", text: r.owner_name }, { label: "City", text: rpValue(r, "place") }, { label: "Created", text: cuDate(r.hs_created_at) },
-           { label: "# Deals", text: rpNum(r.deals_count) == null ? "" : String(r.deals_count) }]
+           { label: "# Deals", text: count(r.deals_count) }]
+        // All Customers cards (2026-12-08, on request: "in the all tab on
+        // mobile, show properties: ty ytd, ly ytd, # orders, # contacts").
+        // orders_count comes from the reports flow for All only.
+        : st.report === "all"
+        ? [{ label: "TY YTD", text: rpMoney(r.ty_ytd) }, { label: "LY YTD", text: rpMoney(r.ly_ytd) },
+           { label: "# orders", text: count(r.orders_count) }, { label: "# contacts", text: count(r.contacts_count) }, { label: "Owner", text: r.owner_name }]
         : [{ label: "TY YTD", text: rpMoney(r["ty_ytd" + seg]) }, { label: "LY YTD", text: rpMoney(r["ly_ytd" + seg]) },
            // Mobile cards show TY, LY, Target and vs Target YTD (user, 2026-12-01).
            { label: "Target YTD", text: rpMoney(r[seg ? "target_ytd" + seg : "target_ytd"]) },
            { label: "TY vs Target YTD", text: rpMoney(rpValue(r, seg ? "variance_target" + seg : "variance_target")) }, { label: "Owner", text: r.owner_name }];
       if (!showOwner()) fields = fields.filter(function (f) { return f.label !== "Owner"; });
+      // Top and the other tabs: no # contacts; cards show at most five fields
+      // (the set the user picked on 2026-12-01), so it showed only on cards
+      // without an owner. All Customers has its own four (above).
       return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name), pills: pillsHtml(r), fields: fields };
     }
 
@@ -13861,7 +14451,7 @@
     function render() {
       var meta = RP_REPORTS.filter(function (x) { return x.key === st.report; })[0];
       fixSort();
-      var sig = [st.report, st.owner, st.ownerId, st.q, st.sort, st.dir, st.rows.length].join("|");
+      var sig = [st.report, st.owner, st.ownerId, st.contacts, st.q, st.sort, st.dir, st.rows.length].join("|");
       if (sig !== pageSig) { pageSig = sig; st.limit = RP_PAGE; }
       var cols = shownCols();
       cuPaintSortMenu(root, cols.map(function (c) { return { sort: c.key, label: c.label, kind: rpIsNum(c.kind) ? "num" : c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
@@ -13907,9 +14497,9 @@
         html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading ' + esc(meta.label) + "…</div></div>";
       } else if (!shown.length) {
         html += '<div class="fcu-empty-state"><strong>' +
-          (st.q ? "No customers match “" + esc(st.q) + "”" : st.ownerId ? "No customers for this owner" : st.owner === "mine" ? "None of your customers are in this report" : "No customers in this report") +
+          (st.q ? "No customers match “" + esc(st.q) + "”" : st.contacts && hasContacts() ? (st.contacts === "none" ? "No customers with 0 contacts" : "No customers with contacts") : st.ownerId ? "No customers for this owner" : st.owner === "mine" ? "None of your customers are in this report" : "No customers in this report") +
           "</strong>" + (st.q && serverSearch() ? '<span class="fop-muted">The search looks at name, domain and phone. Type .12345 for an Eclipse customer id.</span>' : "") +
-          (st.q || st.ownerId ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
+          (st.q || st.ownerId || (st.contacts && hasContacts()) ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
       }
       frame.innerHTML = html;
       if (moreObs) {
@@ -13933,6 +14523,7 @@
     // The flow's query; All Customers adds its search, sort and page offset.
     function reportQuery(offset) {
       var q = { report: st.report, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      if (hasContacts() && st.contacts) q.contacts = st.contacts;
       if (serverSearch()) {
         if (st.q) q.q = st.q;
         q.sort = st.sort;
@@ -14044,7 +14635,20 @@
         clearBtn.hidden = true;
         st.q = "";
         setUrlParam("q", null);
-        if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else refilter();
+        var hadCt = !!(st.contacts && hasContacts());
+        if (hadCt) { st.contacts = ""; setUrlParam("contacts", null); }
+        if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else if (hadCt) load(); else refilter();
+      } else if ((b = t.closest("[data-contacts]"))) {
+        // # contacts: the customer's panel on its Contacts tab; Cmd / Ctrl /
+        // Shift: the same on the Customers page in a new tab.
+        var rc = shown[Number(b.getAttribute("data-contacts"))];
+        if (!rc || !rc.hs_id) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) {
+          window.open(withActAs(opBase() + "customers/", { hs_customer_id: rc.hs_id, tab: "contacts" }), "_blank", "noopener");
+          return;
+        }
+        if (!leaveCreate()) return;
+        openCustomer(rc, "contacts");
       } else if ((b = t.closest("[data-row]"))) {
         // A click anywhere on the row opens the customer in the right panel
         // here, like the Customers table (was: off to the Customers page).
@@ -15435,7 +16039,7 @@
       // The saved route's name, and its Routes / Save / Assign buttons
       // (2026-12-08). See paintSaved().
       '<span class="fbz-rname" data-cell="rname"></span></div>' +
-      '<div class="frp-head-end"><span class="fcu-count" data-cell="fresh"></span><div class="fbz-rbtns" data-cell="rbtns"></div></div></header>' +
+      '<div class="frp-head-end"><div class="fbz-rbtns" data-cell="rbtns"></div></div></header>' +
       '<div class="fcu-toolbar">' +
       '<div class="fop-ac fbz-addr"><label class="fcu-search">' + lucideIcon("search") +
       '<input type="search" id="fbz-addr" placeholder="Find a customer, or add a point by address" aria-label="Find a customer, or add a point by address" ' +
@@ -15472,13 +16076,11 @@
       '<div class="fbz-mapwrap"><div class="fbz-map" data-cell="map"></div>' +
       '<div class="fbz-legend"><span><i class="fbz-dot" style="background:' + BZ_GOLD + '"></i>Customer</span>' +
       '<span><i class="fbz-dot" style="background:' + BZ_BLUE + '"></i>Prospect</span>' +
-      '<span><i class="fbz-dot fbz-dot--off"></i>Not ticked</span>' +
-      "<span>Planned stops sit at their street address, other pins near their ZIP code's centre</span></div></div>" +
+      '<span><i class="fbz-dot fbz-dot--off"></i>Not ticked</span></div></div>' +
       '<div class="fbz-split" data-cell="split" role="separator" aria-orientation="vertical" aria-label="Resize the map and the list" tabindex="0" title="Drag to resize (double-click to reset)"></div>' +
       '<div class="fbz-side">' +
       // The sentence scrolls away with the list (2026-12-03, on request).
       '<p class="fbz-say" data-cell="say"></p>' +
-      '<div class="frp-totals" data-cell="totals"></div>' +
       '<div class="fbz-links" data-cell="links"></div>' +
       '<div class="fbz-headbar" data-cell="headbar" hidden><div class="fbz-headbar__in"></div></div>' +
       '<div class="fcu-frame fbz-frame" data-cell="frame"></div>' +
@@ -16384,7 +16986,6 @@
       var warnings = (st.data && st.data.warnings) || [];
       warn.hidden = !warnings.length;
       warn.textContent = warnings.join(" ");
-      cell("fresh").textContent = st.data && st.data.refreshed_at ? "Sales as of " + cuDate(st.data.refreshed_at, true) : "";
       cell("ignored").textContent = st.data && !st.loading && !st.data.all ? bzPlural(st.ignored || 0, "account", "accounts") + " left out of this drive." : "";
       paintSaved();   // the Save button and "Unsaved changes" follow every change
       renderSide();
@@ -16408,9 +17009,9 @@
     }
     function renderSide() {
       var d = st.data;
-      var say = cell("say"), totals = cell("totals"), links = cell("links");
+      var say = cell("say"), links = cell("links");
       if (st.loading || st.error || !d) {
-        say.innerHTML = ""; totals.innerHTML = ""; links.innerHTML = "";
+        say.innerHTML = ""; links.innerHTML = "";
         cell("count").textContent = "";
         if (st.loading) frame.innerHTML = '<div class="fop-center"><div class="fop-spinner"></div><div>' + (st.all && st.points.length < 2 ? "Loading customers…" : "Finding the drive and who is on it…") + "</div></div>";
         else if (st.error) frame.innerHTML = '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
@@ -16441,22 +17042,24 @@
       var seq = plan.seq;
       var stops = seq.filter(function (x) { return x.type === "stop"; });
       var customers = on.filter(function (r) { return r.kind === "customer"; }).length;
-      var cities = [], seen = {};
-      stops.forEach(function (x) {
-        var r = x.rows[0];
-        var c = [String(r.city || "").trim(), String(r.state || "").trim()].filter(Boolean).join(", ");
-        if (c && !seen[c.toLowerCase()]) { seen[c.toLowerCase()] = 1; cities.push(c); }
-      });
-      // Shown as "Belle Plaine · Wichita": title case, and the state only
-      // when the drive crosses more than one.
-      var states = {};
-      cities.forEach(function (c) { states[c.split(", ")[1] || ""] = 1; });
-      var oneState = Object.keys(states).length < 2;
-      var cityNames = cities.map(function (c) {
-        var p = c.split(", ");
-        var name = p[0].toLowerCase().replace(/(^|[\s\-.'])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); });
-        return oneState || !p[1] ? name : name + ", " + p[1];
-      });
+      // legs[i] is the drive into seq[i + 1].
+      var legs = plan.legs;
+      var tooMany = seq.length > BZ_LEG_POINTS;
+      // The drive's time and miles sit in the sentence (2026-12-08, on
+      // request; it replaced the Stops / drive / TY YTD / LY full tiles and
+      // the "Through N cities" line): the drive with every stop once it is
+      // planned, the straight drive before that. With a departure time,
+      // traffic and when the drive ends (driving only, no time at the stops).
+      var driveSrc = legs ? st.legs : d;
+      var driveSecs = legs ? st.legs.total_seconds : d.route && d.route.seconds;
+      var driveMiles = legs ? st.legs.total_miles : d.route && d.route.miles;
+      var driveTip = (legs ? "Driving to each ticked stop's street address, " + (st.legsMode === "keep" ? "in the list's order" : "in Google's order")
+        : "Start to end through the via points, no stops. Optimize times the drive with every stop") +
+        (driveSrc.traffic ? ", with traffic, leaving " + bzClock(new Date(departBase(driveSrc.asked_at))) : ", without traffic") + ".";
+      var driveSay = driveSecs == null ? "" : '<span title="' + esc(driveTip) + '">' +
+        (legs ? " The drive with every stop is " : " The drive without stops is ") + "<b>" + esc(bzDur(driveSecs)) + "</b>" +
+        (driveMiles != null ? ", " + esc(bzMiles(driveMiles)) : "") +
+        (driveSrc.traffic ? ", arriving " + esc(bzClock(new Date(departBase(driveSrc.asked_at) + driveSecs * 1000))) + " with traffic" : "") + ".</span>";
       var extraCount = rows.filter(function (r) { return r.extra; }).length;
       cell("count").textContent = allMode ? bzPlural(rows.length, "customer", "customers")
         : bzPlural(rows.length - extraCount, "customer", "customers") + " within " + d.width + " mi" +   // never "companies" (2026-12-03, on request)
@@ -16468,38 +17071,8 @@
           '<span class="fbz-say__cities">Pick where a drive starts and ends' + (GMAPS_JS_KEY ? " (click the map, or type an address above)" : " (type an address above)") + " to plan stops.</span>"
         : stops.length
         ? "You have <b>" + bzPlural(stops.length, "stop", "stops") + "</b> to make along the way (" +
-          bzPlural(customers, "customer", "customers") + ", " + bzPlural(on.length - customers, "prospect", "prospects") + ")." +
-          (cities.length ? '<span class="fbz-say__cities">Through <b>' + bzPlural(cities.length, "city", "cities") + "</b>: " +
-            esc(cityNames.slice(0, 14).join(" · ")) + (cities.length > 14 ? " and " + (cities.length - 14) + " more" : "") + "</span>" : "")
-        : "No stops are ticked along this drive.";
-      // legs[i] is the drive into seq[i + 1].
-      var legs = plan.legs;
-      var tooMany = seq.length > BZ_LEG_POINTS;
-      var sum = function (k) { return on.reduce(function (a, r) { return a + (Number(r[k]) || 0); }, 0); };
-      // sub: a quieter second figure after the value (the miles of a drive).
-      var tile = function (l, v, tip, sub) { return '<div class="frp-tile"' + (tip ? ' title="' + esc(tip) + '"' : "") + '><span class="frp-tile__l">' + esc(l) + '</span><span class="frp-tile__v">' + esc(v) + (sub ? ' <small>' + esc(sub) + "</small>" : "") + "</span></div>"; };
-      var places = {};
-      if (allMode) rows.forEach(function (r) { places[bzKey(r)] = 1; });
-      // With a departure time (2026-12-07): traffic in the tip, and when the
-      // drive ends (driving only, no time spent at the stops).
-      var trafficTip = function (src) { return src.traffic ? ", with traffic, leaving " + bzClock(new Date(departBase(src.asked_at))) : ", without traffic"; };
-      var driveSub = function (miles, secs, src) {
-        return [bzMiles(miles), src.traffic ? "arrive " + bzClock(new Date(departBase(src.asked_at) + secs * 1000)) : ""].filter(Boolean).join(" · ");
-      };
-      totals.innerHTML = allMode
-        ? tile("Customers", rows.length.toLocaleString("en-US"), "Customers listed with the filters above") +
-          tile("Places", Object.keys(places).length.toLocaleString("en-US"), "Accounts at the same street address count as one place") +
-          tile("TY YTD", rpMoney(sum("ty_ytd")), "This year's invoiced sales of the listed customers") +
-          tile("LY full", rpMoney(sum("ly_full")), "Last year's invoiced sales of the listed customers")
-        : tile("Stops", String(stops.length), bzPlural(on.length, "account", "accounts") + " at " + bzPlural(stops.length, "place", "places")) +
-        // One drive tile (2026-12-03, on request): the straight drive until
-        // the stops are planned, then the drive with every stop in its
-        // place. Working, too many stops and errors show in the action row.
-        (legs ? tile("With every stop", bzDur(st.legs.total_seconds), "Driving to each ticked stop's street address, " +
-            (st.legsMode === "keep" ? "in the list's order" : "in Google's order") + trafficTip(st.legs), driveSub(st.legs.total_miles, st.legs.total_seconds, st.legs))
-          : tile("Straight drive", bzDur(d.route.seconds), "Start to end through the via points, no stops" + trafficTip(d), driveSub(d.route.miles, d.route.seconds, d))) +
-        tile("TY YTD", rpMoney(sum("ty_ytd")), "This year's invoiced sales of the ticked accounts") +
-        tile("LY full", rpMoney(sum("ly_full")), "Last year's invoiced sales of the ticked accounts");
+          bzPlural(customers, "customer", "customers") + ", " + bzPlural(on.length - customers, "prospect", "prospects") + ")." + driveSay
+        : "No stops are ticked along this drive." + driveSay;
       var ml = stops.length ? mapLinks(seq) : [];
       // Plan the drive (street addresses), then the Google Maps links. After
       // a drag the drive is timed in the list's order ("Your order"), and
@@ -16729,7 +17302,7 @@
           (onDrive ? '<button type="button" class="fbz-info__btn" data-action="toggle-stop" data-hs="' + esc(r.hs_id) + '">' +
             (st.off[r.hs_id] ? "Include in route" : "Remove from route") + "</button>" : "") + "</div>";
         return "<div><b>" + esc(cuShortName(r.name) || r.name) + "</b>" +
-          (addrHtml || "<br>") + (r.ty_ytd || r.ly_full ? (addrHtml ? "" : "<br>") + "TY YTD " + esc(rpMoney(r.ty_ytd)) + " · LY " + esc(rpMoney(r.ly_full))
+          (addrHtml || "<br>") + (r.ty_ytd || r.ly_full ? (addrHtml ? "" : "<br>") + "TY " + esc(rpMoney(r.ty_ytd)) + " · LY " + esc(rpMoney(r.ly_full))
             // Nothing this year or last (2026-12-03, on request): say so in
             // grey. The year is last calendar year, so it rolls over on Jan 1.
             : '<span class="fbz-info__none">No sales since Jan ' + (new Date().getFullYear() - 1) + "</span>") + foot + "</div>";

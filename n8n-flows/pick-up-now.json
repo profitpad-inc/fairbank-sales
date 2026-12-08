@@ -102,7 +102,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// invoice needs PickUpNow (the page sets it with create-order / update-bid\n// first); print needs Invoice (after the invoice call).\nconst v = $('Validate').first().json;\nconst env = $input.first().json;\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\nif (env.error) return fail(502, 'Eclipse GET /SalesOrders?id=' + v.oid + ' failed: ' + env.error + ' ' + JSON.stringify(env.message || '').substring(0, 500), 'getSalesOrder');\nconst so = (Array.isArray(env.results) ? env.results[0] : env) || {};\nif (!Array.isArray(so.generations) || !so.generations.length) return fail(404, 'Eclipse order ' + v.oid + ' not found.', 'getSalesOrder');\nconst gen = so.generations.find((g) => String(g.generationId) === v.genId);\nif (!gen) return fail(404, 'Order ' + v.oid + ' has no generation ' + v.genId + '.', 'getSalesOrder');\nconst status = String(gen.status || '');\nconst want = v.action === 'invoice' ? 'PickUpNow' : 'Invoice';\nif (status !== want) {\n  return fail(409, v.eSorderId + ' is ' + (status || 'in no status') + ', not ' + want + ', so it cannot be ' +\n    (v.action === 'invoice' ? 'invoiced' : 'printed') + ' here.', 'checkStatus');\n}\nreturn [{ json: { ok: true, action: v.action, eSorderId: v.eSorderId, printerId: v.printerId, printAfter: !!v.printAfter, previousStatus: status } }];\n"
+        "jsCode": "// Eclipse prints an invoiced generation by its invoice id, S….NNN (3 digits,\n// the invoice number), not by the generation id S….NNNN: generation 5 can be\n// invoice 1 (S2750204.0005 is invoice S2750204.001). Found 2026-12-08.\nconst invoiceIdOf = (oid, gen) => {\n  const full = String((gen && gen.fullInvoiceID) || '').trim().toUpperCase();\n  if (/^S\\d+\\.\\d{3}$/.test(full)) return full;\n  const n = Number(gen && gen.invoiceNumber);\n  return n > 0 ? oid + '.' + String(n).padStart(3, '0') : '';\n};\n// invoice needs PickUpNow (the page sets it with create-order / update-bid\n// first); print needs Invoice (after the invoice call).\nconst v = $('Validate').first().json;\nconst env = $input.first().json;\nconst fail = (statusCode, error, step) => [{ json: { ok: false, statusCode, body: { success: false, error, step } } }];\nif (env.error) return fail(502, 'Eclipse GET /SalesOrders?id=' + v.oid + ' failed: ' + env.error + ' ' + JSON.stringify(env.message || '').substring(0, 500), 'getSalesOrder');\nconst so = (Array.isArray(env.results) ? env.results[0] : env) || {};\nif (!Array.isArray(so.generations) || !so.generations.length) return fail(404, 'Eclipse order ' + v.oid + ' not found.', 'getSalesOrder');\nconst gen = so.generations.find((g) => String(g.generationId) === v.genId);\nif (!gen) return fail(404, 'Order ' + v.oid + ' has no generation ' + v.genId + '.', 'getSalesOrder');\nconst status = String(gen.status || '');\nconst want = v.action === 'invoice' ? 'PickUpNow' : 'Invoice';\nif (status !== want) {\n  return fail(409, v.eSorderId + ' is ' + (status || 'in no status') + ', not ' + want + ', so it cannot be ' +\n    (v.action === 'invoice' ? 'invoiced' : 'printed') + ' here.', 'checkStatus');\n}\n// A reprint goes to the generation's invoice.\nconst printId = v.action === 'print' ? invoiceIdOf(v.oid, gen) : '';\nif (v.action === 'print' && !printId) return fail(409, v.eSorderId + ' has no invoice number, so its ticket cannot be printed here.', 'checkStatus');\nreturn [{ json: { ok: true, action: v.action, eSorderId: v.eSorderId, printId, printerId: v.printerId, printAfter: !!v.printAfter, previousStatus: status } }];\n"
       },
       "id": "e1097b47-7106-50ba-8cf4-ee0530e6261d",
       "name": "Check status",
@@ -271,7 +271,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const c = $('Check status').first().json;\nconst v = { eSorderId: c.eSorderId };\nlet r = $input.first().json || {};\n// A non-JSON content type lands the body in `data` as text; parse it.\nif (!r.orders && typeof r.data === 'string') { try { r = JSON.parse(r.data); } catch (e) {} }\n// update-hs-deal answers { message, source, orders: [{ <hs_deal_id>: <e_sorder_id> }] }.\nconst pairs = [];\nfor (const o of (Array.isArray(r.orders) ? r.orders : [])) {\n  for (const [dealId, soId] of Object.entries(o || {})) pairs.push([String(dealId), String(soId)]);\n}\nconst base = (id) => String(id || '').split('.')[0].toUpperCase();\nconst hit = pairs.find((p) => p[1] === v.eSorderId) || pairs.find((p) => base(p[1]) === base(v.eSorderId)) || (pairs.length === 1 ? pairs[0] : null);\nconst hubspotSync = r.error ? { ok: false, error: String(r.error) } : { ok: true, orders: r.orders || null };\n// Printed in this run when the page sent printer_id (Note print ran).\nlet print = null;\nif (c.printAfter) {\n  try { print = $('Note print').first().json.print; } catch (e) { print = { sent: false, error: 'The print step did not run.' }; }\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'invoice',\n  e_sorder_id: v.eSorderId,\n  order_id: v.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Invoice',\n  hs_deal_id: hit ? hit[0] : '',\n  hubspot_sync: hubspotSync,\n  print,\n} } }];\n"
+        "jsCode": "const c = $('Check status').first().json;\nconst v = { eSorderId: c.eSorderId };\nlet r = $input.first().json || {};\n// A non-JSON content type lands the body in `data` as text; parse it.\nif (!r.orders && typeof r.data === 'string') { try { r = JSON.parse(r.data); } catch (e) {} }\n// update-hs-deal answers { message, source, orders: [{ <hs_deal_id>: <e_sorder_id> }] }.\nconst pairs = [];\nfor (const o of (Array.isArray(r.orders) ? r.orders : [])) {\n  for (const [dealId, soId] of Object.entries(o || {})) pairs.push([String(dealId), String(soId)]);\n}\nconst base = (id) => String(id || '').split('.')[0].toUpperCase();\nconst hit = pairs.find((p) => p[1] === v.eSorderId) || pairs.find((p) => base(p[1]) === base(v.eSorderId)) || (pairs.length === 1 ? pairs[0] : null);\n// update-hs-deal's error is an object when the HTTP node fails (n8n's\n// { message, status, ... }); String() of it gave \"[object Object]\".\n// The inner message of a '500 - \"{...\\\"message\\\":\\\"...\\\"}\"' answer when there is one.\nconst syncErr = (e) => {\n  const m = String(e && typeof e === 'object' ? (e.message || JSON.stringify(e)) : e);\n  const inner = m.replace(/\\\\\"/g, '\"').match(/\"message\":\"([^\"]+)\"/);\n  const status = e && typeof e === 'object' && e.status ? 'update-hs-deal answered ' + e.status + ': ' : '';\n  return (status + (inner ? inner[1] : m)).substring(0, 300);\n};\nconst hubspotSync = r.error ? { ok: false, error: syncErr(r.error) } : { ok: true, orders: r.orders || null };\n// Printed in this run when the page sent printer_id (Note print ran).\nlet print = null;\nif (c.printAfter) {\n  try { print = $('Note print').first().json.print; } catch (e) { print = { sent: false, error: 'The print step did not run.' }; }\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'invoice',\n  e_sorder_id: v.eSorderId,\n  order_id: v.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Invoice',\n  hs_deal_id: hit ? hit[0] : '',\n  hubspot_sync: hubspotSync,\n  print,\n} } }];\n"
       },
       "id": "9fa088be-2c83-53d8-a956-f653a5f5aaf7",
       "name": "Final invoice",
@@ -286,7 +286,7 @@
       "parameters": {
         "resource": "warehouseTasks",
         "operation": "printTicket",
-        "printSalesOrderId": "={{ $json.eSorderId }}",
+        "printSalesOrderId": "={{ $json.printId }}",
         "printerId": "={{ $json.printerId }}",
         "printAdditionalFields": {
           "printTicketFlag": true,
@@ -313,7 +313,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Eclipse answers the print call before the ticket prints; the page then\n// watches the change log for \"Printed … Ticket on printer …\".\nconst c = $('Check status').first().json;\nconst r = $input.first().json;\nif (r.error) {\n  return [{ json: { statusCode: 502, body: { success: false, step: 'printTicket',\n    error: 'Eclipse POST /WarehouseTasks/PrintTicket/' + c.eSorderId + ' failed: ' + r.error + ' ' + JSON.stringify(r.message || '').substring(0, 500) } } }];\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'print',\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  printer_id: Number(c.printerId),\n} } }];\n"
+        "jsCode": "// Eclipse answers the print call before the ticket prints; the page then\n// watches the change log for \"Printed … Ticket on printer …\".\nconst c = $('Check status').first().json;\nconst r = $input.first().json;\nif (r.error) {\n  return [{ json: { statusCode: 502, body: { success: false, step: 'printTicket',\n    error: 'Eclipse POST /WarehouseTasks/PrintTicket/' + c.printId + ' failed: ' + r.error + ' ' + JSON.stringify(r.message || '').substring(0, 500) } } }];\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'print',\n  e_sorder_id: c.eSorderId,\n  invoice_id: c.printId,\n  order_id: c.eSorderId.split('.')[0],\n  printer_id: Number(c.printerId),\n} } }];\n"
       },
       "id": "10cca732-cac8-59ab-80d0-e3dc3b27c0fa",
       "name": "Final print",
@@ -397,13 +397,13 @@
       "type": "CUSTOM.eclipseApi",
       "typeVersion": 1,
       "position": [
-        2880,
+        3600,
         -512
       ],
       "parameters": {
         "resource": "warehouseTasks",
         "operation": "printTicket",
-        "printSalesOrderId": "={{ $('Check invoice').first().json.eSorderId }}",
+        "printSalesOrderId": "={{ $('Invoice id').first().json.printId }}",
         "printerId": "={{ $('Check invoice').first().json.printerId }}",
         "printAdditionalFields": {
           "printTicketFlag": true,
@@ -426,12 +426,81 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3120,
+        3840,
         -512
       ],
       "parameters": {
-        "jsCode": "// The print result rides along to Final invoice; a failed print does not undo\n// the invoice. Eclipse answers before the ticket prints; the page watches the\n// change log for \"Printed … Ticket on printer …\".\nconst c = $('Check invoice').first().json;\nconst r = $input.first().json || {};\nconst print = r.error\n  ? { sent: false, printer_id: Number(c.printerId), error: 'Eclipse POST /WarehouseTasks/PrintTicket/' + c.eSorderId + ' failed: ' + r.error + ' ' + JSON.stringify(r.message || '').substring(0, 500) }\n  : { sent: true, printer_id: Number(c.printerId) };\nreturn [{ json: { ok: true, e_sorder_ids: c.e_sorder_ids, print } }];\n"
+        "jsCode": "// The print result rides along to Final invoice; a failed print does not undo\n// the invoice. Eclipse answers before the ticket prints; the page watches the\n// change log for \"Printed … Ticket on printer …\".\nconst c = $('Check invoice').first().json;\nconst inv = $('Invoice id').first().json;\nconst printerId = Number(c.printerId);\nlet print;\nif (!inv.printId) {\n  print = { sent: false, printer_id: printerId, error: inv.error };\n} else {\n  const r = $input.first().json || {};\n  print = r.error\n    ? { sent: false, printer_id: printerId, invoice_id: inv.printId, error: 'Eclipse POST /WarehouseTasks/PrintTicket/' + inv.printId + ' failed: ' + r.error + ' ' + JSON.stringify(r.message || '').substring(0, 500) }\n    : { sent: true, printer_id: printerId, invoice_id: inv.printId };\n}\nreturn [{ json: { ok: true, e_sorder_ids: c.e_sorder_ids, print } }];\n"
       }
+    },
+    {
+      "parameters": {
+        "resource": "salesOrder",
+        "operation": "get",
+        "salesOrderId": "={{ $('Validate').first().json.oid }}"
+      },
+      "name": "Eclipse: get invoice",
+      "type": "CUSTOM.eclipseApi",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        -704
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "credentials": {
+        "eclipseApi": {
+          "id": "PVIgwtzRL74PSVft",
+          "name": "Eclipse account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Eclipse prints an invoiced generation by its invoice id, S….NNN (3 digits,\n// the invoice number), not by the generation id S….NNNN: generation 5 can be\n// invoice 1 (S2750204.0005 is invoice S2750204.001). Found 2026-12-08.\nconst invoiceIdOf = (oid, gen) => {\n  const full = String((gen && gen.fullInvoiceID) || '').trim().toUpperCase();\n  if (/^S\\d+\\.\\d{3}$/.test(full)) return full;\n  const n = Number(gen && gen.invoiceNumber);\n  return n > 0 ? oid + '.' + String(n).padStart(3, '0') : '';\n};\n// The invoice number is given when the generation is invoiced, so it is read\n// again here (after Wait before print).\nconst v = $('Validate').first().json;\nconst env = $input.first().json || {};\nif (env.error) {\n  return [{ json: { printId: '', error: 'Eclipse GET /SalesOrders?id=' + v.oid + ' failed: ' + env.error + ' ' + JSON.stringify(env.message || '').substring(0, 300) } }];\n}\nconst so = (Array.isArray(env.results) ? env.results[0] : env) || {};\nconst gen = (Array.isArray(so.generations) ? so.generations : []).find((g) => String(g.generationId) === v.genId);\nconst printId = gen ? invoiceIdOf(v.oid, gen) : '';\nreturn [{ json: { printId, error: printId ? '' : gen\n  ? v.eSorderId + ' has no invoice number yet, so its ticket was not printed.'\n  : 'Order ' + v.oid + ' has no generation ' + v.genId + ' after the invoice, so its ticket was not printed.' } }];\n"
+      },
+      "name": "Invoice id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        -704
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "b6f1c2d4-3e5a-4f7b-9c8d-0a1b2c3d4e5f",
+              "leftValue": "={{ $json.printId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Have invoice id?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        -704
+      ]
     }
   ],
   "connections": {
@@ -639,7 +708,7 @@
       "main": [
         [
           {
-            "node": "Eclipse: print after invoice",
+            "node": "Eclipse: get invoice",
             "type": "main",
             "index": 0
           }
@@ -662,6 +731,46 @@
         [
           {
             "node": "Trigger HubSpot deal sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eclipse: get invoice": {
+      "main": [
+        [
+          {
+            "node": "Invoice id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice id": {
+      "main": [
+        [
+          {
+            "node": "Have invoice id?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have invoice id?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: print after invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Note print",
             "type": "main",
             "index": 0
           }

@@ -180,6 +180,8 @@ body {
 }
 .fop-input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px rgba(200, 150, 42, .25); }
 .fop-input--err { border-color: var(--error); }
+.fop-date-note { margin-top: 6px; font-size: 13px; line-height: 1.35; color: var(--err-text); }
+.fop-date-note[hidden] { display: none; }
 .fop-input--override { color: var(--gold-lt); }
 /* Custom chevron instead of the native arrow: a little further from the
    edge than the native one (8px), slightly bolder, same muted colour as the date fields' calendar
@@ -203,6 +205,13 @@ textarea.fop-notes { display: block; min-height: calc(2.1em + 18px); line-height
 
 /* ── Alerts ── */
 .fop-alert { padding: 12px 14px; border-radius: 8px; border: 1px solid; font-size: 14px; }
+/* Long unspaced text (an Eclipse path in an error) breaks inside the box
+   instead of widening the page; on a phone it made the whole page scroll
+   sideways (2026-12-08). */
+.fop-alert { overflow-wrap: anywhere; min-width: 0; }
+/* A partial outcome (invoiced, ticket not printed): headline, then the reason. */
+.fop-alert--partial b { display: block; font-weight: 600; }
+.fop-alert__detail { display: block; margin-top: 4px; font-size: 13px; opacity: .9; }
 .fop-alert--error   { color: var(--err-text); background: rgba(255, 95, 95, .12);  border-color: rgba(255, 95, 95, .45); }
 .fop-alert--warning { color: var(--warn-text); background: rgba(240, 196, 106, .1); border-color: rgba(240, 196, 106, .45); }
 .fop-alert--success { color: var(--ok-text); background: rgba(62, 207, 142, .1);  border-color: rgba(62, 207, 142, .45); }
@@ -3110,6 +3119,20 @@ body.fop-frame-modal .fdl-drawer__x::after {
 .frp-reports__short { display: none; }
 /* Less space between the report switch and the search row (2026-12-02). */
 .frp-bar { margin-bottom: 0; }
+/* # contacts filter right of the owner picker, and the # contacts link in
+   the Top / All Customers tables (2026-12-08). */
+select.fop-input.frp-contacts {
+  width: auto; min-width: 150px; height: 34px; padding-top: 0; padding-bottom: 0;
+  border-color: var(--border); border-radius: 6px; font-size: 13px; color: var(--text);
+}
+select.fop-input.frp-contacts[hidden] { display: none; }
+@media (max-width: 767px) {
+  select.fop-input.frp-contacts { flex: 1 1 100%; height: 38px; font-size: 16px; }
+}
+.frp-ct {
+  padding: 0; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
 .frp-bar + .fcu-toolbar { margin-top: 8px; }
 /* Rows load 100 at a time; this sits under the last one (2026-12-02). */
 .frp-more { display: flex; justify-content: center; padding: 16px 0; }
@@ -3476,7 +3499,9 @@ select.fop-input.fbz-min { width: auto; height: 34px; padding-top: 0; padding-bo
 .fbz-time__btn svg { width: 15px; height: 15px; }
 .fbz-time__btn--on { border-color: var(--gold); color: var(--text); }
 .fbz-time__pop {
-  position: absolute; z-index: 60; top: calc(100% + 4px); left: 0; width: 300px; padding: 12px;
+  /* Opens leftward from the button's right edge, so it never runs off the
+     right of the screen (2026-12-08). */
+  position: absolute; z-index: 60; top: calc(100% + 4px); right: 0; width: 300px; max-width: calc(100vw - 24px); padding: 12px;
   display: flex; flex-direction: column; gap: 8px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 14px 40px var(--shadow);
 }
@@ -3766,6 +3791,22 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 .fct-card .fcu-prop { display: flex; gap: 12px; padding: 4px 0; border-bottom: 0; }
 .fct-card .fcu-prop__lbl { flex: none; width: 76px; margin: 2px 0 0; }
 .fct-card .fcu-prop__val { flex: 1; min-width: 0; font-size: 14px; }
+/* Edit pencil (2026-12-08): always shown, right of the name. */
+.fct-card__head { display: flex; align-items: flex-start; gap: 8px; }
+.fct-card__head .fct-card__name { flex: 1; min-width: 0; }
+.fct-card__edit {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; margin: -4px -4px 0 0;
+  border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer;
+}
+.fct-card__edit svg { width: 16px; height: 16px; }
+.fct-card__edit:hover, .fct-card__edit:focus-visible { color: var(--text); background: var(--row-hover); }
+.fct-card--edit .fct-form .fct-card__name { grid-column: 1 / -1; margin-bottom: 0; }
+/* Phone with its country picker, and the email / phone messages (2026-12-08). */
+.fct-form__field { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--muted); }
+.fct-form .fcu-ph__group { flex: none; }
+.fct-form .fcu-ph__country { flex: 0 0 58px; width: 58px; padding-left: 8px; padding-right: 20px; font-size: 16px; }
+.fct-form .fcu-ph__num { flex: 1 1 auto; min-width: 0; width: auto; }
+.fct-form .fcu-ed__err { font-size: 12px; }
 .fct-val { display: flex; align-items: center; min-width: 0; }
 .fct-val > span { min-width: 0; overflow-wrap: anywhere; }
 .fct-val:hover .fcu-copy, .fct-row:hover .fcu-copy, .fct-card-row .fcu-copy { opacity: 1; }
@@ -3786,6 +3827,37 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 .fcu-mail__chip-x svg { width: 14px; height: 14px; }
 .fcu-mail__chip-x:hover { color: var(--text); background: var(--row-hover); }
 .fct-synced { font-size: 12.5px; }
+/* Contacts tab: Create contact / Link contact (2026-12-08). The tool box
+   below the buttons holds either the create form or the link search. */
+.fct-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 8px; }
+.fct-tools .fop-btn { display: inline-flex; align-items: center; gap: 6px; }
+.fct-tools .fop-btn svg { width: 15px; height: 15px; }
+.fct-tool:empty { display: none; }
+.fct-tool { margin: 0 0 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--tint-bg); }
+/* Link contact search: the full width of the box (2026-12-08, on request). */
+.fct-tool .fcu-search { width: 100%; }
+.fct-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.fct-form label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--muted); }
+.fct-form label.fct-form__wide { grid-column: 1 / -1; }
+.fct-form .fop-input { width: 100%; }
+.fct-form__acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fct-tool__err { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--danger-text); }
+.fct-tool__note { margin: 6px 0 0; font-size: 12.5px; }
+.fct-pick-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.fct-pick-list li + li { border-top: 1px solid var(--line); }
+.fct-pick-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; text-align: left;
+  border: 0; background: none; color: var(--text); font: inherit; cursor: pointer;
+}
+.fct-pick-item:hover, .fct-pick-item:focus-visible { background: var(--row-hover); outline: none; }
+.fct-pick-item__main { flex: 1; min-width: 0; }
+.fct-pick-item__name { display: block; font-weight: 600; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fct-pick-item__sub { display: block; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fct-pick-item__go { flex: none; font-size: 12.5px; font-weight: 600; color: var(--gold-lt); }
+@media (max-width: 767px) {
+  .fct-form { grid-template-columns: 1fr; }
+  .fct-form .fop-input { font-size: 16px; }
+}
 /* Column caps so the seven columns fit a laptop screen: long titles,
    customer names and emails are cut with an ellipsis (hover shows them). */
 .fct-grid td.fct-multi-val { padding-top: 6px; padding-bottom: 6px; }
@@ -3934,3 +4006,64 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 .fbz-rpen svg { width: 14px; height: 14px; }
 .fbz-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9600; max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; font-size: 14px; color: var(--text); background: var(--panel-hi); border: 1px solid var(--gold); box-shadow: 0 12px 30px var(--shadow); }
 .fbz-toast[hidden] { display: none; }
+
+/* ── Existing order on a phone, tightened (2026-12-08, on request) ──
+   From a 320px-wide Android screenshot (Dave): the buttons row, title,
+   tab strip and action bar took too much height. */
+/* Back link and the phone Clone order / Change log pair share one row
+   (app.js wraps them in .fop-backrow on an existing order). */
+/* One line when it fits. When it does not, the buttons wrap inside their
+   own box first (flex-shrink 100), and the back label ellipsizes only
+   after that ("Orde…" showed at 320px, 2026-12-08). */
+.fop-backrow { display: flex; align-items: center; gap: 8px; margin-bottom: -8px; }
+.fop-backrow > .fop-back { margin-bottom: 0; min-width: 0; flex: 0 1 auto; padding-right: 4px; }
+.fop-backrow > .fop-top__phone { display: none; flex: 0 100 auto; margin-left: auto; gap: 8px; justify-content: flex-end; }
+@media (max-width: 767px) {
+  .fop-backrow { margin-bottom: -4px; }
+  .fop-backrow > .fop-top__phone { display: flex; }
+  .fop-backrow .fop-key { display: none; }
+  /* Title: the status tile and any ticket tiles wrap as a group, flush left
+     (no 8px indent when they drop under the number). */
+  .fop-h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .fop-h1 .fop-status, .fop-h1 .fop-status + .fop-status { margin-left: 0; }
+  /* Action bar on an existing order: the total (left) and Last modified
+     (right) share the top row; the buttons fill the rows under it two by
+     two, and an odd last one or Convert to Order takes the full width. The
+     actions box steps out of the layout (display: contents) so its
+     children are flex items of the bar itself, and a zero-height ::after
+     (order 1, full width) forces the buttons onto a new row.
+     Flex, not a 50/50 grid (changed 2026-12-08, on request): in a half-width
+     column the date wrapped and left "EST" alone on a third line; here Last
+     modified gets all the room the total does not use. */
+  .fop-bar:has(.fop-lastmod) { flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 0; }
+  .fop-bar:has(.fop-lastmod)::after { content: ""; order: 1; flex-basis: 100%; height: 0; }
+  .fop-bar__actions:has(> .fop-lastmod) { display: contents; }
+  .fop-bar:has(.fop-lastmod) .fop-bar__totals { order: 0; flex: none; }
+  .fop-bar:has(.fop-lastmod) .fop-lastmod { order: 0; flex: 1 1 auto; width: auto; min-width: 0; line-height: 1.3; }
+  .fop-bar:has(.fop-lastmod) .fop-lastmod__lbl { display: block; margin-right: 0; }
+  .fop-bar:has(.fop-lastmod) .fop-bar__actions > .fop-btn { order: 2; flex: 1 1 calc(50% - 5px); min-width: 0; margin-top: 8px; }
+  .fop-bar:has(.fop-lastmod) .fop-bar__actions > [data-action="convert-bid"],
+  .fop-bar:has(.fop-lastmod) .fop-bar__actions > .fop-btn:nth-of-type(odd):last-child { flex-basis: 100%; }
+  /* Generation tabs: fade the edge that has more tabs past it (app.js
+     tabsEdges), so a tab cut mid-word reads as "scroll for more". */
+  .fop-tabs { --fop-fade-l: #000; --fop-fade-r: #000;
+    -webkit-mask-image: linear-gradient(to right, var(--fop-fade-l), #000 28px, #000 calc(100% - 28px), var(--fop-fade-r));
+    mask-image: linear-gradient(to right, var(--fop-fade-l), #000 28px, #000 calc(100% - 28px), var(--fop-fade-r)); }
+  .fop-tabs--l { --fop-fade-l: transparent; }
+  .fop-tabs--r { --fop-fade-r: transparent; }
+}
+/* Small phones (360px and under; some reps' screens are 320px): a smaller
+   order id and smaller status / ticket / delivered / paid tiles, so the
+   id and its tiles stay on one line more often (2026-12-08, on request). */
+@media (max-width: 360px) {
+  html .fop-h1 { font-size: 18px; gap: 4px 6px; }
+  .fop-h1 .fop-status { padding: 1px 6px; font-size: 13px; letter-spacing: .02em; }
+}
+/* Phones, on a new or existing order (html.fop-on-order, paintHeader() in
+   app.js): no bottom nav bar; the action bar sits at the screen's bottom
+   edge with its own safe-area padding (2026-12-08, on request). */
+@media (max-width: 767px) {
+  html.fop-on-order { --fop-tabbar-h: 0px; }
+  html.fop-on-order .fop-tabbar { display: none; }
+  html.fop-on-order body.fop-has-rail .fop-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+}

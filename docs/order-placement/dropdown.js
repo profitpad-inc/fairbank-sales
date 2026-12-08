@@ -63,13 +63,21 @@
 
   function labelOf(o) { return (o.getAttribute("data-list-label") || o.label || o.textContent || "").trim(); }
 
+  // Search text (2026-12-08, on request): lower case, and dots, hyphens and
+  // any other punctuation count as spaces, so "ups red" finds UPS.RED and
+  // "spee dee" finds SPEE-DEE. Runs of spaces count as one.
+  function searchText(s) {
+    return String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+
   // rows: { o: option } or { group: "label" } (optgroup headers, hidden while searching)
   function rowsFor(select, q) {
     var rows = [];
     var all = Array.prototype.slice.call(select.options).filter(function (o) { return !o.hasAttribute("data-face"); });
+    q = searchText(q);
     if (q) {
-      var exact = all.filter(function (o) { return o.value.toLowerCase() === q; });
-      var rest = all.filter(function (o) { return exact.indexOf(o) < 0 && labelOf(o).toLowerCase().indexOf(q) >= 0; });
+      var exact = all.filter(function (o) { return searchText(o.value) === q; });
+      var rest = all.filter(function (o) { return exact.indexOf(o) < 0 && searchText(labelOf(o)).indexOf(q) >= 0; });
       return exact.concat(rest).map(function (o) { return { o: o }; });
     }
     // Owner pickers (select.fcu-owner; 2026-12-03, on request): the picked

@@ -19,6 +19,7 @@ Project handoff for the Fairbank sales site. This file is the short index: what 
 | [handoff/outlook.md](handoff/outlook.md) | Outlook Sync page, `outlook db` flow (`e-order-placement/outlook`), hourly sync, `ms_emails` |
 | [handoff/dashboards.md](handoff/dashboards.md) | Executive Dash and Project Harvest (flows and pages) |
 | [handoff/sales-blitz.md](handoff/sales-blitz.md) | Sales Blitz route planner (flows and page) |
+| [handoff/sales-blitz-feature-spec.md](handoff/sales-blitz-feature-spec.md) | Sales Blitz in plain terms: what it does, endpoints, dependencies, what a port to the ProfitPad CRM needs |
 | [handoff/flows-orders.md](handoff/flows-orders.md) | n8n: auth, lookups, order and quote flows |
 | [handoff/flows-crm.md](handoff/flows-crm.md) | n8n: customers, contacts, customer emails, deals, admin users, outreach, new customer, v1 flows |
 | [handoff/database.md](handoff/database.md) | Postgres: login log, `fairbank_sales_settings`, Eclipse orders tables |
@@ -31,6 +32,10 @@ Cross references written before the split ("see X above") may point to a section
 ## What this is
 
 A static GitHub Pages site (`/docs`) that replaces the HubSpot CMS pages on `sales.fairbankequipment.com`. Reps use it for product inquiry (pricing and stock) and order placement. Every HubSpot and Eclipse call goes through n8n webhooks on `n8n.fairbankequipment.com`. The original HubSpot app (deal-based CRM card plus two serverless functions) is symlinked at `eclipse-branch-selector/` for reference only. It is read-only.
+
+## Screen sizes to test (2026-12-08, on request)
+
+Some reps use phones that show only **320 CSS px** of width. Dave's Samsung measured about 320 x 515 visible, likely with display zoom turned up. That is narrower than the usual 360 to 412. **Every UI check must include 320px wide**, as well as the usual phone width and desktop. At that size, check for no sideways page scroll (`document.documentElement.scrollWidth` equals the width), no clipped button labels, and that fixed bars don't cover the content. See "Existing order on a narrow phone" in `handoff/order-placement.md` for what broke at that width.
 
 ## Layout
 
@@ -88,6 +93,8 @@ n8n-flows/
   sales-outreach-get-customers.json  GET sales-outreach/customers   (Sales Outreach list, HubSpot only; live workflow pvONO9WOHyT3g5WN, published 2026-10-29)
   customers-list.json             GET  e-order-placement/customers   (Customers table, HubSpot companies 100 a page; live workflow UA8kNlEbznoj2x26, published 2026-11-26)
   deals-list.json                 GET  e-order-placement/deals       (Orders table, HubSpot deals 100 a page; live workflow 9bYJRApdEU5meibv, published 2026-11-26)
+  contact-create.sdk.js           POST e-order-placement/contact-create     (Contacts tab Create contact: HubSpot contact owned by the customer's owner, linked to the customer, plus the warehouse rows; live workflow BPW30TOUEWBgC4de, published 2026-12-08)
+  contact-update.sdk.js           POST e-order-placement/contact-update     (Contacts tab edit pencil: changes name, title, first email, first phone in HubSpot, then rewrites the hs_contacts row; live workflow MemHa2wVF86sV1W3, published 2026-12-08)
   admin-users-list.json           GET  e-order-placement/admin/users        (Users page: every HubSpot user + property options; admins only; live workflow o3Bs8lVlNzV65Jk6, published 2026-11-26)
   admin-user-update.json          POST e-order-placement/admin/user-update  (Users page: change one user's settings; admins only; live workflow Sy6ilKGU1dxjIQ6r, published 2026-11-26)
   v1-inventory-lookup.json        POST e-order-placement/v1/inventory-lookup
