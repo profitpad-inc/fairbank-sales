@@ -117,8 +117,19 @@
     } catch (e) { return null; }
   }
 
+  // Roles from the session token (2026-12-07): ['admin', 'exec', 'act_as']
+  // as they apply, from the 'roles' row of fairbank_sales_settings (set by
+  // auth-refresh). Left off when the token has none (older token, or the row
+  // could not be read), so rail.js and the act-as check fall back to their
+  // own lists.
+  function withRoles(u, roles) {
+    if (Array.isArray(roles)) u.roles = roles.map(String);
+    else delete u.roles;
+    return u;
+  }
+
   function userOf(c) {
-    return {
+    return withRoles({
       e_user_id: c.e_user_id,
       name: c.name || '',
       email: c.email || '',
@@ -131,7 +142,7 @@
       maximum_price_decrease: c.maximum_price_decrease || '',  // HubSpot maximum_price_decrease (minimum markup)
       hs_user_id: c.hs_user_id || '',
       hs_owner_id: c.hs_owner_id || '',
-    };
+    }, c.roles);
   }
 
   // ── Coming back from n8n: #fb_session=...&fb_nonce=... or #fb_auth_error=...
@@ -164,8 +175,10 @@
   // ?e_user_id=XXX on an admin login: the rep to act as (upper case), or
   // '' when there is none, it is the admin's own id or this is not an admin.
   function actAsIdFor(c) {
-    var mine = ACT_AS_EMAILS.indexOf(String(c.email || '').trim().toLowerCase()) >= 0 ||
-      String(c.hs_user_id || '') === ACT_AS_HS_USER_ID || String(c.sub || '') === ACT_AS_HS_USER_ID;
+    // The token's act_as role when it has roles, else the lists above.
+    var mine = Array.isArray(c.roles) ? c.roles.indexOf('act_as') >= 0 :
+      (ACT_AS_EMAILS.indexOf(String(c.email || '').trim().toLowerCase()) >= 0 ||
+      String(c.hs_user_id || '') === ACT_AS_HS_USER_ID || String(c.sub || '') === ACT_AS_HS_USER_ID);
     if (!mine) return '';
     var q = new URLSearchParams(window.location.search.replace(/^\?/, '').replace(/\?/g, '&'));
     var id = String(q.get('e_user_id') || '').trim().toUpperCase();
@@ -187,8 +200,11 @@
   function pageUser(c) {
     var u = userOf(c);
     if (!actAs) return u;
-    var real = { e_user_id: u.e_user_id, name: u.name, email: u.email };
-    return Object.assign(u, actAs, { acting_for: real });
+    var real = withRoles({ e_user_id: u.e_user_id, name: u.name, email: u.email }, u.roles);
+    // The page shows the acted-as rep's roles (from user-lookup), never the
+    // admin's own; until the lookup answers (or if it sends none) roles are
+    // left off and rail.js falls back to its lists for that rep.
+    return withRoles(Object.assign(u, actAs, { acting_for: real }), actAs.roles);
   }
 
   var user = claims ? pageUser(claims) : null;
@@ -297,7 +313,9 @@
             hs_user_id: String(d.hs_user_id || ''),
             hs_owner_id: String(d.hs_owner_id || ''),
           };
+          if (Array.isArray(d.roles)) actAs.roles = d.roles.map(String);
           Object.assign(window.FB_USER, pageUser(claims));
+          if (!Array.isArray(actAs.roles)) delete window.FB_USER.roles;
         });
       })
       .catch(function () { /* keep the id only */ });

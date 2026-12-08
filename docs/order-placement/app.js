@@ -8155,6 +8155,10 @@
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     gripVertical: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
     locateFixed: '<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',
+    // Sales Blitz saved routes (2026-12-08): Save, Routes, Assign.
+    save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+    folderOpen: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+    userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
@@ -14655,9 +14659,17 @@
   // pages; a cross-site parent throws and counts as not embedded.
   function fopEmbedded() {
     try {
+      if (window.parent === window) return false;
+      // The orders panel's own frame (data-cell="orders-frame", the customer
+      // panel kit's and the Orders drawer's), on whatever page hosts it
+      // (2026-12-07): the Outlook Sync and Contacts pages' contact sidebar
+      // "N orders" link opened a whole Customers page (rail and all) inside
+      // the panel, because neither page was in the list below.
+      var fe = window.frameElement;
+      if (fe && fe.getAttribute("data-cell") === "orders-frame") return true;
       // blitz: Sales Blitz opens the same customer panel (2026-12-03);
       // without it the frame redirected to a whole Customers page.
-      return window.parent !== window && !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="blitz"]');
+      return !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="blitz"]');
     } catch (e) { return false; }
   }
 
@@ -15238,6 +15250,10 @@
   // Desktop only ("does not have to work well on mobile").
   var BLITZ_ROUTE_API = N8N + "e-order-placement/sales-blitz/route";
   var BLITZ_LEGS_API = N8N + "e-order-placement/sales-blitz/legs";
+  // Saved routes (2026-12-08, on request: reps save routes for themselves,
+  // managers assign a route to someone). See initSalesBlitz() "Saved routes".
+  var BLITZ_ROUTES_API = N8N + "e-order-placement/sales-blitz/routes";
+  var BLITZ_ROUTE_SAVE_API = N8N + "e-order-placement/sales-blitz/route-save";
   // Browser key for the Maps JavaScript API (HTTP-referrer restricted to this
   // site in Google Cloud). Not the n8n key, which stays on the server. Empty:
   // the page works without the map (addresses are typed instead of clicked).
@@ -15353,7 +15369,23 @@
       // Departure time for drive times with traffic (2026-12-07, on
       // request): "" = no traffic, "now", or a local "YYYY-MM-DDTHH:MM".
       depart: "",
+      // The saved route on screen (2026-12-08): { id, name, mine,
+      // assignedBy, ownerName, sig } or null. sig is sigOf(snapshot()) as it
+      // stood when saved or opened, so a change shows "Unsaved changes".
+      saved: null,
+      // A saved route being opened: its ticks (on: hs_id → 1) and drive
+      // times, applied when the drive's answer and the customers not along
+      // the route are in (see finishRestore()).
+      restore: null,
+      // Assigned routes not opened yet, and whether the server counts this
+      // login as a manager (from sales-blitz/routes).
+      newCount: 0, isMgr: false,
     };
+    // Acting as a rep: the routes flows always work as the real login, so
+    // the saved-route buttons are left off rather than save under the wrong
+    // name (2026-12-08).
+    var acting = !!user.acting_for;
+    st.isMgr = !acting && !!(window.FbRail && FbRail.isExec(user));
     var ptSeq = 0;
     function newPt(p) { return { lat: p.lat, lng: p.lng, label: p.label || "", id: p.id || ++ptSeq }; }
     if (params.get("all") === "1") st.all = true;
@@ -15385,8 +15417,11 @@
       '<span class="fcu-count" data-cell="count"></span>' +
       '<span class="fbz-ign"><button type="button" class="fbz-ign__btn" data-action="ignored" aria-label="Who is left out of Sales Blitz" aria-expanded="false">' + lucideIcon("info") + "</button>" +
       '<span class="fbz-ign__pop" role="note"><b>Left out of Sales Blitz</b><ul>' +
-      BZ_IGNORE_TEXT.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + '</ul><span data-cell="ignored"></span></span></span></div>' +
-      '<div class="frp-head-end"><span class="fcu-count" data-cell="fresh"></span></div></header>' +
+      BZ_IGNORE_TEXT.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + '</ul><span data-cell="ignored"></span></span></span>' +
+      // The saved route's name, and its Routes / Save / Assign buttons
+      // (2026-12-08). See paintSaved().
+      '<span class="fbz-rname" data-cell="rname"></span></div>' +
+      '<div class="frp-head-end"><span class="fcu-count" data-cell="fresh"></span><div class="fbz-rbtns" data-cell="rbtns"></div></div></header>' +
       '<div class="fcu-toolbar">' +
       '<div class="fop-ac fbz-addr"><label class="fcu-search">' + lucideIcon("search") +
       '<input type="search" id="fbz-addr" placeholder="Find a customer, or add a point by address" aria-label="Find a customer, or add a point by address" ' +
@@ -15433,7 +15468,10 @@
       '<div class="fbz-links" data-cell="links"></div>' +
       '<div class="fbz-headbar" data-cell="headbar" hidden><div class="fbz-headbar__in"></div></div>' +
       '<div class="fcu-frame fbz-frame" data-cell="frame"></div>' +
-      "</div></div></div>";
+      "</div></div>" +
+      '<div class="fbz-toast" data-cell="toast" role="status" aria-live="polite" hidden></div>' +
+      '<div data-cell="bzmodal"></div>' +
+      "</div>";
 
     var cell = function (name) { return root.querySelector('[data-cell="' + name + '"]'); };
     var frame = cell("frame");
@@ -15548,7 +15586,8 @@
         copy.off_route_miles = Math.round(best * 10) / 10;
         copy.along_miles = Math.round(along * 10) / 10;
         st.extraRows.push(copy);
-        st.off[copy.hs_id] = true;
+        // Unticked, unless a saved route being opened had it ticked.
+        if (!(st.restore && st.restore.on[copy.hs_id])) st.off[copy.hs_id] = true;
       });
       st.extraRows.sort(function (a, b) { return a.off_route_miles - b.off_route_miles; });
     }
@@ -15571,7 +15610,7 @@
     function loadExtra() {
       var sig = whoSig();
       st.extraError = "";
-      if (st.extraRaw && st.extraSig === sig) { st.extraLoading = false; placeExtras(); render(); return; }
+      if (st.extraRaw && st.extraSig === sig) { st.extraLoading = false; placeExtras(); finishRestore(); render(); return; }
       var req = ++st.extraReq;
       st.extraLoading = true;
       render();
@@ -15581,11 +15620,13 @@
         st.extraRaw = (d.rows || []).filter(function (r) { return !bzIgnored(r); });
         st.extraSig = sig; st.extraLoading = false;
         placeExtras();
+        finishRestore();
         render();
       }).catch(function (err) {
         if (req !== st.extraReq) return;
         st.extraLoading = false; st.extraRows = [];
         st.extraError = err.message || "Could not load the customers not along the route.";
+        finishRestore();
         render();
       });
     }
@@ -15678,6 +15719,9 @@
       setUrlParam("all", st.all && st.points.length < 2 ? "1" : null);
       setUrlParam("off_route", null);   // always on now; old links drop it
       setUrlParam("depart", st.depart || null);
+      // The saved route on screen (2026-12-08): a reload or a copied link
+      // opens it again, ticks and drive times included.
+      setUrlParam("route", st.saved ? String(st.saved.id) : null);
     }
     // ── Departure time (traffic) ──
     // What the flows are sent as depart: "" (no traffic), "now", or the
@@ -15819,14 +15863,18 @@
         st.data = d; st.loading = false; st.off = {};
         if (keepOff) d.rows.forEach(function (r) { if (keepOff[r.hs_id]) st.off[r.hs_id] = true; });
         else st.picked = "";
+        // A saved route being opened: only the accounts it had ticked stay
+        // ticked; any new to the corridor since it was saved come unticked.
+        if (st.restore && d.route) d.rows.forEach(function (r) { if (!st.restore.on[r.hs_id]) st.off[r.hs_id] = true; });
         st.allSig = d.all ? allSig : "";
         if (d.all) st.fit = true;
         if (!st.ownersLoaded) st.owners = d.owners || [];
         if (st.extra && d.route) loadExtra();   // draws the page itself
-        else render();
+        else { finishRestore(); render(); }
         if (reopt && d.route) planDrive(reopt === "keep");
       }).catch(function (err) {
         if (req !== st.req) return;
+        st.restore = null;
         st.data = null; st.loading = false; st.error = err.message || "Could not load the drive.";
         render();
       });
@@ -15859,6 +15907,347 @@
         st.legsLoading = false; st.legsError = err.message || "The drive could not be planned.";
         render();
       });
+    }
+
+    // ── Saved routes (2026-12-08, on request: "they should also be able to
+    // save routes for themselves, and the managers (those who can view the
+    // exec dash) should be able to assign a route to someone") ──
+    // A saved route keeps the drive's setup (points, corridor, filters,
+    // departure), which accounts are ticked, the dragged order and the
+    // drive times. Customer rows and sales are loaded fresh when it opens;
+    // an account new to the corridor since comes unticked. Assigning gives
+    // the rep their own copy (marked "Assigned by"), which they can change;
+    // the manager's own route is left as it is. Flows: sales-blitz/routes
+    // (GET: list, ?id= one) and sales-blitz/route-save (POST: save, rename,
+    // delete, assign), both working as the signed-in login.
+    function snapshot() {
+      var plan = planned(), d = st.data, legsOk = !!plan.legs;
+      return {
+        v: 1,
+        points: st.points.map(function (p) { return { lat: p.lat, lng: p.lng, label: p.label || "", id: p.id }; }),
+        width: st.width, who: st.who.slice(), kind: st.kind, min: st.min, depart: st.depart,
+        on: ticked().map(function (r) { return r.hs_id; }),
+        order: st.order ? st.order.slice() : null,
+        legs: legsOk ? st.legs : null, legs_sig: legsOk ? st.legsSig : "", legs_mode: legsOk ? st.legsMode : "",
+        stops: plan.seq.filter(function (x) { return x.type === "stop"; }).length,
+        miles: legsOk ? st.legs.total_miles : d && d.route ? d.route.miles : null,
+        seconds: legsOk ? st.legs.total_seconds : d && d.route ? d.route.seconds : null,
+      };
+    }
+    // What counts as a change: everything but the drive times themselves.
+    function sigOf(s) {
+      return JSON.stringify([s.points.map(function (p) { return [p.lat, p.lng, p.label]; }), s.width, s.who.slice().sort(), s.kind, s.min,
+        s.depart, s.on.map(String).sort(), s.order, s.legs_sig]);
+    }
+    // A drive on screen, fully loaded: only then is there something to save.
+    function canSave() {
+      return st.points.length >= 2 && !!(st.data && st.data.route) && !st.loading && !st.extraLoading && !st.legsLoading && !st.restore;
+    }
+    function isDirty() { return !!(st.saved && canSave() && sigOf(snapshot()) !== st.saved.sig); }
+    // The opened route's ticks are in (load() and placeExtras() used them):
+    // put back its drive times when the stops still match, and take what
+    // the page now shows as the saved state.
+    function finishRestore() {
+      var rs = st.restore;
+      if (!rs) return;
+      st.restore = null;
+      // "Leave now" times are only good for the moment they were asked for.
+      if (rs.legs && rs.sig && st.depart !== "now" && seqSig(sequence()) === rs.sig) {
+        st.legs = rs.legs; st.legsSig = rs.sig; st.legsMode = rs.mode === "keep" ? "keep" : "opt";
+        st.legsReq++;
+      }
+      if (st.saved) st.saved.sig = sigOf(snapshot());
+    }
+    function applyRoute(r) {
+      var d = r.data || {};
+      st.points = []; ptSeq = 0;
+      (Array.isArray(d.points) ? d.points : []).forEach(function (p) {
+        var lat = Number(p && p.lat), lng = Number(p && p.lng);
+        if (st.points.length >= BZ_MAX_POINTS || !isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+        var id = Number(p.id);
+        st.points.push(newPt({ lat: lat, lng: lng, label: String(p.label || ""), id: id > 0 && Math.floor(id) === id ? id : 0 }));
+      });
+      st.points.forEach(function (p) { ptSeq = Math.max(ptSeq, p.id); });
+      st.width = BZ_WIDTHS.indexOf(Number(d.width)) !== -1 ? Number(d.width) : 5;
+      st.who = (Array.isArray(d.who) ? d.who : []).map(String).filter(function (t) { return /^(\d{1,15}|none|mine)$/.test(t); });
+      st.kind = ["customer", "prospect"].indexOf(d.kind) !== -1 ? d.kind : "all";
+      st.min = BZ_MINS.some(function (m) { return m[0] === Number(d.min); }) ? Number(d.min) : 0;
+      st.depart = d.depart === "now" || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(d.depart || "")) ? d.depart : "";
+      st.order = Array.isArray(d.order) && d.order.length ? d.order.map(String) : null;
+      st.all = false; st.reopt = ""; st.keepOff = false; st.picked = "";
+      var on = {};
+      (Array.isArray(d.on) ? d.on : []).forEach(function (id) { on[id] = 1; });
+      st.restore = { on: on, legs: d.legs && typeof d.legs === "object" ? d.legs : null, sig: String(d.legs_sig || ""), mode: d.legs_mode };
+      st.saved = { id: r.route_id, name: r.name || "", mine: r.mine !== false, assignedBy: r.assigned_by_name || "", ownerName: r.owner_name || "", sig: "" };
+      cell("min").value = String(st.min);
+      st.fit = true;
+      syncUrl(); paintPoints(); paintTime(); paintSaved();
+      load();
+    }
+    // Opens a saved route by id (the Routes list, or ?route= in the URL).
+    // atStart: the page's first load; if the route cannot be opened, the
+    // drive in the URL loads instead.
+    function openRoute(id, atStart) {
+      closeModal();
+      st.loading = true; st.data = null; st.error = "";
+      render();
+      getJson(BLITZ_ROUTES_API, { id: id }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (d.route && d.route.mine && d.route.assigned_by_name && st.newCount > 0) st.newCount--;
+        applyRoute(d.route);
+      }).catch(function (err) {
+        st.loading = false;
+        toast(err.message || "The route could not be opened.");
+        if (atStart) { st.saved = null; syncUrl(); load(); } else render();
+      });
+    }
+    // Assigned routes the rep has not opened ("New") and the manager check,
+    // asked for when the page opens. Quiet if it fails.
+    function loadRoutesSummary() {
+      if (acting) return;
+      getJson(BLITZ_ROUTES_API, {}, LOAD_TIMEOUT_MS).then(function (d) {
+        st.newCount = (d.mine || []).filter(function (r) { return r.is_new; }).length;
+        st.isMgr = !!d.is_manager;
+        paintSaved();
+      }).catch(function () { /* the Routes list says what went wrong */ });
+    }
+    var toastTimer = 0;
+    function toast(msg) {
+      var el = cell("toast");
+      el.textContent = msg; el.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { el.hidden = true; }, 3500);
+    }
+    // A name for a new route: "Start to End" from the points' labels.
+    function routeNameGuess() {
+      var a = st.points[0], b = st.points[st.points.length - 1];
+      var short = function (p) { return String((p && p.label) || "").split(",")[0].trim(); };
+      var n = short(a) && short(b) ? short(a) + " to " + short(b) : "";
+      return (n || "Route " + new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })).slice(0, 80);
+    }
+    // The route name beside the title, and the buttons on the right.
+    function paintSaved() {
+      var s = st.saved, dirty = isDirty();
+      cell("rname").innerHTML = !s ? "" :
+        '<span class="fbz-rname__n" title="Saved route">' + lucideIcon("route") + esc(s.name) + "</span>" +
+        (s.assignedBy ? '<span class="fbz-rchip" title="' + esc("Assigned to " + (s.mine ? "you" : s.ownerName || "a rep") + " by " + s.assignedBy) + '">Assigned by ' + esc(s.assignedBy) + "</span>" : "") +
+        (!s.mine ? '<span class="fbz-rchip fbz-rchip--view" title="You assigned this copy. Changes you make here are not saved to it.">' + esc((s.ownerName || "Their") + "'s copy") + ", view only</span>" : "") +
+        (dirty ? '<span class="fbz-rdirty">Unsaved changes</span>' : "");
+      var html;
+      if (acting) html = '<span class="fbz-rbtns__note" title="Saved routes always use your own login">Saved routes are off while acting as a rep</span>';
+      else {
+        var ok = canSave();
+        var why = ok ? "" : ' disabled title="Pick a start and an end, and wait for the drive to load"';
+        var mineSaved = s && s.mine;
+        html = '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fbz-rbtn" data-action="routes" title="Your saved routes' + (st.isMgr ? ", and the ones you assigned" : "") + '">' +
+            lucideIcon("folderOpen") + "Routes" + (st.newCount ? '<span class="fbz-rnew">' + st.newCount + " new</span>" : "") + "</button>" +
+          '<button type="button" class="fop-btn fop-btn--sm fbz-rbtn" data-action="route-save"' + (why || ' title="' + (mineSaved ? "Save the changes to " + esc(s.name) : "Save this route") + '"') + ">" +
+            lucideIcon("save") + (s && !s.mine ? "Save as my own" : "Save") + (dirty ? '<i class="fbz-rdot" aria-label="unsaved changes"></i>' : "") + "</button>" +
+          (mineSaved ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fbz-rbtn" data-action="route-save-as"' + (why || ' title="Save as a new route"') + ">Save as</button>" : "") +
+          (st.isMgr ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm fbz-rbtn" data-action="route-assign"' + (why || ' title="Give a rep their own copy of this route"') + ">" +
+            lucideIcon("userPlus") + "Assign</button>" : "");
+      }
+      var rb = cell("rbtns");
+      if (rb.getAttribute("data-html") !== html) { rb.innerHTML = html; rb.setAttribute("data-html", html); }
+    }
+
+    // ── Saved route dialogs ──
+    // m: { kind: "save" | "save-as" | "assign" | "routes", busy, error, list, listError, edit, del }
+    var modal = null;
+    function closeModal() {
+      modal = null;
+      cell("bzmodal").innerHTML = "";
+      document.documentElement.classList.remove("fop-modal-open");
+    }
+    function openModal(kind) {
+      modal = { kind: kind, busy: false, error: "" };
+      if (kind === "routes") loadRouteList();
+      paintModal();
+      var first = cell("bzmodal").querySelector("input, select");
+      if (first) { first.focus(); if (first.select) first.select(); }
+    }
+    function loadRouteList() {
+      modal.list = null; modal.listError = "";
+      getJson(BLITZ_ROUTES_API, {}, LOAD_TIMEOUT_MS).then(function (d) {
+        if (!modal || modal.kind !== "routes") return;
+        modal.list = d;
+        st.newCount = (d.mine || []).filter(function (r) { return r.is_new; }).length;
+        st.isMgr = !!d.is_manager;
+        paintSaved(); paintModal();
+      }).catch(function (err) {
+        if (!modal || modal.kind !== "routes") return;
+        modal.listError = err.message || "Saved routes could not be loaded.";
+        paintModal();
+      });
+    }
+    function driveText(r) {
+      var parts = [];
+      if (r.stops != null) parts.push(bzPlural(Number(r.stops) || 0, "stop", "stops"));
+      if (r.seconds) parts.push(bzDur(r.seconds));
+      if (r.miles) parts.push(bzMiles(r.miles));
+      return parts.join(" · ");
+    }
+    function paintModal() {
+      var host = cell("bzmodal");
+      if (!modal) { host.innerHTML = ""; return; }
+      document.documentElement.classList.add("fop-modal-open");
+      var m = modal, body = "", title = "", wide = false;
+      var err = m.error ? '<div class="fop-alert fop-alert--error">' + esc(m.error) + "</div>" : "";
+      if (m.kind === "routes") {
+        title = "Saved routes"; wide = true;
+        var L = m.list;
+        if (m.listError) body = '<div class="fop-alert fop-alert--error">' + esc(m.listError) + "</div>";
+        else if (!L) body = '<div class="fop-center"><div class="fop-spinner"></div><div>Loading your routes…</div></div>';
+        else {
+          var row = function (r) {
+            var id = String(r.route_id);
+            var nameCell = m.edit === id
+              ? '<input class="fop-input fbz-rtable__in" data-cell="rename-in" maxlength="80" value="' + esc(r.name) + '" aria-label="Route name">'
+              : '<b>' + esc(r.name) + "</b>" + (r.is_new ? ' <span class="fbz-rnew">New</span>' : "") +
+                (r.assigned_by_name ? ' <span class="fbz-rchip">Assigned by ' + esc(r.assigned_by_name) + "</span>" : "");
+            var acts = m.edit === id
+              ? '<button type="button" class="fop-btn fop-btn--sm" data-action="rename-ok" data-id="' + esc(id) + '">Save</button>' +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="rename-cancel">Cancel</button>'
+              : m.del === id
+              ? '<span class="fop-muted">Delete this route?</span>' +
+                '<button type="button" class="fop-btn fop-btn--danger fop-btn--sm" data-action="delete-ok" data-id="' + esc(id) + '">Delete</button>' +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="delete-cancel">Keep</button>'
+              : '<button type="button" class="fop-btn fop-btn--sm" data-action="route-open" data-id="' + esc(id) + '">Open</button>' +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="rename" data-id="' + esc(id) + '" aria-label="Rename" title="Rename">' + lucideIcon("pencil") + "</button>" +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="delete" data-id="' + esc(id) + '" aria-label="Delete" title="Delete">' + lucideIcon("trash2") + "</button>";
+            return "<tr" + (st.saved && String(st.saved.id) === id ? ' class="fbz-rtable__on"' : "") + "><td>" + nameCell + "</td><td>" + esc(driveText(r)) + "</td>" +
+              '<td class="fop-muted">' + esc(r.updated_at ? cuDate(r.updated_at, true) : "") + '</td><td class="fbz-rtable__acts">' + acts + "</td></tr>";
+          };
+          body = (L.mine && L.mine.length
+            ? '<div class="fop-table-wrap"><table class="fop-table fbz-rtable"><thead><tr><th>Route</th><th>Drive</th><th>Saved</th><th></th></tr></thead><tbody>' +
+              L.mine.map(row).join("") + "</tbody></table></div>"
+            : '<p class="fop-muted">No saved routes yet. Plan a drive and click Save.</p>');
+          if (L.is_manager) {
+            var outs = L.assigned_out || [];
+            body += '<h3 class="fbz-rsub">Assigned by you</h3>' + (outs.length
+              ? '<div class="fop-table-wrap"><table class="fop-table fbz-rtable"><thead><tr><th>Route</th><th>Rep</th><th>Assigned</th><th>Opened</th><th></th></tr></thead><tbody>' +
+                outs.map(function (r) {
+                  return "<tr><td><b>" + esc(r.name) + '</b><div class="fop-muted">' + esc(driveText(r)) + "</div></td><td>" + esc(r.owner_name || "") + "</td>" +
+                    '<td class="fop-muted">' + esc(r.assigned_at ? cuDate(r.assigned_at, true) : "") + "</td>" +
+                    "<td>" + (r.seen_at ? esc(cuDate(r.seen_at, true)) : '<span class="fop-muted">Not yet</span>') + "</td>" +
+                    '<td class="fbz-rtable__acts"><button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="route-open" data-id="' + esc(String(r.route_id)) + '" title="Opens the rep\'s copy, view only">View</button></td></tr>';
+                }).join("") + "</tbody></table></div>"
+              : '<p class="fop-muted">You have not assigned any routes yet. Open or plan one and click Assign.</p>');
+          }
+        }
+        body = err + body + '<div class="fop-row fop-row--end">' +
+          (st.saved || st.points.length ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="route-new" title="Start a new drive">New route</button>' : "") +
+          '<button type="button" class="fop-btn fop-btn--sm" data-action="modal-close">Close</button></div>';
+      } else {
+        var assign = m.kind === "assign";
+        title = assign ? "Assign this route" : m.kind === "save-as" ? "Save as a new route" : "Save route";
+        var nameIn = m.name != null ? m.name : st.saved ? (m.kind === "save-as" ? (st.saved.name + " (copy)").slice(0, 80) : st.saved.name) : routeNameGuess();
+        var reps = (st.owners || []).filter(function (o) { return !CU_OWNER_HIDDEN.hasOwnProperty(o.id); })
+          .slice().sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" }); });
+        body = '<div class="fop-field"><label class="fop-label" for="fbz-m-name">Route name</label>' +
+          '<input class="fop-input" id="fbz-m-name" data-cell="m-name" maxlength="80" value="' + esc(nameIn) + '"></div>' +
+          (assign ? '<div class="fop-field"><label class="fop-label" for="fbz-m-who">Assign to</label>' +
+            '<select class="fop-input" id="fbz-m-who" data-cell="m-who"><option value="">Pick a rep</option>' +
+            reps.map(function (o) { return '<option value="' + esc(String(o.id)) + '"' + (String(m.who || "") === String(o.id) ? " selected" : "") + ">" + esc(o.name || "Owner " + o.id) + "</option>"; }).join("") +
+            "</select></div>" +
+            '<p class="fop-muted fbz-mnote">They get their own copy in Sales Blitz under Routes, marked as assigned by you. Your route stays as it is, and changes either of you make later stay apart.</p>'
+            : '<p class="fop-muted fbz-mnote">' + esc(driveText(snapshot())) + ". Saves the start, end and via points, the filters, which stops are ticked and the drive's order. Sales figures load fresh each time you open it.</p>") +
+          err +
+          '<div class="fop-row fop-row--end"><button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="modal-close">Cancel</button>' +
+          '<button type="button" class="fop-btn fop-btn--sm" data-action="modal-ok"' + (m.busy ? " disabled" : "") + ">" +
+          (m.busy ? (assign ? "Assigning…" : "Saving…") : assign ? "Assign" : "Save") + "</button></div>";
+      }
+      host.innerHTML = '<div class="fop-modal fbz-modal" role="dialog" aria-modal="true" aria-labelledby="fbz-m-title">' +
+        '<div class="fop-modal__box ' + (wide ? "fbz-modal__box--routes" : "fop-modal__box--sm") + '">' +
+        '<h2 class="fop-h2" id="fbz-m-title">' + esc(title) + "</h2>" + body + "</div></div>";
+    }
+    // Save (new or over the open route), Save as, or Assign.
+    function submitModal() {
+      var m = modal;
+      if (!m || m.busy) return;
+      var nameEl = cell("m-name"), whoEl = cell("m-who");
+      m.name = nameEl ? nameEl.value : "";
+      if (whoEl) m.who = whoEl.value;
+      var name = String(m.name || "").replace(/\s+/g, " ").trim();
+      if (!name) { m.error = "Give the route a name."; paintModal(); return; }
+      if (m.kind === "assign" && !m.who) { m.error = "Pick who to assign the route to."; paintModal(); return; }
+      if (!canSave()) { m.error = "Wait for the drive to finish loading, then try again."; paintModal(); return; }
+      var snap = snapshot();
+      var body = m.kind === "assign"
+        ? { action: "assign", owner_id: m.who, name: name, data: snap, source_route_id: st.saved && st.saved.mine ? st.saved.id : "" }
+        : { action: "save", name: name, data: snap, route_id: m.kind === "save" && st.saved && st.saved.mine ? st.saved.id : "" };
+      m.busy = true; m.error = "";
+      paintModal();
+      postJson(BLITZ_ROUTE_SAVE_API, body).then(function (d) {
+        var r = d.route || {};
+        if (m.kind === "assign") {
+          closeModal();
+          toast("Assigned to " + (r.owner_name || "the rep") + ". It is in their Routes list.");
+          return;
+        }
+        var keepAssigned = m.kind === "save" && st.saved && st.saved.mine && String(st.saved.id) === String(r.route_id);
+        st.saved = { id: r.route_id, name: r.name || name, mine: true, assignedBy: keepAssigned ? st.saved.assignedBy : "", ownerName: "", sig: sigOf(snap) };
+        closeModal();
+        syncUrl(); paintSaved();
+        toast("Saved " + (r.name || name) + ".");
+      }).catch(function (err) {
+        if (modal !== m) return;
+        m.busy = false; m.error = err.message || "The route could not be saved.";
+        paintModal();
+      });
+    }
+    // Save on the open route of your own saves straight over it.
+    function quickSave() {
+      if (!canSave()) return;
+      if (!st.saved || !st.saved.mine) { openModal("save"); return; }
+      var snap = snapshot(), s = st.saved;
+      postJson(BLITZ_ROUTE_SAVE_API, { action: "save", route_id: s.id, name: s.name, data: snap }).then(function () {
+        if (st.saved === s) { s.sig = sigOf(snap); paintSaved(); }
+        toast("Saved " + s.name + ".");
+      }).catch(function (err) { toast(err.message || "The route could not be saved."); });
+    }
+    function routeAction(act, b) {
+      var id = b.getAttribute("data-id");
+      var m = modal;
+      if (act === "routes") openModal("routes");
+      else if (act === "route-save") quickSave();
+      else if (act === "route-save-as") openModal("save-as");
+      else if (act === "route-assign") openModal("assign");
+      else if (act === "modal-close") closeModal();
+      else if (act === "modal-ok") submitModal();
+      else if (act === "route-open") {
+        if (isDirty() && !window.confirm("Open another route? Your unsaved changes to " + st.saved.name + " will be lost.")) return;
+        openRoute(id, false);
+      }
+      else if (act === "route-new") {
+        if (isDirty() && !window.confirm("Start a new route? Your unsaved changes to " + st.saved.name + " will be lost.")) return;
+        closeModal();
+        st.saved = null; st.restore = null; st.points = []; st.order = null; st.all = false;
+        paintSaved(); pointsChanged();
+      }
+      else if (!m || m.kind !== "routes") return;
+      else if (act === "rename") { m.edit = id; m.del = ""; paintModal(); var inp = cell("rename-in"); if (inp) { inp.focus(); inp.select(); } }
+      else if (act === "rename-cancel") { m.edit = ""; paintModal(); }
+      else if (act === "delete") { m.del = id; m.edit = ""; paintModal(); }
+      else if (act === "delete-cancel") { m.del = ""; paintModal(); }
+      else if (act === "rename-ok" || act === "delete-ok") {
+        var del = act === "delete-ok";
+        var nm = del ? "" : String((cell("rename-in") || {}).value || "").replace(/\s+/g, " ").trim();
+        if (!del && !nm) { m.error = "Give the route a name."; paintModal(); return; }
+        b.disabled = true;
+        postJson(BLITZ_ROUTE_SAVE_API, del ? { action: "delete", route_id: id } : { action: "rename", route_id: id, name: nm }).then(function () {
+          if (st.saved && String(st.saved.id) === id) {
+            if (del) st.saved = null; else st.saved.name = nm;
+            syncUrl(); paintSaved();
+          }
+          if (modal !== m) return;
+          m.edit = ""; m.del = ""; m.error = "";
+          loadRouteList(); paintModal();
+        }).catch(function (err) {
+          if (modal !== m) return;
+          m.error = err.message || "That did not work. Try again.";
+          paintModal();
+        });
+      }
     }
 
     // ── Google Maps links ──
@@ -15929,6 +16318,7 @@
       warn.textContent = warnings.join(" ");
       cell("fresh").textContent = st.data && st.data.refreshed_at ? "Sales as of " + cuDate(st.data.refreshed_at, true) : "";
       cell("ignored").textContent = st.data && !st.loading && !st.data.all ? bzPlural(st.ignored || 0, "account", "accounts") + " left out of this drive." : "";
+      paintSaved();   // the Save button and "Unsaved changes" follow every change
       renderSide();
       sizeTop();
       sizeHead();
@@ -16791,9 +17181,12 @@
       if (b) { st.kind = b.getAttribute("data-kind"); syncUrl(); render(); return; }
       b = t.closest("[data-rm-point]");
       if (b) { keepPlan(); st.points.splice(Number(b.getAttribute("data-rm-point")), 1); pointsChanged(); return; }
+      // A click on a saved-route dialog's dark backdrop closes it.
+      if (t.classList && t.classList.contains("fbz-modal")) { closeModal(); return; }
       b = t.closest("[data-action]");
       if (b) {
         var act = b.getAttribute("data-action");
+        if (/^(routes|route-|modal-|rename|delete)/.test(act)) { routeAction(act, b); return; }
         if (act === "clear-points") { st.points = []; st.order = null; pointsChanged(); }
         else if (act === "time") openTime(cell("time-pop").hidden);
         else if (act === "time-cancel") openTime(false);
@@ -16829,6 +17222,20 @@
     });
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && !cell("time-pop").hidden) openTime(false);
+      // Saved-route dialogs (2026-12-08): Escape closes (or leaves a rename),
+      // Enter in a name box saves.
+      if (!modal) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (modal.edit) { modal.edit = ""; paintModal(); } else closeModal();
+      } else if (e.key === "Enter" && e.target.matches) {
+        if (e.target.matches('[data-cell="m-name"]')) { e.preventDefault(); submitModal(); }
+        else if (e.target.matches('[data-cell="rename-in"]')) {
+          e.preventDefault();
+          var ok = cell("bzmodal").querySelector('[data-action="rename-ok"]');
+          if (ok) routeAction("rename-ok", ok);
+        }
+      }
     });
     root.addEventListener("focusin", function (e) {
       if (e.target.matches && e.target.matches('[data-cell="time-at"]')) {
@@ -17036,8 +17443,13 @@
 
     paintTime();
     paintPoints();
-    syncUrl();
-    load();
+    // ?route=N opens that saved route (its own points and filters win over
+    // the rest of the URL); otherwise the drive in the URL loads.
+    var routeIn = String(params.get("route") || "");
+    if (/^\d{1,15}$/.test(routeIn) && !acting) openRoute(routeIn, true);
+    else { syncUrl(); load(); }
+    loadRoutesSummary();
+    paintSaved();
   }
 
   // The contact sidebar (and the customer panel it opens) for a page outside

@@ -2,15 +2,14 @@
 
 ## Start here
 
-Read [HANDOFF.md](HANDOFF.md) first. It describes what this project does, how it is structured, the APIs it talks to, and the conventions the code follows.
+Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does, how it is structured, and which `handoff/` area file holds the details for each part. Read only the area files the task needs (they are large; grep or read a section).
 
 ## Rules
 
-- **Always update HANDOFF.md as you write.** Every change to a page, flow, endpoint, payload, or open question gets reflected in HANDOFF.md in the same session, not at the end.
+- **Always update the handoff as you write.** Every change to a page, flow, endpoint, payload, or open question goes into the matching `handoff/<area>.md` file in the same session, not at the end, plus a short dated entry at the top of `CHANGELOG.md`. Change `HANDOFF.md` itself only when the layout or an area file changes.
 - **Only use preview when the user explicitly mentions it** (user, 2026-10-19): you may serve `docs/` locally and check pages in the Browser pane. Never click Place, Update or Cancel there.
 - **GET requests are allowed** for testing, for example with `curl`:
-  - `https://n8n.fairbankequipment.com/webhook/outlook-dash?request=info`
-  - `https://n8n.fairbankequipment.com/webhook/outlook-dash?request=settings`
+  - `https://n8n.fairbankequipment.com/webhook/e-order-placement/outlook?request=info` (also `settings`, `emails`; needs an admin's session token, 401 without, 403 for non-admins). Replaced the public `outlook-dash`, removed 2026-12-07.
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/user?e_user_id=...`
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/customer?e_customer_id=60623`
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/quote?e_sorder_id=S2735877.0001`
@@ -23,8 +22,9 @@ Read [HANDOFF.md](HANDOFF.md) first. It describes what this project does, how it
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/reports?report=top&owner=all` (Project Harvest reports; read-only; needs a session token; `report` = top, new, leaky, equipment or parts)
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/executive?owner=all&region=all` (Executive Dash; read-only; needs a session token; `owner=mine|all`, `owner_id=<id>|none`, `region=all|plains|west|none`)
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/sales-blitz/route?points=lat,lng;lat,lng&width=5` and `.../sales-blitz/legs?points=lat,lng;lat,lng;...` (Sales Blitz; read-only; need a session token; each call is one or more billed Google Routes requests)
+  - `https://n8n.fairbankequipment.com/webhook/e-order-placement/sales-blitz/routes` (saved routes list; needs a session token). With `?id=N` it also marks an assigned route as seen when its owner opens it, so prefer the plain list for testing. Its partner `e-order-placement/sales-blitz/route-save` is a POST that writes `sales_blitz_routes`, so it is off limits.
   - `https://n8n.fairbankequipment.com/webhook/fairbank-product-inquiry?...` (customer search: `e_customer_name=<text>`; `e_customer_id` alone does not work)
-- **Do not send POST, PUT, PATCH or DELETE requests** to any webhook. A POST to `outlook-dash` overwrites the live sync settings in production; a POST to `e-order-placement/*` or `update-hs-deal` writes to live Eclipse orders or HubSpot deals.
+- **Do not send POST, PUT, PATCH or DELETE requests** to any webhook. A POST to `e-order-placement/outlook` overwrites the live Outlook sync settings in production; a POST to `e-order-placement/*` or `update-hs-deal` writes to live Eclipse orders or HubSpot deals.
 - Keep the existing navy and gold colour scheme, the Barlow and Barlow Condensed fonts, and the visual style unless the user asks otherwise.
 - Don't ask me to commit/push, the user will say when they want to commit
 
@@ -38,6 +38,8 @@ Read [HANDOFF.md](HANDOFF.md) first. It describes what this project does, how it
 - Yes: `docs/sales-outreach/*` (added 2026-10-29, on request)
 - Yes: `docs/sales-blitz/*` (added 2026-12-03, on request)
 - Yes: `docs/auth.js`, `README.md`, `HANDOFF.md`, `AGENTS.md`
+- Yes: `handoff/*`, `CHANGELOG.md` (added 2026-12-07, when HANDOFF.md was split)
+- Yes: `docs/shared/*` (added 2026-12-07, shared front-end scripts)
 - One line only: the `auth.js` script tag in `docs/index.html` and `docs/product-inquiry/index.html`
 - No: `eclipse-branch-selector/*` (symlink to the original HubSpot project, read-only reference)
 - No: anything else in `docs/product-inquiry/*`

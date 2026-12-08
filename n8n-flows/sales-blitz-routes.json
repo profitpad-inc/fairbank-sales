@@ -1,0 +1,199 @@
+{
+  "name": "e-order-placement: sales blitz routes",
+  "nodes": [
+    {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "e-order-placement/sales-blitz/routes",
+        "responseMode": "responseNode",
+        "authentication": "jwtAuth",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "a61fe399-12f8-51e5-be65-ed5e40e687f5",
+      "credentials": {
+        "jwtAuth": {
+          "id": "6sDOPAJdRYI8fpxX",
+          "name": "Fairbank session (JWT)"
+        }
+      },
+      "id": "f95b4367-909c-55ad-b5a9-5d617381c476"
+    },
+    {
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Sales Blitz saved routes, read (2026-12-08, on request: reps save routes for\n// themselves, managers assign a route to someone). Table sales_blitz_routes\n// (fairbank warehouse; created by \"Set up table\" in workflow\n// \"e-order-placement: sales blitz route save\").\n//   GET e-order-placement/sales-blitz/routes\n//     -> { success, mine: [...], assigned_out: [...], is_manager }\n//        mine: the caller's routes, newest change first (no data)\n//        assigned_out: managers only, the copies they assigned to others\n//   GET e-order-placement/sales-blitz/routes?id=N\n//     -> { success, route: { route_id, name, data, mine, owner_name, assigned_by_name, ... }, is_manager }\n//        for its owner or the manager who assigned it; the owner opening an\n//        assigned route marks it seen (seen_at), which ends its \"New\" chip.\n// Shared by both Validate nodes (pasted at the top of each; n8n code nodes\n// cannot import). The signed-in login comes from the session token\n// (jwtPayload), never from the request, so acting as a rep still saves as\n// the real login.\nconst wh = $input.first().json;\nconst jwt = wh.jwtPayload || {};\nconst bad = (code, msg) => ({ \"ok\": false, \"statusCode\": code, \"body\": { \"error\": msg } });\n// A SQL string literal: quotes doubled, NUL dropped (standard_conforming_strings\n// is on). A \"$\" is written as chr(36), so a \"$1\" typed in a route name or point\n// label is never read as a query parameter by the Postgres node.\nconst lit = (s) => {\n  const t = \"'\" + String(s).replace(/\\u0000/g, '').replace(/'/g, \"''\") + \"'\";\n  return t.indexOf('$') === -1 ? t : \"(\" + t.split('$').join(\"' || chr(36) || '\") + \")\";\n};\nconst email = String(jwt.email || '').trim().toLowerCase();\nconst myName = String(jwt.name || '').trim().slice(0, 120);\n// Managers are the Executive Dash logins: 'exec' in the token's roles, or in\n// the 'roles' row of fairbank_sales_settings (tokens without roles, and a\n// role added since the token was made).\nconst tokenExec = Array.isArray(jwt.roles) && jwt.roles.map(String).includes('exec');\nconst ME = \"me AS (SELECT \" + lit(email) + \"::text AS email, (\" + (tokenExec ? 'true' : 'false') +\n  \" OR EXISTS (SELECT 1 FROM fairbank_sales_settings s, jsonb_array_elements_text(coalesce(s.data->'exec', '[]'::jsonb)) e(v)\" +\n  \" WHERE s.setting_id = 'roles' AND lower(btrim(e.v)) = \" + lit(email) + \")) AS mgr)\";\nconst q = wh.query || {};\nif (!email) return bad(401, 'Sign in again.');\nconst id = String(q.id || '').trim();\nif (id && !/^\\d{1,15}$/.test(id)) return bad(400, 'Bad id');\nconst fields = (r) => \"'route_id', \" + r + \".route_id, 'name', \" + r + \".name, 'stops', \" + r + \".data->'stops', 'miles', \" + r +\n  \".data->'miles', 'seconds', \" + r + \".data->'seconds', 'assigned_by_name', \" + r + \".assigned_by_name, 'assigned_at', \" + r +\n  \".assigned_at, 'updated_at', \" + r + \".row_updated_at\";\nlet sql;\nif (!id) {\n  sql = \"WITH \" + ME + \",\\n\" +\n    \"mine AS (SELECT r.* FROM sales_blitz_routes r, me WHERE r.owner_email = me.email AND r.deleted_at IS NULL ORDER BY r.row_updated_at DESC LIMIT 500),\\n\" +\n    \"outs AS (SELECT r.* FROM sales_blitz_routes r, me WHERE me.mgr AND r.assigned_by_email = me.email AND r.owner_email <> me.email AND r.deleted_at IS NULL ORDER BY r.assigned_at DESC LIMIT 500)\\n\" +\n    \"SELECT json_build_object(\\n\" +\n    \"  'mine', (SELECT coalesce(json_agg(json_build_object(\" + fields('mine') + \", 'is_new', (mine.assigned_by_email IS NOT NULL AND mine.assigned_by_email <> mine.owner_email AND mine.seen_at IS NULL)) ORDER BY mine.row_updated_at DESC), '[]'::json) FROM mine),\\n\" +\n    \"  'assigned_out', (SELECT coalesce(json_agg(json_build_object(\" + fields('outs') + \", 'owner_name', outs.owner_name, 'seen_at', outs.seen_at) ORDER BY outs.assigned_at DESC), '[]'::json) FROM outs),\\n\" +\n    \"  'is_manager', (SELECT mgr FROM me)) AS out;\";\n} else {\n  sql = \"WITH \" + ME + \",\\n\" +\n    \"r AS (SELECT t.* FROM sales_blitz_routes t, me WHERE t.route_id = \" + id + \" AND t.deleted_at IS NULL AND (t.owner_email = me.email OR t.assigned_by_email = me.email)),\\n\" +\n    \"s AS (UPDATE sales_blitz_routes t SET seen_at = now() FROM r, me WHERE t.route_id = r.route_id AND r.owner_email = me.email AND t.seen_at IS NULL AND t.assigned_by_email IS NOT NULL RETURNING t.route_id)\\n\" +\n    \"SELECT json_build_object(\\n\" +\n    \"  'route', (SELECT json_build_object(\" + fields('r') + \", 'data', r.data, 'mine', r.owner_email = (SELECT email FROM me), 'owner_name', r.owner_name) FROM r),\\n\" +\n    \"  'seen', (SELECT count(*) FROM s),\\n\" +\n    \"  'is_manager', (SELECT mgr FROM me)) AS out;\";\n}\nreturn { \"ok\": true, \"id\": id, \"sql\": sql };\n"
+      },
+      "id": "12c1ea1e-f193-54d4-97f9-c8aa8057b7f3"
+    },
+    {
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "e1cf7fae-42a3-5ae4-bff5-ea469c455ded",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9e9da08d-fb37-5577-af44-a483d2853144"
+    },
+    {
+      "name": "Postgres: routes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.sql }}",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "id": "30692ed3-9d12-510f-9816-93d15efc3471"
+    },
+    {
+      "name": "Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// { success, mine, assigned_out, is_manager } or { success, route, is_manager }.\nconst v = $('Validate').first().json;\nconst it = $input.first() || { json: {} };\nconst j = it.json || {};\nconst fail = (code, msg) => ({ \"statusCode\": code, \"body\": { \"error\": msg } });\nconst err = String((j.error && (j.error.message || j.error)) || j.message || '');\nif (err || j.out == null) {\n  return fail(500, /sales_blitz_routes/.test(err) && /does not exist/.test(err)\n    ? 'Saved routes are not set up yet.' : 'Saved routes could not be read. Try again.');\n}\nlet out = j.out;\nif (typeof out === 'string') { try { out = JSON.parse(out); } catch (e) { return fail(500, 'Saved routes could not be read. Try again.'); } }\nif (v.id) {\n  if (!out.route) return fail(404, 'This route was not found, or it is not yours.');\n  return { \"statusCode\": 200, \"body\": { \"success\": true, \"route\": out.route, \"is_manager\": !!out.is_manager } };\n}\nreturn {\n  \"statusCode\": 200,\n  \"body\": { \"success\": true, \"mine\": out.mine || [], \"assigned_out\": out.assigned_out || [], \"is_manager\": !!out.is_manager }\n};\n"
+      },
+      "id": "82ad1760-b25e-5e62-acce-07473aba5d41"
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "076aa7e5-7098-5b91-b9e0-bde98c7d147d"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Postgres: routes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres: routes": {
+      "main": [
+        [
+          {
+            "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

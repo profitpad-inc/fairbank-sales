@@ -3896,3 +3896,33 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 .fct-cp__sugghd { margin: 16px 0 2px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--gold-lt); }
 .fct-cp__custs--sugg .fop-btn { flex: none; margin-top: 2px; }
 .fct-cp__custs--sugg .fop-btn svg { width: 14px; height: 14px; }
+
+/* ── Sales Blitz saved routes (2026-12-08): the route name beside the
+   title, the Routes / Save / Save as / Assign buttons on the right of the
+   header, the dialogs, and a short toast. */
+.fbz-rname { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: 4px; min-width: 0; }
+.fbz-rname:empty { display: none; }
+.fbz-rname__n { display: inline-flex; align-items: center; gap: 5px; max-width: 320px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--text); background: var(--surface-head); border: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fbz-rname__n svg { width: 14px; height: 14px; flex: none; color: var(--gold-lt); }
+.fbz-rchip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; color: var(--gold-lt); border: 1px solid var(--gold); white-space: nowrap; }
+.fbz-rchip--view { color: var(--muted); border-color: var(--border); }
+.fbz-rdirty { font-size: 12px; color: var(--muted); font-style: italic; white-space: nowrap; }
+.fbz-rbtns { display: flex; align-items: center; gap: 6px; }
+.fbz-rbtns:empty { display: none; }
+.fbz-rbtn { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+.fbz-rbtn svg { width: 15px; height: 15px; }
+.fbz-rbtns__note { font-size: 12px; color: var(--muted); }
+.fbz-rnew { display: inline-block; margin-left: 2px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 18px; color: var(--panel-hi); background: var(--gold-lt); }
+.fbz-rdot { position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--gold-lt); border: 2px solid var(--panel-hi); }
+.fbz-modal__box--routes { max-width: 860px; }
+.fbz-mnote { margin: 0; font-size: 13px; }
+.fbz-rsub { margin: 8px 0 0; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--gold-lt); }
+.fbz-rtable td { vertical-align: middle; padding: 8px; border-bottom: 1px solid var(--line); }
+.fbz-rtable tr:last-child td { border-bottom: 0; }
+.fbz-rtable__on td { background: var(--surface-head); }
+.fbz-rtable__acts { text-align: right; white-space: nowrap; }
+.fbz-rtable__acts > * { margin-left: 6px; vertical-align: middle; }
+.fbz-rtable__acts svg { width: 15px; height: 15px; }
+.fbz-rtable__in { width: 100%; min-width: 200px; }
+.fbz-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9600; max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; font-size: 14px; color: var(--text); background: var(--panel-hi); border: 1px solid var(--gold); box-shadow: 0 12px 30px var(--shadow); }
+.fbz-toast[hidden] { display: none; }

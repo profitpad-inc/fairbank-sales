@@ -59,7 +59,18 @@
   // n8n-flows/admin-users-list.json and admin-user-update.json).
   var ADMIN_USERS = ["BECCHR"];
 
+  // Roles (2026-12-07): when the page's user carries roles (auth.js, from
+  // the session token or, while acting as a rep, from user-lookup; both read
+  // the 'roles' row of fairbank_sales_settings), they decide. The lists here
+  // are the fallback for tokens without roles; once every token has them
+  // (48 h after auth-refresh went live) they can be removed.
+  function hasRole(user, role) {
+    return Array.isArray(user && user.roles) ? user.roles.indexOf(role) !== -1 : null;
+  }
+
   function isAdmin(user) {
+    var r = hasRole(user, "admin");
+    if (r !== null) return r;
     var id = String(user.e_user_id || "").toUpperCase();
     return ADMIN_USERS.indexOf(id) !== -1;
   }
@@ -103,10 +114,14 @@
   // (their own contacts) and execs (everyone); widen this to open it up.
   function contactsOn(user) {
     var real = (user && user.acting_for) || user || {};
+    var r = hasRole(real, "admin");
+    if (r !== null) return r;
     return ADMIN_USERS.indexOf(String(real.e_user_id || "").toUpperCase()) !== -1;
   }
 
   function isExec(user) {
+    var r = hasRole(user, "exec");
+    if (r !== null) return r;
     var email = String(user.email || "").trim().toLowerCase();
     return !!email && EXEC_EMAILS.indexOf(email) !== -1;
   }

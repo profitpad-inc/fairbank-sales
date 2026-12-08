@@ -3,16 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <script src="../auth.js"></script>
-  <script>
-    // Theme before first paint (no dark flash on a light page): the saved
-    // choice from the user menu toggle, else the system setting. See app.js.
-    (function () {
-      var t = null;
-      try { t = localStorage.getItem("fop-theme"); } catch (e) {}
-      if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", t);
-    })();
-  </script>
+  <script src="../shared/theme-boot.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Fairbank | Sales Blitz</title>
   <link rel="icon" href="../favicon.png" type="image/png">

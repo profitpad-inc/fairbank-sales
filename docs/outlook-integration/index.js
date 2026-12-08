@@ -23,9 +23,20 @@
   var EMAIL_RE  = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   var DOMAIN_RE = /^@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
-  // Users to sync must belong to one of these mailbox domains
+  // Users to sync must belong to one of these mailbox domains. Since
+  // 2026-12-07 the list comes from the internal_domains row of
+  // fairbank_sales_settings (sent with the settings GET, applied by
+  // setUserDomains() in parseSettings()); these are the defaults until then.
   var USER_DOMAINS  = ['@fairbankequipment.com', '@bigwsales.com'];
   var USER_EMAIL_RE = /^[^\s@]+@(fairbankequipment\.com|bigwsales\.com)$/;
+  function setUserDomains(list) {
+    var doms = (Array.isArray(list) ? list : []).map(function (d) {
+      return String(d || '').trim().toLowerCase().replace(/^@/, '');
+    }).filter(function (d) { return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d); });
+    if (!doms.length) return;
+    USER_DOMAINS = doms.map(function (d) { return '@' + d; });
+    USER_EMAIL_RE = new RegExp('^[^\\s@]+@(' + doms.map(function (d) { return d.replace(/[.-]/g, '\\$&'); }).join('|') + ')$');
+  }
   var USER_ID_RE    = /^[A-Z]{6}$/;
 
   var ICON_X =
@@ -1114,8 +1125,10 @@
         ? '<span>' + fmtNum(emailsRows.length) + ' of ' + fmtNum(emailsTotal) + ' shown</span>' +
           '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="more"' + (emailsBusy ? ' disabled' : '') + '>Load more</button>'
         : '<span>All ' + fmtNum(emailsTotal) + ' shown</span>';
+      // fcu-lead on the Date header too, so it stays put with the sticky
+      // Date cells when the table scrolls sideways (2026-12-07).
       box.innerHTML = '<table class="fcu-grid"><thead><tr>' +
-          '<th>Date</th><th>Owner</th><th></th><th>Subject</th><th>From</th><th>To / Cc</th><th>Customer</th>' +
+          '<th class="fcu-lead">Date</th><th>Owner</th><th></th><th>Subject</th><th>From</th><th>To / Cc</th><th>Customer</th>' +
         '</tr></thead><tbody>' + emailsRows.map(emailRowHtml).join('') + '</tbody></table>' +
         '<div class="fcu-foot">' + shown + '</div>';
     }
@@ -1434,6 +1447,7 @@
     var s = emptySettings();
     var rows = resp && Array.isArray(resp.results) ? resp.results : [];
     rows.forEach(function (row) {
+      if (row.setting_id === 'internal_domains') { setUserDomains(row.data && row.data.domains); return; }
       var listKey = SETTING_KEYS[row.setting_id];
       if (!listKey) return;
       var list = row.data && Array.isArray(row.data[listKey]) ? row.data[listKey] : [];
