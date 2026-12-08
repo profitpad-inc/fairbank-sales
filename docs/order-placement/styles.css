@@ -3487,8 +3487,11 @@ input.fop-input.fbz-time__at { height: 34px; margin-left: 24px; width: calc(100%
 [data-theme="light"] input.fop-input.fbz-time__at { color-scheme: light; }
 .fbz-time__note { font-size: 12px; line-height: 1.35; }
 .fbz-time__btns { display: flex; justify-content: flex-end; gap: 8px; }
-/* Search box: Customers / Addresses headings and the "on the drive" tag (2026-12-07). */
-.fbz-ac__head { padding: 6px 12px 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+/* Search box: the Customers / Addresses pills (2026-12-08, pinned to the top
+   of the scrolling list) and the "on the drive" tag (2026-12-07). */
+.fbz-ac__tabs { position: sticky; top: 0; z-index: 1; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.fbz-ac__tabs .fcu-toggle { flex: none; }
+.fbz-ac__tabs .fcu-toggle button { flex: none; }
 .fbz-ac__tag { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: rgba(200, 150, 42, .18); color: var(--gold-lt); font-size: 11px; }
 /* The list's start, end and via rows and its drag handles (2026-12-07). */
 .fbz-grid .fbz-grip { width: 1px; padding-left: 6px; padding-right: 0; }
@@ -3924,5 +3927,10 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 .fbz-rtable__acts > * { margin-left: 6px; vertical-align: middle; }
 .fbz-rtable__acts svg { width: 15px; height: 15px; }
 .fbz-rtable__in { width: 100%; min-width: 200px; }
+/* Saved routes dialog (2026-12-08): Active / Old tabs, rename pencil right after the name. */
+.fbz-rtabs { border-bottom: 1px solid var(--steel); margin-bottom: 4px; }
+.fbz-rpen { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 3px; vertical-align: middle; color: var(--muted); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.fbz-rpen:hover, .fbz-rpen:focus-visible { color: var(--gold-lt); background: rgba(143, 164, 194, 0.12); outline: none; }
+.fbz-rpen svg { width: 14px; height: 14px; }
 .fbz-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9600; max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; font-size: 14px; color: var(--text); background: var(--panel-hi); border: 1px solid var(--gold); box-shadow: 0 12px 30px var(--shadow); }
 .fbz-toast[hidden] { display: none; }

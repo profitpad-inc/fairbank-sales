@@ -8128,6 +8128,9 @@
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     trash2: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    // Sales Blitz saved routes (2026-12-08): archive to the Old tab, and back.
+    archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+    archiveRestore: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>',
     // Customer panel Emails tab (2026-11-30): received / sent.
     arrowDownLeft: '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
     arrowUpRight: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
@@ -9336,6 +9339,17 @@
   function cuAddress(r) {
     var cityLine = [r.city, [r.state, r.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
     return [r.address, r.address2, cityLine].filter(Boolean).join(", ");
+  }
+  // The address for Google Maps links (2026-12-08, user report: customers
+  // 52253 and 52254 have "DBA RICE TRUCKING & REPAIR" in address2, and Google
+  // Maps could not find "7471 REESE RD, DBA RICE ..., SACRAMENTO, ..."). One
+  // street line only, like the sales-blitz/legs flow: address, or address2
+  // when address has no house number and address2 starts with one.
+  function cuMapAddress(r) {
+    var a = String(r.address || "").trim(), a2 = String(r.address2 || "").trim();
+    var street = !/\d/.test(a) && /^\d/.test(a2) ? a2 : a;
+    var cityLine = [r.city, [r.state, r.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    return [street, cityLine].filter(Boolean).join(", ");
   }
   function cuIsBill(r) { return String(r.billto_shipto_flag || "").split(";").indexOf("bill_to") !== -1; }
   function cuIsShip(r) { return String(r.billto_shipto_flag || "").split(";").indexOf("ship_to") !== -1; }
@@ -11618,7 +11632,7 @@
         (cuAddress(r)
           ? '<div class="fcu-prop fcu-prop--btns"><div class="fcu-prop__lbl">Address<span class="fcu-prop__btns">' +
             '<a class="fcu-copy" target="_blank" rel="noopener" title="Open in Google Maps" aria-label="Open in Google Maps" href="' +
-            esc(GMAPS_SEARCH + encodeURIComponent(cuAddress(r))) + '">' + lucideIcon("mapPin") + "</a>" +
+            esc(GMAPS_SEARCH + encodeURIComponent(cuMapAddress(r))) + '">' + lucideIcon("mapPin") + "</a>" +
             '</span></div><div class="fcu-prop__val">' + esc(cuAddress(r)) + cuCopyBtn(cuAddress(r), "address") + "</div></div>"
           : propHtml("Address", "")) +
         // Editable (2026-11-27, on request): Phones, Industry, Description
@@ -15816,7 +15830,9 @@
     // ticks, and plan the drive again the same way once it answers
     // (2026-12-07, on request: "when its been optimized, and I click to add
     // a location, automatically re-optimize").
-    function keepPlan() { st.reopt = planMode(); st.keepOff = true; }
+    // Only a drive on screen has ticks to keep: after Clear points (or with
+    // one point left) the old drive's unticks must not carry onto a new one.
+    function keepPlan() { st.reopt = planMode(); st.keepOff = !!(st.data && st.data.route); }
     function pointsChanged() {
       st.fit = true;
       syncUrl();
@@ -16058,8 +16074,10 @@
       cell("bzmodal").innerHTML = "";
       document.documentElement.classList.remove("fop-modal-open");
     }
-    function openModal(kind) {
-      modal = { kind: kind, busy: false, error: "" };
+    // src (assign only): a saved route picked in the Routes list,
+    // { id, name, data }, assigned instead of the drive on screen.
+    function openModal(kind, src) {
+      modal = { kind: kind, busy: false, error: "", tab: "active", src: src || null };
       if (kind === "routes") loadRouteList();
       paintModal();
       var first = cell("bzmodal").querySelector("input, select");
@@ -16098,30 +16116,52 @@
         if (m.listError) body = '<div class="fop-alert fop-alert--error">' + esc(m.listError) + "</div>";
         else if (!L) body = '<div class="fop-center"><div class="fop-spinner"></div><div>Loading your routes…</div></div>';
         else {
+          // Active and Old (archived) tabs. Active routes can only be archived;
+          // Old ones can be restored or deleted.
+          var old = m.tab === "old";
+          var allMine = L.mine || [];
+          var active = allMine.filter(function (r) { return !r.archived_at; });
+          var olds = allMine.filter(function (r) { return !!r.archived_at; });
+          var shown = old ? olds : active;
           var row = function (r) {
             var id = String(r.route_id);
+            var busy = m.busyId === id ? " disabled" : "";
             var nameCell = m.edit === id
               ? '<input class="fop-input fbz-rtable__in" data-cell="rename-in" maxlength="80" value="' + esc(r.name) + '" aria-label="Route name">'
-              : '<b>' + esc(r.name) + "</b>" + (r.is_new ? ' <span class="fbz-rnew">New</span>' : "") +
+              : '<b>' + esc(r.name) + "</b>" +
+                '<button type="button" class="fbz-rpen" data-action="rename" data-id="' + esc(id) + '" aria-label="Rename" title="Rename">' + lucideIcon("pencil") + "</button>" +
+                (r.is_new ? ' <span class="fbz-rnew">New</span>' : "") +
                 (r.assigned_by_name ? ' <span class="fbz-rchip">Assigned by ' + esc(r.assigned_by_name) + "</span>" : "");
+            var open = '<button type="button" class="fop-btn fop-btn--sm" data-action="route-open" data-id="' + esc(id) + '">Open</button>';
             var acts = m.edit === id
               ? '<button type="button" class="fop-btn fop-btn--sm" data-action="rename-ok" data-id="' + esc(id) + '">Save</button>' +
                 '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="rename-cancel">Cancel</button>'
               : m.del === id
-              ? '<span class="fop-muted">Delete this route?</span>' +
+              ? '<span class="fop-muted">Delete this route for good?</span>' +
                 '<button type="button" class="fop-btn fop-btn--danger fop-btn--sm" data-action="delete-ok" data-id="' + esc(id) + '">Delete</button>' +
                 '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="delete-cancel">Keep</button>'
-              : '<button type="button" class="fop-btn fop-btn--sm" data-action="route-open" data-id="' + esc(id) + '">Open</button>' +
-                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="rename" data-id="' + esc(id) + '" aria-label="Rename" title="Rename">' + lucideIcon("pencil") + "</button>" +
-                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="delete" data-id="' + esc(id) + '" aria-label="Delete" title="Delete">' + lucideIcon("trash2") + "</button>";
+              : old
+              ? open +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="route-restore" data-id="' + esc(id) + '" title="Move back to Active"' + busy + ">" + lucideIcon("archiveRestore") + "Restore</button>" +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="delete" data-id="' + esc(id) + '" aria-label="Delete" title="Delete"' + busy + ">" + lucideIcon("trash2") + "</button>"
+              : open +
+                (L.is_manager ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="route-row-assign" data-id="' + esc(id) + '" title="Give a rep their own copy of this route"' + busy + ">" +
+                  lucideIcon("userPlus") + (m.busyId === id && m.busyAct === "assign" ? "Loading…" : "Assign") + "</button>" : "") +
+                '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="route-archive" data-id="' + esc(id) + '" aria-label="Archive" title="Archive (moves it to Old)"' + busy + ">" + lucideIcon("archive") + "</button>";
             return "<tr" + (st.saved && String(st.saved.id) === id ? ' class="fbz-rtable__on"' : "") + "><td>" + nameCell + "</td><td>" + esc(driveText(r)) + "</td>" +
               '<td class="fop-muted">' + esc(r.updated_at ? cuDate(r.updated_at, true) : "") + '</td><td class="fbz-rtable__acts">' + acts + "</td></tr>";
           };
-          body = (L.mine && L.mine.length
+          var tab = function (key, label, n) {
+            var on = (key === "old") === old;
+            return '<button type="button" class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on + '" data-action="route-tab" data-id="' + key + '">' +
+              label + ' <span class="fop-muted">' + n + "</span></button>";
+          };
+          body = '<div class="fop-tabs fbz-rtabs" role="tablist" aria-label="Saved routes">' + tab("active", "Active", active.length) + tab("old", "Old", olds.length) + "</div>" +
+            (shown.length
             ? '<div class="fop-table-wrap"><table class="fop-table fbz-rtable"><thead><tr><th>Route</th><th>Drive</th><th>Saved</th><th></th></tr></thead><tbody>' +
-              L.mine.map(row).join("") + "</tbody></table></div>"
-            : '<p class="fop-muted">No saved routes yet. Plan a drive and click Save.</p>');
-          if (L.is_manager) {
+              shown.map(row).join("") + "</tbody></table></div>"
+            : '<p class="fop-muted">' + (old ? "No archived routes. Archive a route on the Active tab to move it here." : "No saved routes yet. Plan a drive and click Save.") + "</p>");
+          if (L.is_manager && !old) {
             var outs = L.assigned_out || [];
             body += '<h3 class="fbz-rsub">Assigned by you</h3>' + (outs.length
               ? '<div class="fop-table-wrap"><table class="fop-table fbz-rtable"><thead><tr><th>Route</th><th>Rep</th><th>Assigned</th><th>Opened</th><th></th></tr></thead><tbody>' +
@@ -16139,8 +16179,8 @@
           '<button type="button" class="fop-btn fop-btn--sm" data-action="modal-close">Close</button></div>';
       } else {
         var assign = m.kind === "assign";
-        title = assign ? "Assign this route" : m.kind === "save-as" ? "Save as a new route" : "Save route";
-        var nameIn = m.name != null ? m.name : st.saved ? (m.kind === "save-as" ? (st.saved.name + " (copy)").slice(0, 80) : st.saved.name) : routeNameGuess();
+        title = assign ? (m.src ? "Assign " + m.src.name : "Assign this route") : m.kind === "save-as" ? "Save as a new route" : "Save route";
+        var nameIn = m.name != null ? m.name : m.src ? m.src.name : st.saved ? (m.kind === "save-as" ? (st.saved.name + " (copy)").slice(0, 80) : st.saved.name) : routeNameGuess();
         var reps = (st.owners || []).filter(function (o) { return !CU_OWNER_HIDDEN.hasOwnProperty(o.id); })
           .slice().sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" }); });
         body = '<div class="fop-field"><label class="fop-label" for="fbz-m-name">Route name</label>' +
@@ -16170,10 +16210,10 @@
       var name = String(m.name || "").replace(/\s+/g, " ").trim();
       if (!name) { m.error = "Give the route a name."; paintModal(); return; }
       if (m.kind === "assign" && !m.who) { m.error = "Pick who to assign the route to."; paintModal(); return; }
-      if (!canSave()) { m.error = "Wait for the drive to finish loading, then try again."; paintModal(); return; }
-      var snap = snapshot();
+      if (!m.src && !canSave()) { m.error = "Wait for the drive to finish loading, then try again."; paintModal(); return; }
+      var snap = m.src ? m.src.data : snapshot();
       var body = m.kind === "assign"
-        ? { action: "assign", owner_id: m.who, name: name, data: snap, source_route_id: st.saved && st.saved.mine ? st.saved.id : "" }
+        ? { action: "assign", owner_id: m.who, name: name, data: snap, source_route_id: m.src ? m.src.id : st.saved && st.saved.mine ? st.saved.id : "" }
         : { action: "save", name: name, data: snap, route_id: m.kind === "save" && st.saved && st.saved.mine ? st.saved.id : "" };
       m.busy = true; m.error = "";
       paintModal();
@@ -16221,7 +16261,7 @@
       else if (act === "route-new") {
         if (isDirty() && !window.confirm("Start a new route? Your unsaved changes to " + st.saved.name + " will be lost.")) return;
         closeModal();
-        st.saved = null; st.restore = null; st.points = []; st.order = null; st.all = false;
+        st.saved = null; st.restore = null; st.points = []; st.order = null; st.all = false; st.off = {}; st.picked = "";
         paintSaved(); pointsChanged();
       }
       else if (!m || m.kind !== "routes") return;
@@ -16229,6 +16269,33 @@
       else if (act === "rename-cancel") { m.edit = ""; paintModal(); }
       else if (act === "delete") { m.del = id; m.edit = ""; paintModal(); }
       else if (act === "delete-cancel") { m.del = ""; paintModal(); }
+      else if (act === "route-tab") { m.tab = id === "old" ? "old" : "active"; m.edit = ""; m.del = ""; m.error = ""; paintModal(); }
+      else if (act === "route-archive" || act === "route-restore") {
+        // No confirm: an archived route is one click from coming back.
+        m.busyId = id; m.busyAct = "archive"; m.error = ""; paintModal();
+        postJson(BLITZ_ROUTE_SAVE_API, { action: act === "route-archive" ? "archive" : "restore", route_id: id }).then(function () {
+          if (modal !== m) return;
+          m.busyId = ""; loadRouteList(); paintModal();
+        }).catch(function (err) {
+          if (modal !== m) return;
+          m.busyId = ""; m.error = err.message || "That did not work. Try again.";
+          paintModal();
+        });
+      }
+      else if (act === "route-row-assign") {
+        // Assign a saved route from the list: its saved data, not the drive on screen.
+        m.busyId = id; m.busyAct = "assign"; m.error = ""; paintModal();
+        getJson(BLITZ_ROUTES_API, { id: id }, LOAD_TIMEOUT_MS).then(function (d) {
+          if (modal !== m) return;
+          var r = d.route || {};
+          if (!r.data) throw new Error("This route could not be loaded.");
+          openModal("assign", { id: r.route_id, name: r.name || "", data: r.data });
+        }).catch(function (err) {
+          if (modal !== m) return;
+          m.busyId = ""; m.error = err.message || "This route could not be loaded.";
+          paintModal();
+        });
+      }
       else if (act === "rename-ok" || act === "delete-ok") {
         var del = act === "delete-ok";
         var nm = del ? "" : String((cell("rename-in") || {}).value || "").replace(/\s+/g, " ").trim();
@@ -16254,7 +16321,8 @@
     function seqName(x) { return x.type === "stop" ? "stop " + x.n : x.type === "via" ? "via " + x.via : x.type; }
     function seqQuery(x, plain) {
       var r = x.rows && x.rows[0];
-      var a = r && !plain && r.address && r.city && !/p\.?\s*o\.?\s*box/i.test(r.address) ? cuAddress(r).replace(/\|/g, " ") : "";
+      var m = r && !plain && r.address && r.city ? cuMapAddress(r) : "";
+      var a = m && !/p\.?\s*o\.?\s*box/i.test(m) ? m.replace(/\|/g, " ") : "";
       return a || bzPt(x);
     }
     function mapLinks(seq) {
@@ -16984,16 +17052,19 @@
     // already in the list is ticked and shown; any other is added as a point
     // of the drive at its street address (see custPick()).
     var BZ_AC_CUST = 6;
-    var addr = { items: [], active: 0, session: "", seq: 0, cust: [], places: [], custWait: false, placeWait: false, placeMsg: "" };
+    // One list for both searches (2026-12-08, on request: the Google
+    // addresses came back first and the customers then pushed them down
+    // under the mouse). A search changes nothing on screen until both
+    // answers are in, and Customers and Addresses sit behind two pills at the
+    // top of the list instead of in one long list. A pill the user clicks
+    // stays picked while the list is open; otherwise the list opens on
+    // Customers, or on Addresses when no customer matches.
+    var addr = { items: [], active: 0, session: "", seq: 0, cust: [], places: [], placeMsg: "", asked: false, tab: "cust", tabPicked: false };
     var addrInput = root.querySelector("#fbz-addr");
     var addrList = root.querySelector("#fbz-addr-list");
     function addrSession() {
       try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) { /* older browsers */ }
       return "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-    }
-    function addrShow(items, msg) {
-      addr.places = items; addr.placeWait = false; addr.placeMsg = msg || "";
-      addrPaint();
     }
     function addrPaint() {
       var items = [], html = "";
@@ -17002,36 +17073,46 @@
         items.push(it);
         return '<div class="fop-ac__item' + (i === addr.active ? " fop-ac__item--active" : "") + '" data-addr="' + i + '" role="option">' + inner + "</div>";
       };
-      var listed = {};
-      visible().forEach(function (r) { listed[r.hs_id] = r; });
-      if (addr.cust.length) {
-        html += '<div class="fop-ac__msg fbz-ac__head">Customers</div>' + addr.cust.map(function (c) {
-          var where = [c.city, c.state].filter(Boolean).join(", ");
-          var r = listed[c.hs_id];
-          return item({ cust: c }, "<b>" + esc(cuShortName(c.name) || c.name) + "</b>" +
-            ' <span class="fop-muted">' + esc([c.e_customer_id ? "#" + c.e_customer_id : "", where].filter(Boolean).join(" · ")) + "</span>" +
-            (r && st.data && st.data.route ? ' <span class="fbz-ac__tag">' + (st.off[r.hs_id] ? "in the list" : "on the drive") + "</span>" : ""));
-        }).join("");
-      }
-      if (addr.places.length) {
-        html += (addr.cust.length ? '<div class="fop-ac__msg fbz-ac__head">Addresses</div>' : "") + addr.places.map(function (it) {
-          return item({ place: it }, "<b>" + esc(it.main) + "</b>" + (it.secondary ? ' <span class="fop-muted">' + esc(it.secondary) + "</span>" : ""));
-        }).join("");
-      }
-      if (!items.length) {
-        html = '<div class="fop-ac__msg">' + esc(addr.custWait || addr.placeWait ? "Searching…" : addr.placeMsg && addr.placeMsg !== "No matching addresses" ? addr.placeMsg : "No matching customers or addresses") + "</div>";
-      } else if (addr.placeMsg && !addr.places.length && !addr.placeWait && addr.placeMsg !== "No matching addresses") {
-        html += '<div class="fop-ac__msg">' + esc(addr.placeMsg) + "</div>";
+      // The pills once addresses were searched too (3 characters and up).
+      var both = addr.places.length > 0 || !!addr.placeMsg;
+      var tab = both ? addr.tab : "cust";
+      if (!addr.asked) {
+        html = '<div class="fop-ac__msg">Searching…</div>';
+      } else {
+        if (both) {
+          var pill = function (key, label, n) {
+            return '<button type="button" data-addr-tab="' + key + '" aria-pressed="' + (tab === key) + '">' + label + " (" + n + ")</button>";
+          };
+          html += '<div class="fbz-ac__tabs"><div class="fcu-toggle" role="group" aria-label="Show">' +
+            pill("cust", "Customers", addr.cust.length) + pill("place", "Addresses", addr.places.length) + "</div></div>";
+        }
+        if (tab === "cust") {
+          var listed = {};
+          visible().forEach(function (r) { listed[r.hs_id] = r; });
+          html += addr.cust.map(function (c) {
+            var where = [c.city, c.state].filter(Boolean).join(", ");
+            var r = listed[c.hs_id];
+            return item({ cust: c }, "<b>" + esc(cuShortName(c.name) || c.name) + "</b>" +
+              ' <span class="fop-muted">' + esc([c.e_customer_id ? "#" + c.e_customer_id : "", where].filter(Boolean).join(" · ")) + "</span>" +
+              (r && st.data && st.data.route ? ' <span class="fbz-ac__tag">' + (st.off[r.hs_id] ? "in the list" : "on the drive") + "</span>" : ""));
+          }).join("");
+          if (!items.length) html += '<div class="fop-ac__msg">No matching customers</div>';
+        } else {
+          html += addr.places.map(function (it) {
+            return item({ place: it }, "<b>" + esc(it.main) + "</b>" + (it.secondary ? ' <span class="fop-muted">' + esc(it.secondary) + "</span>" : ""));
+          }).join("");
+          html += items.length ? '<div class="fop-nc__google">Powered by Google</div>' : '<div class="fop-ac__msg">' + esc(addr.placeMsg || "No matching addresses") + "</div>";
+        }
       }
       addr.items = items;
       if (addr.active >= items.length) addr.active = 0;
-      addrList.innerHTML = html + (addr.places.length ? '<div class="fop-nc__google">Powered by Google</div>' : "");
+      addrList.innerHTML = html;
       addrList.classList.add("fop-ac__list--open");
       addrInput.setAttribute("aria-expanded", "true");
     }
     function addrClose() {
       addr.items = []; addr.cust = []; addr.places = []; addr.active = 0;
-      addr.custWait = addr.placeWait = false; addr.placeMsg = "";
+      addr.asked = addr.tabPicked = false; addr.placeMsg = ""; addr.tab = "cust";
       addrList.classList.remove("fop-ac__list--open");
       addrList.innerHTML = "";
       addrInput.setAttribute("aria-expanded", "false");
@@ -17041,29 +17122,26 @@
       if (document.activeElement !== addrInput) return;
       if (q.length < 2) { addrClose(); return; }
       var seq = ++addr.seq;
-      addr.active = 0;
       // Customers from 2 characters, addresses (a billed Google request)
-      // from 3.
-      addr.custWait = true;
-      getJson(CUSTOMERS_API, { q: q, owner: "all", owner_id: "", after: "", e_user_id: user.e_user_id || "" }, 30000).then(function (d) {
+      // from 3. A list already open stays as it is until both answer.
+      var custP = getJson(CUSTOMERS_API, { q: q, owner: "all", owner_id: "", after: "", e_user_id: user.e_user_id || "" }, 30000).then(function (d) {
+        return (d.customers || []).slice(0, BZ_AC_CUST);
+      }).catch(function () { return []; });
+      var placeP = Promise.resolve({ items: [], msg: "" });
+      if (q.length >= 3) {
+        if (!addr.session) addr.session = addrSession();
+        placeP = getJson(API.newCustomerAddress, { q: q, session: addr.session }).then(function (d) {
+          var found = d.suggestions || [];
+          return { items: found, msg: found.length ? "" : "No matching addresses" };
+        }).catch(function (err) { return { items: [], msg: "Address search failed: " + err.message }; });
+      }
+      if (!addr.asked) addrPaint();
+      Promise.all([custP, placeP]).then(function (res) {
         if (seq !== addr.seq || document.activeElement !== addrInput) return;
-        addr.cust = (d.customers || []).slice(0, BZ_AC_CUST); addr.custWait = false;
+        addr.cust = res[0]; addr.places = res[1].items; addr.placeMsg = res[1].msg;
+        addr.asked = true; addr.active = 0;
+        if (!addr.tabPicked) addr.tab = addr.cust.length || !(addr.places.length || addr.placeMsg) ? "cust" : "place";
         addrPaint();
-      }).catch(function () {
-        if (seq !== addr.seq) return;
-        addr.cust = []; addr.custWait = false;
-        if (document.activeElement === addrInput) addrPaint();
-      });
-      if (q.length < 3) { addr.places = []; addr.placeWait = false; addr.placeMsg = ""; addrPaint(); return; }
-      if (!addr.session) addr.session = addrSession();
-      addr.placeWait = true;
-      addrPaint();
-      getJson(API.newCustomerAddress, { q: q, session: addr.session }).then(function (d) {
-        if (seq !== addr.seq || document.activeElement !== addrInput) return;
-        var items = d.suggestions || [];
-        addrShow(items, items.length ? "" : "No matching addresses");
-      }).catch(function (err) {
-        if (seq === addr.seq && document.activeElement === addrInput) addrShow([], "Address search failed: " + err.message);
       });
     }, 300);
     function addrPick(i) {
@@ -17123,6 +17201,13 @@
     }
     addrInput.addEventListener("input", addrSearch);
     addrInput.addEventListener("keydown", function (e) {
+      // Tab switches between the Customers and Addresses pills while both show.
+      if (e.key === "Tab" && !e.shiftKey && addrList.querySelector("[data-addr-tab]")) {
+        e.preventDefault();
+        addr.tab = addr.tab === "cust" ? "place" : "cust"; addr.tabPicked = true; addr.active = 0;
+        addrPaint();
+        return;
+      }
       if (!addr.items.length) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -17133,6 +17218,14 @@
     });
     addrInput.addEventListener("blur", function () { setTimeout(addrClose, 150); });
     addrList.addEventListener("mousedown", function (e) {
+      // A pill: keeps the focus in the search box and switches the list.
+      var tabBtn = e.target.closest("[data-addr-tab]");
+      if (tabBtn) {
+        e.preventDefault();
+        addr.tab = tabBtn.getAttribute("data-addr-tab"); addr.tabPicked = true; addr.active = 0;
+        addrPaint();
+        return;
+      }
       var el = e.target.closest("[data-addr]");
       if (el) { e.preventDefault(); addrPick(Number(el.getAttribute("data-addr"))); }
     });
@@ -17187,7 +17280,7 @@
       if (b) {
         var act = b.getAttribute("data-action");
         if (/^(routes|route-|modal-|rename|delete)/.test(act)) { routeAction(act, b); return; }
-        if (act === "clear-points") { st.points = []; st.order = null; pointsChanged(); }
+        if (act === "clear-points") { st.points = []; st.order = null; st.off = {}; st.picked = ""; st.reopt = ""; st.keepOff = false; pointsChanged(); }
         else if (act === "time") openTime(cell("time-pop").hidden);
         else if (act === "time-cancel") openTime(false);
         else if (act === "time-apply") applyTime();
@@ -17358,12 +17451,21 @@
       }
       if (t.matches('[data-cell="min"]')) { st.min = Number(t.value) || 0; syncUrl(); render(); return; }
       if (t.matches("[data-check-all]")) {
+        // An optimized (or dragged) drive is planned again with the new
+        // ticks (2026-12-08, on request), as the map popup's toggle does.
+        var allMode = planMode();
         visible().forEach(function (r) { if (r.extra) return; if (t.checked) delete st.off[r.hs_id]; else st.off[r.hs_id] = true; });
         render();
+        if (allMode) planDrive(allMode === "keep");
         return;
       }
       if (t.matches("[data-check]")) {
         var chk = t.getAttribute("data-check");
+        // Ticking or unticking a stop on an optimized (or dragged) drive
+        // plans it again (2026-12-08, on request: "when it's been optimized
+        // and I uninclude a customer from the route, it should automatically
+        // re-optimize").
+        var chkMode = planMode();
         if (t.checked) delete st.off[chk]; else st.off[chk] = true;
         // An off-route customer changes section when ticked or unticked:
         // highlight it (row and pin) and keep its row on screen, so the
@@ -17371,6 +17473,7 @@
         var moved = visible().filter(function (r) { return r.extra && String(r.hs_id) === chk; })[0];
         if (moved) st.picked = moved.hs_id;
         render();
+        if (chkMode) planDrive(chkMode === "keep");
         if (moved) {
           var movedTr = null;
           Array.prototype.forEach.call(root.querySelectorAll('[data-cell="frame"] tr[data-hs]'), function (tr) { if (tr.getAttribute("data-hs") === chk) movedTr = tr; });
