@@ -15505,12 +15505,12 @@
         return '<button type="button" data-months="' + n + '" aria-pressed="' + (n === months) + '">' + n + " months</button>";
       }).join("");
       var head = '<div class="fud-bar">' +
-        '<p class="fud-intro">Outside sales: users with an Eclipse ID. Made in the webtool: records whose HubSpot "Created in Webtool by" is set. Made in Eclipse: everything else synced from Eclipse.</p>' +
+        '<p class="fud-intro">Outside sales: users with an Eclipse ID. Made in the webtool: logged by the webtool when a rep made it. Made in Eclipse: everything else synced from Eclipse. Sends: quotes and order confirmations emailed from the webtool.</p>' +
         '<div class="fcu-toggle fud-months" role="group" aria-label="Months shown">' + monthBtns + "</div>" +
         '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reload">' + lucideIcon("refresh") + "<span>Refresh</span></button>" +
         "</div>";
       if (st.loading && !st.data) {
-        box.innerHTML = head + '<div class="fcu-empty-state"><span class="fop-spinner" aria-hidden="true"></span><strong>Loading the dashboard…</strong><span>Counting HubSpot records; this can take about 20 seconds.</span></div>';
+        box.innerHTML = head + '<div class="fcu-empty-state"><span class="fop-spinner" aria-hidden="true"></span><strong>Loading the dashboard…</strong><span>Counting HubSpot records; this can take about 10 seconds.</span></div>';
         return;
       }
       if (st.error && !st.data) {
@@ -15537,6 +15537,21 @@
           cardHtml(p.key + "-e", p.noun + " Created in Eclipse", b, slots, p.unit, eNote, "No " + p.unit + " in these months.") +
           "</div>";
       }).join("");
+      // Sends (2026-12-08, on request: "add a chart for quote and confirmation
+      // sends"): quote_sent and confirmation_sent rows of the activity log, one
+      // pair with shared rep colours like the pairs above.
+      var sends = d.sends || {};
+      var qa = tableOf(sends.quotes), qb = tableOf(sends.confirmations);
+      var sSlots = slotsFor(qa, qb);
+      colsById["quotes"] = { cols: qa, slots: sSlots };
+      colsById["confirmations"] = { cols: qb, slots: sSlots };
+      var sendEmpty = function (what) {
+        return "No " + what + " logged in these months." + (marked ? " Logging started " + marked + "." : "");
+      };
+      html += '<div class="fud-pair">' +
+        cardHtml("quotes", "Quotes Sent", qa, sSlots, "quotes sent", "", sendEmpty("quote sends")) +
+        cardHtml("confirmations", "Order Confirmations Sent", qb, sSlots, "order confirmations sent", "", sendEmpty("order confirmation sends")) +
+        "</div>";
       box.innerHTML = head +
         (warn.length ? '<div class="fcu-warn">' + warn.map(esc).join("<br>") + "</div>" : "") +
         (st.loading ? '<div class="fud-refreshing">Refreshing…</div>' : "") +
