@@ -1,0 +1,20 @@
+{
+  "_about": "hs customers sync (2026-12-09, on request: \"add e_bill_to_id back to the sync\"): e_bill_to_id goes back into both HubSpot property lists (it was one of the 13 removed earlier the same day, see hs-customers-trim-props.ops.json). The Prospecting Customer tab uses it to put ship-tos under their bill-to. hs_customers_upsert() already writes the e_bill_to_id column, so no database change. Before: active e5aef398-9825-464a-9999-b8dd44e813da; after: 6c777385-6108-4579-9e74-8c2eed5d0305.",
+  "workflowId": "cqgb1t1fk4tKso0K",
+  "versionName": "Read e_bill_to_id again",
+  "added": ["e_bill_to_id"],
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: start export",
+      "path": "/jsonBody",
+      "value": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"latitude\", \"longitude\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"all_phones\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"scale_of_customer___total\", \"hs_object_source\", \"hs_object_source_detail_1\", \"prospecting_stage\", \"email\", \"date_prospect_became_qualified\", \"disqualified_reason\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: changed companies",
+      "path": "/properties",
+      "value": ["name", "e_customer_id", "e_bill_to_id", "billto_shipto_flag", "hubspot_owner_id", "address", "address2", "city", "state", "zip", "state_2_char_drop_down", "latitude", "longitude", "createdate", "hs_lastmodifieddate", "domain", "phone", "all_phones", "project_harvest", "project_harvest___new_prospect", "open_to_team_selling", "ph_notes", "ph_prospect_notes___parts", "ph_prospect_notes___equipment", "scale_of_customer___total", "hs_object_source", "hs_object_source_detail_1", "prospecting_stage", "email", "date_prospect_became_qualified", "disqualified_reason"]
+    }
+  ]
+}

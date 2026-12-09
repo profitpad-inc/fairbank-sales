@@ -1,0 +1,64 @@
+{
+  "_about": "hs customers sync (2026-12-09, on request: \"i think we're grabbing a lot of unused properties from HubSpot customers\"): stop reading 13 company properties nothing reads from the warehouse (checked in the repo flows, the live warehouse views and functions, and the live workflows). Their hs_customers columns stay; they turn NULL as companies change. Before: active c6eb379f-3b31-4894-8709-dcd708cdcc23.",
+  "workflowId": "cqgb1t1fk4tKso0K",
+  "versionName": "Stop reading 13 unused company properties",
+  "removed": [
+    "e_bill_to_id",
+    "e_ship_to_ids",
+    "industry",
+    "e_home_branch",
+    "e_default_price_class",
+    "purchasing_power",
+    "scale_of_customer___equipment",
+    "this_year_s_budget",
+    "this_year_s_budget_ytd",
+    "this_year_s_target___total",
+    "this_year_s_target_ytd___total",
+    "this_year_s_target___equipment",
+    "this_year_s_target_ytd___equipment"
+  ],
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: start export",
+      "path": "/jsonBody",
+      "value": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"latitude\", \"longitude\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"all_phones\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"scale_of_customer___total\", \"hs_object_source\", \"hs_object_source_detail_1\", \"prospecting_stage\", \"email\", \"date_prospect_became_qualified\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: changed companies",
+      "path": "/properties",
+      "value": [
+        "name",
+        "e_customer_id",
+        "billto_shipto_flag",
+        "hubspot_owner_id",
+        "address",
+        "address2",
+        "city",
+        "state",
+        "zip",
+        "state_2_char_drop_down",
+        "latitude",
+        "longitude",
+        "createdate",
+        "hs_lastmodifieddate",
+        "domain",
+        "phone",
+        "all_phones",
+        "project_harvest",
+        "project_harvest___new_prospect",
+        "open_to_team_selling",
+        "ph_notes",
+        "ph_prospect_notes___parts",
+        "ph_prospect_notes___equipment",
+        "scale_of_customer___total",
+        "hs_object_source",
+        "hs_object_source_detail_1",
+        "prospecting_stage",
+        "email",
+        "date_prospect_became_qualified"
+      ]
+    }
+  ]
+}

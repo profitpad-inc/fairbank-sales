@@ -578,15 +578,32 @@
   // someone else's answer. Storage errors (private mode, full) just skip it.
   var VIEW_CACHE_PREFIX = "fb-view-cache:";
   var VIEW_CACHE_MS = 15 * 60 * 1000;
+  // Harvest, Prospecting and the Executive Dash use an answer under 3 minutes
+  // old as is, with no request (2026-12-09, on request: "let's do 3 min reuse
+  // for both", then "actually lets do the same for exec"); older,
+  // up to VIEW_CACHE_MS, it shows at once and is refreshed. Any save in this
+  // tab drops their answers (getCacheClear()); Retry always asks n8n.
+  var VIEW_FRESH_MS = 3 * 60 * 1000;
   function viewCacheKey(name, params) { return VIEW_CACHE_PREFIX + name + ":" + JSON.stringify(params); }
-  function viewCacheGet(key) {
+  // freshMs (optional): also report whether the answer is younger than that,
+  // as { d, fresh }, so a page can skip the refetch (VIEW_FRESH_MS).
+  function viewCacheGet(key, freshMs) {
     try {
       var raw = window.sessionStorage.getItem(key);
       if (!raw) return null;
       var o = JSON.parse(raw);
       if (!o || !o.d || Date.now() - o.t > VIEW_CACHE_MS) return null;
-      return o.d;
+      return freshMs ? { d: o.d, fresh: Date.now() - o.t < freshMs } : o.d;
     } catch (e) { return null; }
+  }
+  // Drops every saved answer of one page (name as in viewCacheKey()).
+  function viewCacheDrop(name) {
+    try {
+      for (var i = window.sessionStorage.length - 1; i >= 0; i--) {
+        var k = window.sessionStorage.key(i);
+        if (k && k.indexOf(VIEW_CACHE_PREFIX + name + ":") === 0) window.sessionStorage.removeItem(k);
+      }
+    } catch (e) { /* nothing cached */ }
   }
   function viewCacheSet(key, data) {
     var raw;
@@ -641,6 +658,12 @@
         if (k && k.indexOf(GET_CACHE_PREFIX) === 0) window.sessionStorage.removeItem(k);
       }
     } catch (e) { /* nothing cached */ }
+    // Harvest, Prospecting and the Executive Dash use saved answers without a
+    // refetch for VIEW_FRESH_MS, so a save in this tab (stage, email, phone,
+    // new customer or prospect, an order) drops them too.
+    viewCacheDrop("executive");
+    viewCacheDrop("reports");
+    viewCacheDrop("prospecting");
     var fl = getInflight();
     Object.keys(fl).forEach(function (k) { delete fl[k]; });
   }
@@ -9614,7 +9637,7 @@
   function cuCardsHtml(items) {
     return '<ul class="fcu-cards">' + items.map(function (it) {
       var fields = it.fields.filter(function (f) { return f.text !== "" && f.text != null; }).slice(0, CU_CARD_FIELDS);
-      return "<li><button type=\"button\" class=\"fcu-card" + (it.picked ? " fcu-picked" : "") + "\" " + it.attrs + ">" +
+      return "<li" + (it.cls ? ' class="' + esc(it.cls) + '"' : "") + "><button type=\"button\" class=\"fcu-card" + (it.picked ? " fcu-picked" : "") + "\" " + it.attrs + ">" +
         '<span class="fcu-card__title">' + esc(it.title || "--") + "</span>" +
         (it.pills ? '<span class="fcu-card__pills">' + it.pills + "</span>" : "") +
         fields.map(function (f) {
@@ -10295,6 +10318,12 @@
       // Only on the Prospecting page (hooks.prospectingStage), above Owner
       // (2026-12-09, on request). HubSpot's option values are the labels.
       prospecting_stage: { label: "Prospecting stage" },
+      // HubSpot's disqualified_reason (multi-line text), shown above
+      // Description only while the stage is Disqualified, on every page that
+      // shows the panel (2026-12-09, on request). Required when the stage is
+      // set to Disqualified, and it cannot be emptied (the editor's Save stays
+      // greyed out).
+      disqualified_reason: { label: "Disqualified reason" },
     };
     function stageOpts() { return PR_STAGES.map(function (x) { return { value: x.label, label: x.label }; }); }
     // Stage rules (2026-12-09, on request): New, Attempting, Connected,
@@ -10310,6 +10339,9 @@
     // Emails and Phones in the panel (linked contacts are not counted here).
     // With all three, Nurture can move to Qualified instead ("nurture can
     // move into qualified if they have all of address/email/phone").
+    // Disqualified can move to Qualified on the same terms (2026-12-09, on
+    // request: "disqualified can go back to qualified if email, phone and
+    // address are all populated"); its other moves are unchanged.
     function stageKeyOf(v) { return String(v || "").toLowerCase().replace(/[^a-z]/g, ""); }
     function stageLocked(v) { return /^customer/.test(stageKeyOf(v)); }
     function hasAllContactInfo(r) {
@@ -10318,10 +10350,33 @@
     function stageAllowed(from, to, r) {
       var f = stageKeyOf(from), t = stageKeyOf(to);
       if (/^(qualif|prospect)/.test(f)) return /^(disqualif|nurtur)/.test(t);
-      if (/^nurtur/.test(f) && /^qualif/.test(t)) return !!r && hasAllContactInfo(r);
+      if (/^(nurtur|disqualif)/.test(f) && /^qualif/.test(t)) return !!r && hasAllContactInfo(r);
       if (/^(qualif|customer|prospect)/.test(t)) return false;
       if (/^nurtur/.test(f) && /^(new|attempt|connect)/.test(t)) return !r || !hasAllContactInfo(r);
       return true;
+    }
+    function isDisqualified(v) { return /^disqualif/.test(stageKeyOf(v)); }
+    // The stage editor asks for a reason when Disqualified is picked for a
+    // company that is not Disqualified yet (2026-12-09, on request: "when
+    // changing a customer to prospect stage disqualified, they must also fill
+    // in a disqualified reason").
+    function needsReason(e) { return !!e && e.key === "prospecting_stage" && isDisqualified(e.draft) && !isDisqualified(e.r.prospecting_stage); }
+    function reasonPropHtml(r) {
+      if (!isDisqualified(r.prospecting_stage)) return "";
+      return r.hs_id ? editPropHtml("disqualified_reason", r) : propHtml("Disqualified reason", "", editViewHtml("disqualified_reason", r));
+    }
+    // After a stage save, add or drop the reason property above Description
+    // without redrawing the rest of the panel.
+    function syncReasonProp(r) {
+      var el = panel.querySelector('[data-edit="disqualified_reason"]');
+      var want = isDisqualified(r.prospecting_stage);
+      if (el && !want) el.parentNode.removeChild(el);
+      if (want) {
+        var html = reasonPropHtml(r);
+        if (el) { if (!(edit && edit.key === "disqualified_reason")) el.outerHTML = html; return; }
+        var desc = panel.querySelector('[data-edit="description"]');
+        if (desc) desc.insertAdjacentHTML("beforebegin", html);
+      }
     }
     function propLocked(key, r) { return key === "prospecting_stage" && !!r && stageLocked(r.prospecting_stage); }
     var edit = null;   // { key, r, draft, saving, error, rowErr }
@@ -10331,6 +10386,7 @@
       if (key === "industry") return cell(r.industry ? cuOptionLabel(cuIndustries, r.industry) : "");
       if (key === "ph_type") return cell(r.ph_type ? cuOptionLabel(CU_PH_TYPES, r.ph_type) : "");
       if (key === "prospecting_stage") return cell(r.prospecting_stage || "");
+      if (key === "disqualified_reason") return r.disqualified_reason ? '<span class="fcu-prop__notes">' + esc(r.disqualified_reason) + "</span>" : cell("");
       return r.description ? '<span class="fcu-prop__notes">' + esc(r.description) + "</span>" : cell("");
     }
     function editPropHtml(key, r) {
@@ -10369,8 +10425,9 @@
       var k = edit.key;
       var dis = edit.saving ? " disabled" : "";
       var body;
-      if (k === "description") {
-        body = '<textarea class="fop-input fcu-ed__text" data-ed="value" rows="4" maxlength="5000"' + dis + ">" + esc(edit.draft) + "</textarea>";
+      if (k === "description" || k === "disqualified_reason") {
+        body = '<textarea class="fop-input fcu-ed__text" data-ed="value" rows="4" maxlength="5000"' + dis +
+          (k === "disqualified_reason" ? ' aria-label="Disqualified reason" placeholder="Why is this company disqualified?"' : "") + ">" + esc(edit.draft) + "</textarea>";
       } else if (k === "industry") {
         body = cuIndustries
           ? '<select class="fop-input" data-ed="value"' + dis + ">" + selectOpts(cuIndustries, edit.draft, "No industry") + "</select>"
@@ -10387,7 +10444,11 @@
           (edit.draft ? "" : '<option value="" disabled selected>Pick a stage</option>') +
           stageOpts().map(function (o) {
             return '<option value="' + esc(o.value) + '"' + (o.value === edit.draft ? " selected" : "") + (o.value !== edit.r.prospecting_stage && !stageAllowed(edit.r.prospecting_stage, o.value, edit.r) ? " disabled" : "") + ">" + esc(o.label) + "</option>";
-          }).join("") + "</select>";
+          }).join("") + "</select>" +
+          (needsReason(edit)
+            ? '<label class="fcu-ed__sub" for="fcu-ed-reason">Disqualified reason (required)</label>' +
+              '<textarea class="fop-input fcu-ed__text" id="fcu-ed-reason" data-ed="reason" rows="3" maxlength="5000" placeholder="Why is this company disqualified?"' + dis + ">" + esc(edit.reason || "") + "</textarea>"
+            : "");
       } else if (k === "emails") {
         body = cuEmailRowsHtml(edit.draft, edit.rowErr, dis);
       } else {
@@ -10419,7 +10480,11 @@
       }));
     }
     function editDirty() { return !!edit && editSnap(edit) !== edit.orig; }
-    function saveBlocked() { return !edit || edit.saving || !editDirty() || (edit.key === "industry" && !cuIndustries); }
+    function saveBlocked() {
+      return !edit || edit.saving || !editDirty() || (edit.key === "industry" && !cuIndustries) ||
+        (needsReason(edit) && !String(edit.reason || "").trim()) ||
+        (edit.key === "disqualified_reason" && !String(edit.draft || "").trim());
+    }
     function syncSave() {
       var b = panel.querySelector('[data-action="ed-save"]');
       if (b) b.disabled = saveBlocked();
@@ -10465,10 +10530,11 @@
         ? cuParsePhones(r.all_phones).map(function (p) { return { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0 }; })
         : key === "emails"
         ? cuParseEmails(r.email).map(function (x) { return { address: x.address, label: x.label, custom: !!x.label && CU_EMAIL_LABELS.indexOf(x.label) < 0 }; })
-        : key === "ph_type" ? r.ph_type || "" : key === "prospecting_stage" ? r.prospecting_stage || "" : key === "industry" ? r.industry || "" : r.description || "";
+        : key === "ph_type" ? r.ph_type || "" : key === "prospecting_stage" ? r.prospecting_stage || "" : key === "industry" ? r.industry || ""
+        : key === "disqualified_reason" ? r.disqualified_reason || "" : r.description || "";
       if (key === "phones" && !draft.length) draft.push(cuNewPhoneRow());
       if (key === "emails" && !draft.length) draft.push(cuNewEmailRow());
-      edit = { key: key, r: r, draft: draft, saving: false, error: "", rowErr: {} };
+      edit = { key: key, r: r, draft: draft, saving: false, error: "", rowErr: {}, reason: r.disqualified_reason || "" };
       edit.orig = editSnap(edit);
       if (key === "phones") setPhoneRegions();
       paintEdit(key, key === "phones" ? '[data-ed="number"]' : key === "emails" ? '[data-ed="em-address"]' : '[data-ed="value"]');
@@ -10505,6 +10571,60 @@
       var pen = panel.querySelector('[data-edit="' + key + '"] [data-action="edit-prop"]');
       if (pen) pen.focus({ preventScroll: true });
     }
+    // ── Unsaved edit guard (2026-12-09, on request: "if there are changes
+    // inside the box, i shouldn't be able to click into another property
+    // without hitting save. and if i try to leave it somehow else, it
+    // should give me a warning") ──
+    // A click on another property does nothing but flash Save. Any other
+    // way out (a row, the ×, a tab, Orders, a link, Escape, Back, a
+    // reload) asks first; OK drops the change. An edit with no change, or
+    // one already saving, never asks.
+    function editPending() { return !!edit && !edit.saving && editDirty(); }
+    kit.editPending = editPending;
+    function nudgeEdit() {
+      var el = edit && panel.querySelector('[data-edit="' + edit.key + '"]');
+      if (!el) return;
+      el.scrollIntoView({ block: "nearest" });
+      var b = el.querySelector('[data-action="ed-save"]');
+      if (!b) return;
+      b.classList.remove("fop-flash");
+      void b.offsetWidth;   // restart the animation
+      b.classList.add("fop-flash");
+    }
+    // true when nothing unsaved is left: no change, or the rep chose to
+    // drop it (the edit is then closed).
+    function leaveEdit() {
+      if (!editPending()) return true;
+      if (!window.confirm("Discard your changes to " + EDITS[edit.key].label + "? They are not saved.")) { nudgeEdit(); return false; }
+      var key = edit.key;
+      edit = null;
+      document.body.classList.remove("fcu-editing");
+      paintEdit(key);
+      return true;
+    }
+    kit.leaveEdit = leaveEdit;
+    document.addEventListener("click", function (e) {
+      if (!editPending() || panel.hidden) return;
+      var t = e.target;
+      if (!t || !t.closest) return;
+      var mine = panel.querySelector('[data-edit="' + edit.key + '"] .fcu-ed__card');
+      if (mine && mine.contains(t)) return;
+      // dropdown.js lists (a picker inside the editor) and copy buttons
+      if (t.closest(".fdd-pop") || t.closest('[data-action="copy"]')) return;
+      if (panel.contains(t) && t.closest(".fcu-prop--edit, [data-edit]")) {
+        e.preventDefault();
+        e.stopPropagation();
+        nudgeEdit();
+        return;
+      }
+      if (!t.closest('a[href], button, select, summary, [data-action], [data-open], [data-row], [data-family], [role="button"], [role="tab"]')) return;
+      if (leaveEdit()) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+    window.addEventListener("beforeunload", function (e) {
+      if (editPending()) { e.preventDefault(); e.returnValue = ""; }
+    });
     function setPhoneRegions() {
       if (edit && edit.key === "phones") cuSetPhoneRegions(edit.draft);
     }
@@ -10533,15 +10653,33 @@
         props.emails = em.list;
       } else {
         props[e.key === "ph_type" ? "project_harvest___new_prospect" : e.key] = typeof e.draft === "string" ? e.draft.trim() : e.draft;
+        if (needsReason(e)) props.disqualified_reason = String(e.reason || "").trim();
       }
       e.saving = true;
       e.error = "";
       paintEdit(e.key);
       postJson(CU_UPDATE_API, { hs_id: e.r.hs_id, properties: props }).then(function (d) {
         var c = (d && d.customer) || {};
-        ["description", "industry", "ph_type", "all_phones", "email", "prospecting_stage"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
+        ["description", "industry", "ph_type", "all_phones", "email", "prospecting_stage", "disqualified_reason"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
         if (edit === e) edit = null;
-        if (kit.selected === e.r) paintEdit(e.key);
+        if (kit.selected === e.r) {
+          paintEdit(e.key);
+          syncReasonProp(e.r);
+          // Auto-qualify (2026-12-09, on request): a phones or emails save
+          // that left the company with an address, an email and a phone
+          // also moved its stage to Qualified (customer-update flow). The
+          // stage property shows it (Prospecting page) and a note under the
+          // saved property says so.
+          if (c.auto_qualified) {
+            paintEdit("prospecting_stage");
+            var at = panel.querySelector('[data-edit="' + e.key + '"]');
+            if (at) {
+              at.insertAdjacentHTML("beforeend", '<div class="fop-alert fop-alert--success fcu-ed__alert fcu-autoq" role="status">Address, email and phone are all filled in, so the prospecting stage is now Qualified.</div>');
+              var note = at.querySelector(".fcu-autoq");
+              setTimeout(function () { if (note.parentNode) note.parentNode.removeChild(note); }, 6000);
+            }
+          }
+        }
         if (hooks.saved) hooks.saved(e.r);
       }).catch(function (err) {
         e.saving = false;
@@ -10555,7 +10693,15 @@
       var t = ev.target;
       var f = t.getAttribute && t.getAttribute("data-ed");
       if (!edit || !f) return;
-      if (f === "value") { edit.draft = t.value; syncSave(); return; }
+      if (f === "reason") { edit.reason = t.value; syncSave(); return; }
+      if (f === "value") {
+        var hadReason = needsReason(edit);
+        edit.draft = t.value;
+        // Picking Disqualified shows the reason box, picking another stage hides it.
+        if (needsReason(edit) !== hadReason) paintEdit(edit.key, needsReason(edit) ? '[data-ed="reason"]' : undefined);
+        syncSave();
+        return;
+      }
       if (edit.key === "emails") {
         var er = cuEmailRowInput(ev, edit.draft, edit.rowErr, panel);
         if (er && er.focus) paintEdit("emails", er.focus);
@@ -10671,6 +10817,7 @@
     // while its HubSpot record is fetched (Project Harvest reports).
     // indexRow: the report row, for the picked mark.
     kit.openPending = function (r, indexRow) {
+      if (!leaveEdit()) return;
       cpClose();
       reset();
       pending = r;
@@ -12292,6 +12439,9 @@
 
     function openPanel(r) {
       if (!r) return;
+      // Another customer over an unsaved edit asks first (keyboard paths;
+      // clicks already asked in the edit guard).
+      if (r !== kit.selected && !leaveEdit()) return;
       cpClose();
       reset();
       pending = null;
@@ -12361,6 +12511,7 @@
         // Emails below Phones (2026-12-01, on request), HubSpot's email.
         (r.hs_id ? editPropHtml("emails", r) : propHtml("Emails", "", cuEmailsHtml(cuParseEmails(r.email)))) +
         (r.hs_id ? editPropHtml("industry", r) : propHtml("Industry", r.industry)) +
+        reasonPropHtml(r) +
         (r.hs_id ? editPropHtml("description", r) : propHtml("Description", "", editViewHtml("description", r))) +
         // Terms right above Price class (2026-12-02, on request): the
         // bill-to's Eclipse terms code, filled by loadAcctForms() once the
@@ -12600,7 +12751,7 @@
         closeOrders();
       }
       if (navAt < 1 && !panel.hidden) {
-        if (hooks.leave && !hooks.leave()) { window.history.pushState({ fcu: "panel" }, "", window.location.href); navAt = 1; return; }
+        if ((hooks.leave && !hooks.leave()) || !leaveEdit()) { window.history.pushState({ fcu: "panel" }, "", window.location.href); navAt = 1; return; }
         closePanel();
       }
     }
@@ -12653,13 +12804,36 @@
         else if (bill) box.innerHTML = propHtml(label, ship ? "Only itself" : "None");
         else box.innerHTML = propHtml(label, "", cuIdPill(billTo));
       }
-      if (familyCache[billTo]) { paint(familyCache[billTo]); return; }
+      // A ship-to looks up only its bill-to (?q=.<id>); a bill-to pages
+      // through itself and every ship-to, 100 a page (2026-12-09, on
+      // request: Amerigas 8061 has 153 ship-tos, so one page left the
+      // bill-to out and ids past 100 failed). Cached apart, so one never
+      // stands in for the other.
+      var key = (bill ? "fam:" : "one:") + billTo;
+      if (familyCache[key]) { paint(familyCache[key]); return; }
       box.innerHTML = propHtml(label, "", '<span class="fop-muted">Loading…</span>');
-      var q = { bill_to: billTo, e_user_id: user.e_user_id || "" };
-      if (bill && r.ship_to_ids && r.ship_to_ids.length) q.ids = r.ship_to_ids.join(",");
-      getJson(CUSTOMERS_API, q, LOAD_TIMEOUT_MS).then(function (d) {
-        familyCache[billTo] = d.customers || [];
-        paint(familyCache[billTo]);
+      var load;
+      if (!bill) {
+        load = getJson(CUSTOMERS_API, { q: "." + billTo, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS)
+          .then(function (d) { return d.customers || []; });
+      } else {
+        var q = { bill_to: billTo, e_user_id: user.e_user_id || "" };
+        // The flow takes up to 300 ids (three HubSpot IN groups of 100).
+        if (r.ship_to_ids && r.ship_to_ids.length) q.ids = r.ship_to_ids.slice(0, 300).join(",");
+        var all = [];
+        var page = function (after, n) {
+          if (after) q.after = after;
+          return getJson(CUSTOMERS_API, q, LOAD_TIMEOUT_MS).then(function (d) {
+            all = all.concat(d.customers || []);
+            // At most 10 pages (1,000 rows), in case a cursor never ends.
+            return d.next && n < 10 ? page(d.next, n + 1) : all;
+          });
+        };
+        load = page("", 1);
+      }
+      load.then(function (rows) {
+        familyCache[key] = rows;
+        paint(rows);
       }).catch(function () {
         if (kit.selected !== r) return;
         box.innerHTML = propHtml(label, "", '<span class="fop-muted">Could not load the ' + (bill ? "ship-tos" : "bill-to") + ".</span>");
@@ -12669,6 +12843,7 @@
     // fromForm: the form's own × or Close (it already asked about unsaved
     // input); hooks.closed() may move focus (Customers: Create customer).
     function closePanel(fromForm) {
+      if (!panel.hidden && !leaveEdit()) return;
       cpClose();
       if (panel.hidden) return;
       closeOrders(true);
@@ -14147,10 +14322,15 @@
   // hover over a column header, show a description tooltip of what the col
   // is"); wording follows the Project Harvest dataset formulas in HANDOFF.
   var RP_REV = " Invoiced orders, by order date.";
+  // City (Harvest and Prospecting, 2026-12-09, on request: "filter by state ...
+  // when i hover over the city header", and the tooltip says how to filter by
+  // city). The header carries data-tip-filter="state"; stateFilterHtml() adds
+  // the state buttons under this text (headerTips() opts.extra).
+  var CITY_TIP = "City and state. To filter by city, type the city name into the search bar.";
   var RP_LEAD = [
     { key: "name", label: "Customer", kind: "text", tip: "Customer name from HubSpot, with its Eclipse ID, AG / LP and Bill-to / Ship-to pills. Click a name to open the customer." },
     { key: "owner_name", label: "Owner", kind: "text", tip: "The customer's HubSpot owner." },
-    { key: "place", label: "City", kind: "text", tip: "City and state." },
+    { key: "place", label: "City", kind: "text", tip: CITY_TIP },
   ];
   function rpProspectCols(seg, label) {
     var what = seg === "parts" ? "parts revenue (GL types FTPT, LPPT, OTPT)" : "equipment revenue (GL types FTHE, LPHE, OTHE, FTTK, TRLR)";
@@ -14248,6 +14428,11 @@
   // stage buttons pass "button[data-tip]").
   // opts.tap (2026-12-09, Prospecting's metric boxes): a click or tap on an
   // element with a tip shows it instead of hiding it, so phones can read it.
+  // opts.extra(th) / opts.pick(value) (2026-12-09, City's state filter on
+  // Project Harvest and Prospecting): extra(th) returns HTML to add under the
+  // text, or ""; buttons in it with data-tip-pick="value" call pick(value).
+  // A tip with extra stays open while the pointer moves onto it (short
+  // delay), and re-reads extra after a pick, since the table redraws.
   function headerTips(el, sel, opts) {
     sel = sel || "th[data-tip]";
     opts = opts || {};
@@ -14256,26 +14441,71 @@
     tip.setAttribute("role", "tooltip");
     tip.hidden = true;
     document.body.appendChild(tip);
-    function hideTip() { tip.hidden = true; }
+    var hideTimer = 0, liveKey = "";
+    function hideTip() { clearTimeout(hideTimer); tip.hidden = true; liveKey = ""; }
+    function hideSoon() { clearTimeout(hideTimer); if (liveKey) hideTimer = setTimeout(hideTip, 250); else hideTip(); }
     function showTip(th) {
+      clearTimeout(hideTimer);
+      var extra = opts.extra ? opts.extra(th) : "";
+      liveKey = extra ? th.getAttribute("data-tip-filter") || "1" : "";
       tip.textContent = th.getAttribute("data-tip");
+      tip.classList.toggle("frp-tip--live", !!extra);
+      if (extra) tip.insertAdjacentHTML("beforeend", extra);
       tip.hidden = false;
       var r = th.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
       var left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
       tip.style.left = left + "px";
-      tip.style.top = Math.max(4, r.top - h - 6) + "px";
+      // A live tip with no room above sits under the header instead.
+      tip.style.top = (extra && r.top - h - 6 < 4 ? r.bottom + 6 : Math.max(4, r.top - h - 6)) + "px";
     }
     function thOf(e) { return e.target.closest && e.target.closest(sel); }
-    el.addEventListener("mouseover", function (e) { var th = thOf(e); if (th) showTip(th); else hideTip(); });
-    el.addEventListener("mouseleave", hideTip);
+    el.addEventListener("mouseover", function (e) { var th = thOf(e); if (th) showTip(th); else hideSoon(); });
+    el.addEventListener("mouseleave", hideSoon);
+    tip.addEventListener("mouseenter", function () { clearTimeout(hideTimer); });
+    tip.addEventListener("mouseleave", hideSoon);
+    tip.addEventListener("mousedown", function (e) { if (e.target.closest("[data-tip-pick]")) e.preventDefault(); });
+    tip.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-tip-pick]");
+      if (!b || !opts.pick) return;
+      var key = liveKey;
+      opts.pick(b.getAttribute("data-tip-pick"));
+      var th = key && el.querySelector('[data-tip-filter="' + key + '"]');
+      if (th) showTip(th); else hideTip();
+    });
     // Capture, so a scroll in any frame inside el hides it (scroll does not bubble).
     el.addEventListener("scroll", hideTip, { passive: true, capture: true });
     window.addEventListener("scroll", hideTip, { passive: true });
     el.addEventListener("focusin", function (e) { var th = thOf(e); if (th) showTip(th); });
-    el.addEventListener("focusout", hideTip);
+    el.addEventListener("focusout", hideSoon);
     el.addEventListener("click", function (e) { var th = opts.tap && thOf(e); if (th) showTip(th); else hideTip(); });
     if (opts.tap) document.addEventListener("click", function (e) { if (!el.contains(e.target)) hideTip(); });
   }
+  // The City tip's state buttons: All, then each state (cur stays listed
+  // even when no row has it, so it can be turned off).
+  function stateFilterHtml(states, cur) {
+    var list = (states || []).filter(Boolean).slice();
+    if (cur && list.indexOf(cur) === -1) list.push(cur);
+    if (!list.length) return "";
+    list.sort(function (a, b) { return a.localeCompare(b); });
+    var btn = function (v, label) {
+      var on = v === (cur || "");
+      return '<button type="button" class="frp-tip__opt' + (on ? " is-on" : "") + '" data-tip-pick="' + esc(v) + '" aria-pressed="' + on + '">' + esc(label) + "</button>";
+    };
+    return '<div class="frp-tip__filter" role="group" aria-label="Filter by state"><div class="frp-tip__lbl">Filter by state</div><div class="frp-tip__opts">' +
+      btn("", "All") + list.map(function (v) { return btn(v, v); }).join("") + "</div></div>";
+  }
+  // Distinct states in rows, for when the flow sends no list.
+  function rowStates(rows) {
+    var seen = {};
+    (rows || []).forEach(function (r) { var v = String(r.state || "").trim(); if (v) seen[v] = true; });
+    return Object.keys(seen);
+  }
+  // th attributes for a column's tip, plus the state filter on City; the
+  // picked state shows beside the label.
+  function tipAttrs(c) {
+    return (c.tip ? ' data-tip="' + esc(c.tip) + '"' : "") + (c.key === "place" ? ' data-tip-filter="state"' : "");
+  }
+  function stateTag(c, cur) { return c.key === "place" && cur ? '<span class="frp-th-tag">' + esc(cur) + "</span>" : ""; }
   function rpNum(v) { var n = Number(v); return v == null || v === "" || !isFinite(n) ? null : n; }
   // Whole dollars in the table (the reports are about thousands).
   function rpMoney(v) {
@@ -14332,6 +14562,10 @@
       // the reports flow filters in SQL (contacts=none|some), so the totals
       // and All Customers' paging follow it.
       contacts: /^(none|some)$/.test(params.get("contacts") || "") ? params.get("contacts") : "",
+      // State filter (2026-12-09), from the City header's tooltip; ?state=
+      // keeps it. The flow filters (totals and paging follow) and sends the
+      // report's states; visibleRows() also filters, for an older flow.
+      state: String(params.get("state") || "").trim(), states: null,
       rows: [], totals: {}, rowLimit: null, refreshedAt: null, warnings: [],
       loading: false, error: "", req: 0,
     };
@@ -14553,6 +14787,7 @@
           return String(v || "").toLowerCase().indexOf(q) !== -1;
         });
       });
+      if (st.state) list = list.filter(function (r) { return String(r.state || "").trim() === st.state; });
       // All Customers comes sorted from the server, page by page.
       if (serverSearch()) return list;
       var col = shownCols().filter(function (c) { return c.key === st.sort; })[0] || { kind: "text" };
@@ -14579,11 +14814,19 @@
         var cls = (rpIsNum(c.kind) ? "fop-num " : "") + (c.key === "name" ? "fcu-lead" : "");
         var on = st.sort === c.key;
         var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
-        return '<th class="' + cls + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + (c.tip ? ' data-tip="' + esc(c.tip) + '"' : "") + ">" +
-          '<button type="button" class="fcu-sort" data-sort="' + c.key + '"' + (c.tip ? ' aria-description="' + esc(c.tip) + '"' : "") + ">" + esc(c.label) + icon + "</button></th>";
+        return '<th class="' + cls + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + tipAttrs(c) + ">" +
+          '<button type="button" class="fcu-sort" data-sort="' + c.key + '"' + (c.tip ? ' aria-description="' + esc(c.tip) + '"' : "") + ">" + esc(c.label) + stateTag(c, st.state) + icon + "</button></th>";
       }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     }
-    headerTips(frame);
+    headerTips(frame, null, {
+      extra: function (th) { return th.getAttribute("data-tip-filter") === "state" ? stateFilterHtml(st.states || rowStates(st.rows), st.state) : ""; },
+      pick: function (v) {
+        if (v === st.state) return;
+        st.state = v;
+        setUrlParam("state", v || null);
+        load();
+      },
+    });
     function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
     // The Customers table's pills in its three fixed slots (2026-11-26, on
     // request: "add the pills to the project harvest tables"): E customer
@@ -14676,7 +14919,7 @@
     function render() {
       var meta = RP_REPORTS.filter(function (x) { return x.key === st.report; })[0];
       fixSort();
-      var sig = [st.report, st.owner, st.ownerId, st.contacts, st.q, st.sort, st.dir, st.rows.length].join("|");
+      var sig = [st.report, st.owner, st.ownerId, st.contacts, st.state, st.q, st.sort, st.dir, st.rows.length].join("|");
       if (sig !== pageSig) { pageSig = sig; st.limit = RP_PAGE; }
       var cols = shownCols();
       cuPaintSortMenu(root, cols.map(function (c) { return { sort: c.key, label: c.label, kind: rpIsNum(c.kind) ? "num" : c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
@@ -14684,7 +14927,7 @@
       root.querySelector('[data-cell="desc"]').textContent = meta.desc;
       qBox.placeholder = serverSearch() ? "Search customers" : "Filter customers";
       qBox.setAttribute("aria-label", qBox.placeholder);
-      qBox.title = serverSearch() ? "Searches name, domain and phone; .12345 finds an Eclipse customer id" : "";
+      qBox.title = serverSearch() ? "Searches name, city, domain and phone; .12345 finds an Eclipse customer id" : "";
       var total = rpNum(st.totals.count);
       root.querySelector('[data-cell="count"]').textContent = total == null ? "" : total.toLocaleString("en-US") + (total === 1 ? " customer" : " customers");
       root.querySelector('[data-cell="fresh"]').textContent = st.refreshedAt ? "Revenue as of " + cuDate(st.refreshedAt, true) : "";
@@ -14722,9 +14965,9 @@
         html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading ' + esc(meta.label) + "…</div></div>";
       } else if (!shown.length) {
         html += '<div class="fcu-empty-state"><strong>' +
-          (st.q ? "No customers match “" + esc(st.q) + "”" : st.contacts && hasContacts() ? (st.contacts === "none" ? "No customers with 0 contacts" : "No customers with contacts") : st.ownerId ? "No customers for this owner" : st.owner === "mine" ? "None of your customers are in this report" : "No customers in this report") +
-          "</strong>" + (st.q && serverSearch() ? '<span class="fop-muted">The search looks at name, domain and phone. Type .12345 for an Eclipse customer id.</span>' : "") +
-          (st.q || st.ownerId || (st.contacts && hasContacts()) ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
+          (st.q ? "No customers match “" + esc(st.q) + "”" + (st.state ? " in " + esc(st.state) : "") : st.state ? "No customers in " + esc(st.state) : st.contacts && hasContacts() ? (st.contacts === "none" ? "No customers with 0 contacts" : "No customers with contacts") : st.ownerId ? "No customers for this owner" : st.owner === "mine" ? "None of your customers are in this report" : "No customers in this report") +
+          "</strong>" + (st.q && serverSearch() ? '<span class="fop-muted">The search looks at name, city, domain and phone. Type .12345 for an Eclipse customer id.</span>' : "") +
+          (st.q || st.ownerId || st.state || (st.contacts && hasContacts()) ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
       }
       frame.innerHTML = html;
       if (moreObs) {
@@ -14741,6 +14984,7 @@
       st.rowLimit = d.row_limit || null;
       st.refreshedAt = d.refreshed_at || null;
       st.warnings = d.warnings || [];
+      st.states = Array.isArray(d.states) ? d.states : null;
     }
 
     // The last answer for these filters shows at once (viewCacheGet), then the
@@ -14749,6 +14993,7 @@
     function reportQuery(offset) {
       var q = { report: st.report, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
       if (hasContacts() && st.contacts) q.contacts = st.contacts;
+      if (st.state) q.state = st.state;
       if (serverSearch()) {
         if (st.q) q.q = st.q;
         q.sort = st.sort;
@@ -14757,19 +15002,29 @@
       }
       return q;
     }
-    function load() {
+    // Under VIEW_FRESH_MS (3 minutes) old the saved answer is used with no
+    // request (2026-12-09, on request); force (Retry) always asks n8n.
+    function load(force) {
       var id = ++st.req;
       fixSort();
       var q = reportQuery(0);
       var key = viewCacheKey("reports", q);
-      var cached = viewCacheGet(key);
-      st.loading = true;
+      var hit = force ? null : viewCacheGet(key, VIEW_FRESH_MS);
+      var cached = hit && hit.d;
       st.error = "";
       st.moreLoading = false;
       st.moreError = false;
+      frame.scrollTop = 0;
+      if (hit && hit.fresh) {
+        apply(cached);
+        st.loading = false;
+        render();
+        rowKeys.loaded();
+        return;
+      }
+      st.loading = true;
       if (cached) apply(cached);
       else { st.rows = []; st.totals = {}; st.rowLimit = null; }
-      frame.scrollTop = 0;
       render();
       getJson(REPORTS_API, q, 30000).then(function (d) {
         if (id !== st.req) return;
@@ -14852,7 +15107,7 @@
         e.preventDefault();
         openCreate();
       } else if (t.closest('[data-action="retry"]')) {
-        load();
+        load(true);
       } else if (t.closest('[data-action="clear"]')) {
         clearFilter();
       } else if (t.closest('[data-action="reset"]')) {
@@ -14860,8 +15115,9 @@
         clearBtn.hidden = true;
         st.q = "";
         setUrlParam("q", null);
-        var hadCt = !!(st.contacts && hasContacts());
-        if (hadCt) { st.contacts = ""; setUrlParam("contacts", null); }
+        var hadCt = !!(st.contacts && hasContacts()) || !!st.state;
+        if (st.contacts && hasContacts()) { st.contacts = ""; setUrlParam("contacts", null); }
+        if (st.state) { st.state = ""; setUrlParam("state", null); }
         if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else if (hadCt) load(); else refilter();
       } else if ((b = t.closest("[data-contacts]"))) {
         // # contacts: the customer's panel on its Contacts tab; Cmd / Ctrl /
@@ -14922,7 +15178,7 @@
   var PR_COLUMNS = [
     { key: "name", label: "Prospect", kind: "text", tip: "Name of the prospect." },
     { key: "owner_name", label: "Owner", kind: "text", tip: "The company's HubSpot owner." },
-    { key: "place", label: "City", kind: "text", tip: "City and state." },
+    { key: "place", label: "City", kind: "text", tip: CITY_TIP },
     { key: "emails", label: "Emails", kind: "list", tip: "Email addresses on the company in HubSpot." },
     { key: "phones", label: "Phones", kind: "list", tip: "Phone numbers on the company in HubSpot." },
     { key: "hs_created_at", label: "Create date", kind: "date", tip: "The date the company was created in HubSpot." },
@@ -14933,6 +15189,9 @@
   // ag/lp, and bill ship should be columns to the right of create date").
   var PR_PILL_STAGES = { qualified: true, customer: true };
   var PR_QUALIFIED_COL = { key: "qualified_at", label: "Qualified date", kind: "date", tip: "The date the prospect became qualified in HubSpot." };
+  // Disqualified reason left of Create date, on the Disqualified tab only
+  // (2026-12-09, on request): HubSpot's disqualified_reason, multi-line text.
+  var PR_REASON_COL = { key: "disqualified_reason", label: "Disqualified reason", kind: "notes", tip: "Why the company was disqualified, from HubSpot." };
   var PR_PILL_COLUMNS = [
     { key: "e_customer_id", label: "Eclipse ID", kind: "pill", tip: "The company's Eclipse customer ID." },
     { key: "kind", label: "AG / LP", kind: "pill", tip: "AG or LP customer." },
@@ -14976,6 +15235,9 @@
       owner: params.get("owner") === "all" ? "all" : "mine",
       ownerId: params.get("owner_id") || "", owners: [],
       q: String(params.get("q") || "").trim(), sort: "hs_created_at", dir: "desc",
+      // State filter (2026-12-09), from the City header's tooltip, as on
+      // Harvest; on the page only (every row of the stage is loaded). ?state=.
+      state: String(params.get("state") || "").trim(),
       rows: [], total: null, counts: {}, metrics: {}, warnings: [],
       loading: false, error: "", req: 0,
     };
@@ -15145,6 +15407,11 @@
         if (c.key === "hs_created_at") out.push(PR_QUALIFIED_COL);
         return out;
       }, []);
+      if (st.stage === "disqualified") list = list.reduce(function (out, c) {
+        if (c.key === "hs_created_at") out.push(PR_REASON_COL);
+        out.push(c);
+        return out;
+      }, []);
       return pillsInName() ? list : list.concat(PR_PILL_COLUMNS);
     }
     function fixSort() {
@@ -15189,42 +15456,98 @@
       load();
     });
 
+    // Customer tab (2026-12-09, on request: "show the billtos and shiptos as
+    // like combined rows"): each bill-to with its ship-tos right under it, in
+    // ascending Eclipse id. The sort orders the bill-tos; ship-tos follow
+    // their bill-to. A ship-to whose bill-to is not on the tab (none expected)
+    // is a row of its own. rowJoin: row key -> "ship" (a ship-to under its
+    // bill-to) and/or "join" (no line under the row: the next row is part of
+    // the same group).
+    var rowJoin = {};
+    function prGrouped() { return st.stage === "customer"; }
+    function prIsBill(r) { return String(r.billto_shipto_flag || "").split(";").indexOf("bill_to") !== -1; }
+    function prRowKey(r) { return String(r.hs_id || r.e_customer_id || r.name); }
     function visibleRows() {
       var q = st.q.toLowerCase();
-      var list = !q ? st.rows.slice() : st.rows.filter(function (r) {
-        return [r.name, r.e_customer_id, r.city, r.state, r.owner_name, (r.emails || []).join(" "), (r.phones || []).join(" ")].some(function (v) {
+      function hit(r) {
+        if (st.state && String(r.state || "").trim() !== st.state) return false;
+        return !q || [r.name, r.e_customer_id, r.city, r.state, r.owner_name, (r.emails || []).join(" "), (r.phones || []).join(" ")].some(function (v) {
           return String(v || "").toLowerCase().indexOf(q) !== -1;
         });
-      });
+      }
       // Dates are ISO strings, so text order is date order.
       var dir = st.dir === "asc" ? 1 : -1;
-      list.sort(function (a, b) {
+      function bySort(a, b) {
         var va = String(prValue(a, st.sort) || ""), vb = String(prValue(b, st.sort) || "");
         if (!va && vb) return 1;
         if (va && !vb) return -1;
         return va.localeCompare(vb) * dir;
+      }
+      rowJoin = {};
+      if (!prGrouped()) return st.rows.filter(hit).sort(bySort);
+      var heads = {};
+      st.rows.forEach(function (r) { if (prIsBill(r) && r.e_customer_id) heads[String(r.e_customer_id)] = r; });
+      var kids = {};
+      var tops = [];
+      st.rows.forEach(function (r) {
+        var bt = String(r.bill_to_id || "");
+        if (!prIsBill(r) && bt && heads[bt] && bt !== String(r.e_customer_id)) (kids[bt] = kids[bt] || []).push(r);
+        else tops.push(r);
+      });
+      // A group shows when its bill-to or one of its ship-tos matches the
+      // filter: a matching bill-to brings all its ship-tos, otherwise only the
+      // matching ship-tos show under it.
+      var list = [];
+      tops.map(function (r) {
+        var ks = prIsBill(r) ? kids[String(r.e_customer_id)] || [] : [];
+        var own = hit(r);
+        ks = own ? ks : ks.filter(hit);
+        return own || ks.length ? { head: r, kids: ks } : null;
+      }).filter(Boolean).sort(function (a, b) { return bySort(a.head, b.head); }).forEach(function (g) {
+        g.kids.sort(function (a, b) { return (Number(a.e_customer_id) || 0) - (Number(b.e_customer_id) || 0); });
+        list.push(g.head);
+        if (g.kids.length) rowJoin[prRowKey(g.head)] = "join";
+        g.kids.forEach(function (k, i) {
+          list.push(k);
+          rowJoin[prRowKey(k)] = i < g.kids.length - 1 ? "ship join" : "ship";
+        });
       });
       return list;
+    }
+    function joinClass(r) {
+      var j = rowJoin[prRowKey(r)] || "";
+      return (j.indexOf("ship") !== -1 ? " fpr-ship" : "") + (j.indexOf("join") !== -1 ? " fpr-join" : "");
     }
     function headHtml(cols) {
       return "<tr>" + cols.map(function (c) {
         var on = st.sort === c.key;
         var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
-        return '<th class="' + (c.key === "name" ? "fcu-lead" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '" data-tip="' + esc(c.tip) + '">' +
-          '<button type="button" class="fcu-sort" data-sort="' + c.key + '" aria-description="' + esc(c.tip) + '">' + esc(c.label) + icon + "</button></th>";
+        return '<th class="' + (c.key === "name" ? "fcu-lead" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + tipAttrs(c) + ">" +
+          '<button type="button" class="fcu-sort" data-sort="' + c.key + '" aria-description="' + esc(c.tip) + '">' + esc(c.label) + stateTag(c, st.state) + icon + "</button></th>";
       }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     }
-    headerTips(frame);
+    headerTips(frame, null, {
+      extra: function (th) { return th.getAttribute("data-tip-filter") === "state" ? stateFilterHtml(rowStates(st.rows), st.state) : ""; },
+      pick: function (v) {
+        if (v === st.state) return;
+        st.state = v;
+        setUrlParam("state", v || null);
+        render();
+      },
+    });
     function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
     function cellHtml(r, c) {
       if (c.kind === "list") return '<td class="fpr-list">' + prListHtml(r[c.key]) + "</td>";
       if (c.kind === "pill") return '<td class="fpr-pill">' + prPillHtml(r, c.key) + "</td>";
       var v = prValue(r, c.key);
+      // Up to two lines, the whole text on hover.
+      if (c.kind === "notes") return '<td class="fpr-notes">' + (v ? '<div class="fpr-notes__t" title="' + esc(v) + '">' + esc(v) + "</div>" : '<span class="fcu-empty">--</span>') + "</td>";
       if (c.kind === "date") return "<td>" + (v ? esc(cuDate(v)) : '<span class="fcu-empty">--</span>') + "</td>";
       return "<td>" + (v ? esc(v) : '<span class="fcu-empty">--</span>') + "</td>";
     }
     function rowHtml(cols, r, i) {
-      return '<tr data-row="' + i + '"' + (isPicked(r) ? ' class="fcu-picked"' : "") + ">" +
+      var cls = ((isPicked(r) ? "fcu-picked" : "") + joinClass(r)).trim();
+      return '<tr data-row="' + i + '"' + (cls ? ' class="' + cls + '"' : "") + ">" +
         '<td class="fcu-lead"><div class="fcu-namecell' + (pillsInName() ? "" : " fpr-namecell--bare") + '">' +
         (pillsInName() ?
           '<span class="fcu-slot fcu-slot--id">' + cuIdPill(r.e_customer_id) + "</span>" +
@@ -15238,8 +15561,9 @@
       var fields = [{ label: "City", text: prValue(r, "place") }, { label: "Email", text: (r.emails || [])[0] || "" },
         { label: "Phone", text: (r.phones || [])[0] || "" }, { label: "Created", text: r.hs_created_at ? cuDate(r.hs_created_at) : "" }];
       if (prShowsQualified()) fields.push({ label: "Qualified", text: r.qualified_at ? cuDate(r.qualified_at) : "" });
+      if (st.stage === "disqualified") fields.push({ label: "Reason", text: r.disqualified_reason || "" });
       if (showOwner()) fields.push({ label: "Owner", text: r.owner_name });
-      return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name),
+      return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name), cls: joinClass(r).trim(),
         pills: cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag), fields: fields };
     }
 
@@ -15256,7 +15580,7 @@
     function render() {
       var meta = PR_STAGES.filter(function (x) { return x.key === st.stage; })[0];
       fixSort();
-      var sig = [st.stage, st.owner, st.ownerId, st.q, st.sort, st.dir, st.rows.length].join("|");
+      var sig = [st.stage, st.owner, st.ownerId, st.state, st.q, st.sort, st.dir, st.rows.length].join("|");
       if (sig !== pageSig) { pageSig = sig; st.limit = PR_PAGE; }
       var cols = shownCols();
       cuPaintSortMenu(root, cols.filter(function (c) { return c.kind !== "list"; }).map(function (c) { return { sort: c.key, label: c.label, kind: c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
@@ -15291,22 +15615,27 @@
       warn.hidden = !st.warnings.length;
       warn.textContent = st.warnings.join(" ");
       shown = visibleRows();
-      var page = moreObs ? shown.slice(0, st.limit) : shown;
+      // A page never ends inside a bill-to group (Customer tab).
+      var end = moreObs ? Math.min(st.limit, shown.length) : shown.length;
+      while (end > 0 && end < shown.length && (rowJoin[prRowKey(shown[end - 1])] || "").indexOf("join") !== -1) end++;
+      var page = shown.slice(0, end);
       var html = "";
       if (page.length) {
         html = cuIsPhone() ? cuCardsHtml(page.map(cardItem))
           : '<table class="fcu-grid"><thead>' + headHtml(cols) + "</thead><tbody>" + page.map(function (r, i) { return rowHtml(cols, r, i); }).join("") + "</tbody></table>";
       }
       if (page.length < shown.length) html += '<div class="frp-more" data-cell="more"><div class="fop-spinner"></div></div>';
+      // Spinner only with no answer yet (st.total null): a saved answer for an
+      // empty stage shows its empty state at once, not "Loading…" (2026-12-09).
       if (st.error) {
         html += '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
           '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="retry">Retry</button></div>';
-      } else if (st.loading && !st.rows.length) {
+      } else if (st.loading && st.total == null) {
         html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading ' + esc(meta.label) + "…</div></div>";
       } else if (!shown.length) {
         html += '<div class="fcu-empty-state"><strong>' +
-          (st.q ? "No prospects match “" + esc(st.q) + "”" : st.ownerId ? "No " + esc(meta.label) + " prospects for this owner" : st.owner === "mine" ? "None of your companies are in " + esc(meta.label) : "No companies are in " + esc(meta.label)) +
-          "</strong>" + (st.q || st.ownerId ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
+          (st.q ? "No prospects match “" + esc(st.q) + "”" + (st.state ? " in " + esc(st.state) : "") : st.state ? "No " + esc(meta.label) + " prospects in " + esc(st.state) : st.ownerId ? "No " + esc(meta.label) + " prospects for this owner" : st.owner === "mine" ? "None of your companies are in " + esc(meta.label) : "No companies are in " + esc(meta.label)) +
+          "</strong>" + (st.q || st.ownerId || st.state ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
       }
       frame.innerHTML = html;
       if (moreObs) {
@@ -15324,18 +15653,28 @@
       st.metrics = d.metrics || {};
       st.warnings = d.warnings || [];
     }
-    // The last answer for these filters shows at once, then the fresh one.
-    function load() {
+    // The last answer for these filters shows at once. Under VIEW_FRESH_MS
+    // (3 minutes) old it is used as is, with no request (2026-12-09, on
+    // request); older, up to 15 minutes, the fresh one replaces it.
+    function load(force) {
       var id = ++st.req;
       fixSort();
       var q = { stage: st.stage, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
       var key = viewCacheKey("prospecting", q);
-      var cached = viewCacheGet(key);
-      st.loading = true;
+      var hit = force ? null : viewCacheGet(key, VIEW_FRESH_MS);
+      var cached = hit && hit.d;
       st.error = "";
+      frame.scrollTop = 0;
+      if (hit && hit.fresh) {
+        apply(cached);
+        st.loading = false;
+        render();
+        rowKeys.loaded();
+        return;
+      }
+      st.loading = true;
       if (cached) apply(cached);
       else { st.rows = []; st.total = null; }
-      frame.scrollTop = 0;
       render();
       getJson(PROSPECTING_API, q, 30000).then(function (d) {
         if (id !== st.req) return;
@@ -15424,7 +15763,7 @@
         e.preventDefault();
         openCreate();
       } else if (t.closest('[data-action="retry"]')) {
-        load();
+        load(true);
       } else if (t.closest('[data-action="clear"]')) {
         clearFilter();
       } else if (t.closest('[data-action="reset"]')) {
@@ -15432,6 +15771,7 @@
         clearBtn.hidden = true;
         st.q = "";
         setUrlParam("q", null);
+        if (st.state) { st.state = ""; setUrlParam("state", null); }
         if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else render();
       } else if ((b = t.closest("[data-row]"))) {
         var r = shown[Number(b.getAttribute("data-row"))];
@@ -16881,16 +17221,20 @@
     // The last answer for these filters shows at once (viewCacheGet) instead of
     // the spinner, then the fresh one replaces it (no redraw when nothing
     // changed, so an open hover popup stays); a failed refresh keeps it.
+    // Under VIEW_FRESH_MS (3 minutes) old it is used with no request
+    // (2026-12-09, on request).
     function load() {
       var my = ++st.req;
       var q = { owner: "all", owner_id: st.ownerId, region: st.region, e_user_id: user.e_user_id || "" };
       var key = viewCacheKey("executive", q);
-      var cached = viewCacheGet(key);
+      var hit = viewCacheGet(key, VIEW_FRESH_MS);
+      var cached = hit && hit.d;
       var shown = cached ? JSON.stringify(cached) : "";
       st.error = "";
       if (cached) { st.data = cached; st.owners = (cached.owners || []).filter(function (o) { return !o.archived; }); st.loading = false; }
       else st.loading = true;
       render();
+      if (hit && hit.fresh) return;
       getJson(EXECUTIVE_API, q, 30000).then(function (d) {
         if (my !== st.req) return;
         if (!d || d.success !== true) throw new Error((d && d.error) || "Could not load the Executive Dash.");

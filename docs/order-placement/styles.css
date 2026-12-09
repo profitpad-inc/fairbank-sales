@@ -2644,6 +2644,8 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-ed { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .fcu-ed .fop-input { width: 100%; box-sizing: border-box; font-size: 14px; }
 .fcu-ed__text { resize: vertical; min-height: 84px; font-family: inherit; line-height: 1.45; }
+/* Disqualified reason under the stage picker (2026-12-09). */
+.fcu-ed__sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 /* Cancel (text) and Save (small button) at the right of the label line
    while editing, as in the CRM (2026-11-27, on request). The html prefix
    outranks the light theme's pill padding. */
@@ -2658,6 +2660,8 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 .fcu-ed__err { margin-top: -4px; font-size: 12px; color: var(--err-text); }
 .fcu-ed__wait { font-size: 13px; color: var(--muted); }
 .fcu-ed__alert { margin: 0; font-size: 13px; }
+/* "Stage is now Qualified" under a saved Phones / Emails (2026-12-09). */
+.fcu-autoq { margin-top: 6px; }
 /* One phone per row: number, label (picker or custom text), make primary
    (star, filled on the first), remove. */
 .fcu-ph { display: flex; align-items: center; gap: 6px; }
@@ -3216,6 +3220,23 @@ select.fop-input.frp-contacts[hidden] { display: none; }
   box-shadow: 0 6px 18px var(--shadow); pointer-events: none;
 }
 .frp-tip[hidden] { display: none; }
+/* City header's state filter (2026-12-09, Harvest and Prospecting): the tip
+   takes the pointer so its buttons can be clicked (headerTips() opts.extra). */
+.frp-tip--live { pointer-events: auto; max-width: 300px; }
+.frp-tip__filter { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.frp-tip__lbl { margin-bottom: 6px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.frp-tip__opts { display: flex; flex-wrap: wrap; gap: 4px; max-height: 160px; overflow-y: auto; }
+.frp-tip__opt {
+  min-width: 34px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--chip-bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.frp-tip__opt:hover { border-color: var(--gold); }
+.frp-tip__opt.is-on { background: var(--gold); border-color: var(--gold); color: var(--on-gold); font-weight: 600; }
+/* The picked state beside the City label. */
+.frp-th-tag {
+  margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--gold); color: var(--on-gold);
+  font-size: 11px; font-weight: 600; line-height: 16px;
+}
 .frp-totals { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .frp-totals:empty { display: none; }
 .frp-tile { display: flex; flex-direction: column; gap: 2px; min-width: 130px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); }
@@ -3229,7 +3250,23 @@ select.fop-input.frp-contacts[hidden] { display: none; }
 .fpr-list .fpr-item { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fpr-more { display: block; font-size: 12px; color: var(--muted); }
 .fpr-pill { white-space: nowrap; }
+/* Disqualified reason (2026-12-09): multi-line text, at most two lines in the table. */
+.fpr-notes { min-width: 180px; max-width: 320px; white-space: normal; }
+.fpr-notes__t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
 /* Name only (pills in their own columns): one grid column, not the four slots. */
+/* Customer tab (2026-12-09, on request): each bill-to with its ship-tos
+   under it as one block. Ship-to rows are shorter, not indented (on
+   request: "don't indent the shiptos"); no line between the rows of a
+   group (fpr-join), only under the last one. */
+.fcu-grid tbody tr.fpr-join td { border-bottom-color: transparent; }
+.fcu-grid tbody tr.fpr-ship td { height: 30px; }
+/* The last ship-to of a group keeps its tight top but gets the regular
+   space under it before the next group (2026-12-09, on request): a full
+   38px row with the content at the top, 4px down like the 30px rows. */
+.fcu-grid tbody tr.fpr-ship:not(.fpr-join) td { height: 38px; vertical-align: top; padding-top: 4px; }
+.fcu-cards li.fpr-ship { border-top: 0; }
+.fcu-cards li.fpr-ship .fcu-card { padding-top: 4px; }
+.fcu-cards li.fpr-join .fcu-card { padding-bottom: 6px; }
 .fcu-namecell.fpr-namecell--bare { grid-template-columns: minmax(0, 1fr); min-width: 170px; }
 /* The tiles sit between the title and the stage bar (2026-12-09, on request:
    "this spacing looks weird"): 16px above, and the stage bar's own 16px below. */

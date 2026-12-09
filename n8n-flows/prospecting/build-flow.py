@@ -63,17 +63,42 @@ const LIMIT = 2000;
 const QD = "c.props->>'date_prospect_became_qualified'";
 const QON = "(CASE WHEN btrim(coalesce(" + QD + ", '')) = '' THEN NULL WHEN " + QD + " ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(" + QD + ", 10)::date " +
   "ELSE (hs_ts(" + QD + ") AT TIME ZONE 'UTC')::date END)";
+// A ship-to-only company's bill-to id (2026-12-09, on request: the Customer
+// tab shows each bill-to with its ship-tos under it). HubSpot's e_bill_to_id
+// when the warehouse still has it, else the bill-to on the ship-to's newest
+// order in ph_orders (orders since 2025-01-01). NULL for bill-tos.
+const BILL_TO = "(CASE WHEN coalesce(b.billto_shipto_flag, '') LIKE '%bill_to%' OR coalesce(b.e_customer_id::text, '') = '' THEN NULL " +
+  "ELSE coalesce(b.hs_bill_to_id, (SELECT o.bill_to_id FROM ph_orders o WHERE o.ship_to_id = b.e_customer_id::text AND coalesce(o.bill_to_id, '') <> '' " +
+  "ORDER BY o.order_date DESC LIMIT 1)) END)";
 const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(NULLIF(c.state_2char, ''), c.state) AS state, " +
-  'c.owner_id, c.billto_shipto_flag, c.hs_created_at, c.address, c.phone, c.props->>\'all_phones\' AS all_phones, c.props->>\'email\' AS company_email, c.prospecting_stage, ' + QON + ' AS qualified_on, ' + stageKey + ' AS stage_key ' +
+  'c.owner_id, c.billto_shipto_flag, c.hs_created_at, c.address, c.phone, c.props->>\'all_phones\' AS all_phones, c.props->>\'email\' AS company_email, c.props->>\'disqualified_reason\' AS disqualified_reason, ' +
+  // The ship-to's bill-to (2026-12-09, for the Customer tab's grouped rows):
+  // the e_bill_to_id column (or props key), which hs customers sync stopped
+  // reading on 2026-12-09, so it empties as companies change; see BILL_TO.
+  "NULLIF(btrim(coalesce(c.e_bill_to_id::text, c.props->>'e_bill_to_id', '')), '') AS hs_bill_to_id, " +
+  'c.prospecting_stage, ' + QON + ' AS qualified_on, ' + stageKey + ' AS stage_key ' +
   "FROM hs_customers c CROSS JOIN LATERAL (SELECT lower(regexp_replace(coalesce(c.prospecting_stage, ''), '[^a-zA-Z]', '', 'g')) AS k) z " +
   'WHERE NOT c.archived AND c.prospecting_stage IS NOT NULL' + ownerSql + "),\n" +
-  "base AS (SELECT * FROM acc WHERE stage_key = '" + v.stage + "')\n" +
+  "base AS (SELECT * FROM acc WHERE stage_key = '" + v.stage + "'),\n" +
+  // The rows sent, at most LIMIT. Customer tab (2026-12-09): whole bill-to
+  // groups (a bill-to and its ship-tos), newest bill-to first, so a ship-to
+  // is never cut off from its bill-to; other tabs: the newest LIMIT rows.
+  (v.stage === 'customer'
+    ? "bt AS (SELECT b.*, " + BILL_TO + " AS bill_to_id FROM base b),\n" +
+      "heads AS (SELECT DISTINCT ON (e_customer_id::text) e_customer_id::text AS id, hs_created_at, name FROM bt " +
+      "WHERE bill_to_id IS NULL AND coalesce(e_customer_id::text, '') <> '' ORDER BY e_customer_id::text, hs_created_at DESC NULLS LAST),\n" +
+      "gk AS (SELECT bt.*, coalesce(h.id, 'hs' || bt.hs_id::text) AS g, CASE WHEN h.id IS NULL THEN bt.hs_created_at ELSE h.hs_created_at END AS g_at, " +
+      "coalesce(h.name, bt.name) AS g_name FROM bt LEFT JOIN heads h ON h.id = coalesce(bt.bill_to_id, bt.e_customer_id::text)),\n" +
+      "rk AS (SELECT gk.*, dense_rank() OVER (ORDER BY g_at DESC NULLS LAST, g_name, g) AS gr FROM gk),\n" +
+      "cum AS (SELECT gr, sum(n) OVER (ORDER BY gr) AS upto FROM (SELECT gr, count(*) AS n FROM rk GROUP BY gr) s),\n" +
+      "sel AS (SELECT * FROM rk WHERE gr IN (SELECT gr FROM cum WHERE upto <= " + LIMIT + " OR gr = 1))\n"
+    : "sel AS (SELECT b.*, " + BILL_TO + " AS bill_to_id FROM (SELECT * FROM base ORDER BY hs_created_at DESC NULLS LAST, name LIMIT " + LIMIT + ") b)\n") +
   'SELECT (SELECT coalesce(json_agg(x ORDER BY x.hs_created_at DESC NULLS LAST, x.name), \'[]\'::json) FROM (' +
   // Emails and phones are the company's own only (2026-12-09, on request: "it
   // should just be emails on the customer, not its contacts. same for
   // phones"); the linked contacts' are no longer read.
-  'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.phone, b.all_phones, b.company_email, b.qualified_on ' +
-  'FROM (SELECT * FROM base ORDER BY hs_created_at DESC NULLS LAST, name LIMIT ' + LIMIT + ') b) x) AS rows,\n' +
+  'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.phone, b.all_phones, b.company_email, b.qualified_on, b.disqualified_reason, b.bill_to_id ' +
+  'FROM sel b) x) AS rows,\n' +
   '  (SELECT count(*) FROM base) AS total,\n' +
   "  (SELECT coalesce(json_object_agg(stage_key, n), '{}'::json) FROM (SELECT stage_key, count(*) AS n FROM acc WHERE stage_key IS NOT NULL GROUP BY 1) s) AS counts,\n" +
   // Tiles (2026-12-09, on request: "Prospects created last month / this month,
@@ -94,7 +119,10 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   "'first_purchase_last_month', count(*) FILTER (WHERE f >= " + LM + "::date AND f < " + TM + "::date), " +
   "'first_purchase_this_month', count(*) FILTER (WHERE f >= " + TM + "::date), " +
   "'first_purchase_this_year', count(*) FILTER (WHERE f >= " + TY + "::date)) " +
-  "FROM (SELECT a.qualified_on AS qo, " +
+  // A company now in Disqualified is left out of qualified_* even if it has a
+  // qualified date (2026-12-09, on request: "do not count disqualified
+  // prospects toward the prospects qualified metric").
+  "FROM (SELECT CASE WHEN a.stage_key = 'disqualified' THEN NULL ELSE a.qualified_on END AS qo, " +
   "CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL " +
   "WHEN coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' THEN (SELECT min(o.order_date) FROM ph_orders o WHERE o.bill_to_id = a.e_customer_id::text) " +
   "ELSE (SELECT min(o.order_date) FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) END AS f FROM acc a) m) AS metrics,\n" +
@@ -169,6 +197,10 @@ const rows = arr(r.rows).map((x) => {
     // Date prospect became qualified, as noon UTC so it shows the same day in
     // US time zones and sorts as text (2026-12-09).
     qualified_at: x.qualified_on ? String(x.qualified_on).slice(0, 10) + 'T12:00:00Z' : null,
+    // HubSpot's disqualified_reason (2026-12-09, on request), shown on the Disqualified tab.
+    disqualified_reason: x.disqualified_reason || '',
+    // A ship-to's bill-to Eclipse id ('' for bill-tos), for the Customer tab's grouped rows (2026-12-09).
+    bill_to_id: x.bill_to_id == null ? '' : String(x.bill_to_id).trim(),
   };
 });
 const total = Number(r.total) || 0;

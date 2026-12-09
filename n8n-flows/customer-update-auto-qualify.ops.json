@@ -1,0 +1,50 @@
+{
+  "workflowId": "sDzx1mv1fUTvdv3V",
+  "rollback": "f4d0011d-e0ae-408d-b405-4b9ea159a521",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: get company",
+      "path": "/properties",
+      "value": [
+        "e_customer_id",
+        "prospecting_stage",
+        "address",
+        "email",
+        "all_phones",
+        "phone",
+        "date_prospect_became_qualified"
+      ]
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Eclipse plan",
+      "path": "/jsCode",
+      "value": "// Phones also go to Eclipse (2026-11-27, on request: \"add phones\"): E\n// Customers → HS copies Eclipse's phones into HubSpot phone / all_phones\n// whenever the Eclipse customer changes, so phones saved only in HubSpot\n// were wiped (tested on 58734, execution 401695). For a customer with an\n// Eclipse id, Eclipse is written first and HubSpot only if Eclipse took it.\n// Eclipse numbers are written as Eclipse keeps them (\"316-213-1089\",\n// \" x12\" for an extension); the label is the phone's description.\n// Emails the same way (2026-12-01, on request): Eclipse emails have no\n// description, so the label is the email's type (user's pick). The body is\n// built in \"Eclipse body\", after Eclipse's current emails are read, so\n// each kept address keeps its preference and emailIndex.\n//\n// Auto-qualify (2026-12-09, on request: \"after emails, phones, or address\n// is saved, check if all 3 are populated, and if so, change the\n// prospecting stage to qualified and update HubSpot via n8n\"): when this\n// save changes phones or emails, the company's stage is New, Attempting\n// or Connected, and after the save it has a street address\n// (address), an email (email) and a phone (all_phones, else phone), the\n// same HubSpot update also sets prospecting_stage Qualified and, when it is\n// empty, date_prospect_became_qualified to today (US/Eastern, the portal's\n// time zone). Blank, Nurture, Qualified, Customer and Disqualified are\n// left alone (Nurture, Customer, Disqualified: user, 2026-12-09).\n// update: the HubSpot update body (Validate's, plus the promotion).\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (!v.phones && !v.emails) return [{ json: { eclipse: false, promote: null, update: v.update } }];\nif (r.error) return [{ json: { eclipse: false, stop: true, statusCode: 502, body: { error: 'Could not read the customer from HubSpot: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst upd = JSON.parse(v.update);\nconst after = (k) => s(k in upd ? upd[k] : p[k]).trim();\nconst PROMOTE = ['new', 'attempting', 'connected'];\nlet promote = null;\nif (!('prospecting_stage' in upd) && PROMOTE.includes(s(p.prospecting_stage).trim().toLowerCase()) &&\n    s(p.address).trim() && after('email') && (after('all_phones') || after('phone'))) {\n  promote = { prospecting_stage: 'Qualified' };\n  if (!s(p.date_prospect_became_qualified).trim()) {\n    promote.date_prospect_became_qualified = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\n  }\n}\nconst update = JSON.stringify(Object.assign({}, upd, promote || {}));\nconst eId = s(p.e_customer_id).trim();\nif (!eId) return [{ json: { eclipse: false, promote, update } }];\nreturn [{ json: { eclipse: true, eId, what: v.emails ? 'emails' : 'phones', promote, update } }];\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: update company",
+      "path": "/updateJson",
+      "value": "={{ $('Eclipse plan').first().json.update || $('Validate').first().json.update }}"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Shape",
+      "path": "/jsCode",
+      "value": "// { success, customer: { hs_id, <changed fields> } }: what HubSpot now\n// holds, in the customers list's field names (description, industry,\n// ph_type, all_phones, email, prospecting_stage, disqualified_reason).\n// auto_qualified: true when this save also moved the stage to Qualified\n// (\"Eclipse plan\", 2026-12-09); prospecting_stage is then included.\nconst v = $('Validate').first().json;\nconst plan = $('Eclipse plan').first().json;\nconst r = $('HubSpot: update company').first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot did not save the customer: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst NAMES = { description: 'description', industry: 'industry', project_harvest___new_prospect: 'ph_type', all_phones: 'all_phones', email: 'email', prospecting_stage: 'prospecting_stage', disqualified_reason: 'disqualified_reason' };\nconst customer = { hs_id: s(r.id || v.id) };\nfor (const k of v.changed) if (NAMES[k]) customer[NAMES[k]] = s(p[k]);\nif (plan.promote) {\n  customer.prospecting_stage = s(p.prospecting_stage || plan.promote.prospecting_stage);\n  customer.auto_qualified = true;\n}\n// eclipse: true when the phones or emails were written to Eclipse too.\ncustomer.eclipse = !!plan.eclipse;\nreturn [{ json: { statusCode: 200, body: { success: true, customer } } }];\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "warehouse: stage",
+      "path": "/query",
+      "value": "-- Prospecting stage and disqualified reason saved in HubSpot (2026-12-09): the same values\n-- into the warehouse copy right away, so the Prospecting page (which reads hs_customers) moves\n-- the company at once instead of after the 15-minute sync. trg_hs_customers_prospecting sets\n-- the column from props. $3 / $5 are 'yes' only when that value was part of this save and\n-- HubSpot took it. $4 is the reason as base64 (UTF-8), so its commas and line breaks pass\n-- through the query parameters unchanged. $2 / $3 also carry an auto-qualify (\"Eclipse plan\"),\n-- and $6 its date_prospect_became_qualified ('' when not set by this save).\nUPDATE hs_customers\nSET props = coalesce(props, '{}'::jsonb)\n  || CASE WHEN $3 = 'yes' THEN jsonb_build_object('prospecting_stage', $2::text) ELSE '{}'::jsonb END\n  || CASE WHEN $5 = 'yes' THEN jsonb_build_object('disqualified_reason', convert_from(decode($4, 'base64'), 'UTF8')) ELSE '{}'::jsonb END\n  || CASE WHEN $6::text <> '' THEN jsonb_build_object('date_prospect_became_qualified', $6::text) ELSE '{}'::jsonb END\nWHERE hs_id = $1 AND ($3 = 'yes' OR $5 = 'yes' OR $6::text <> '')\nRETURNING hs_id, prospecting_stage;"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "warehouse: stage",
+      "path": "/options/queryReplacement",
+      "value": "={{ [ $('Validate').first().json.id, $('Eclipse plan').first().json.promote ? 'Qualified' : ($('Validate').first().json.stage || ''), (($('Validate').first().json.stage !== null || $('Eclipse plan').first().json.promote) && !$json.error) ? 'yes' : 'no', $('Validate').first().json.reason64 || '', ($('Validate').first().json.reason64 !== null && !$json.error) ? 'yes' : 'no', ($('Eclipse plan').first().json.promote && $('Eclipse plan').first().json.promote.date_prospect_became_qualified && !$json.error) ? $('Eclipse plan').first().json.promote.date_prospect_became_qualified : '' ] }}"
+    }
+  ]
+}

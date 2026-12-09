@@ -1,0 +1,9 @@
+{
+  "_about": "hs customers sync (2026-12-09, on request): also read company property disqualified_reason (Prospecting Disqualified tab). Before: active 50bfa3f2-37ab-4a01-b8ed-a6a6898158f4; after: e5aef398-9825-464a-9999-b8dd44e813da.",
+  "workflowId": "cqgb1t1fk4tKso0K",
+  "versionName": "Read disqualified_reason",
+  "added": [
+    "disqualified_reason"
+  ],
+  "operations": "appended \"disqualified_reason\" to objectProperties in HubSpot: start export /jsonBody and to HubSpot: changed companies /properties"
+}
