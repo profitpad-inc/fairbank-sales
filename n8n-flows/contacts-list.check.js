@@ -1,23 +1,14 @@
 // The JWT node checked the signature and expiry with the session secret.
 // Who sees what (2026-12-07, on request: "build it for every rep, own only.
 // for the admins (lon, darrin, etc.), they should be able to see everyone"):
-//   ADMINS (Eclipse ids) and EXEC (login emails, same list as the
-//   executive flow's Validate and EXEC_EMAILS in docs/order-placement/rail.js):
+//   admin or exec in the token's roles claim (the 'roles' row of
+//   fairbank_sales_settings, added by session refresh):
 //   every contact, any owner filter. An admin may also ask as another rep
 //   (e_user_id=, the page's "acting as").
 //   Everyone else: only their own contacts (owner=mine as the token's rep),
 //   whatever the request says.
 //   ?hs_company_id= (a customer panel's Contacts tab) and ?customer_q= (the
 //   customer picker) are open to anyone signed in.
-const EXEC = [
-  'lonj@fairbankequipment.com', 'darrinc@fairbankequipment.com', 'hollim@fairbankequipment.com',
-  'brians@fairbankequipment.com', 'blaineh@fairbankequipment.com', 'chris.becher@profitpad.com',
-  'ali.ismail@profitpad.com', 'vitaly@profitpad.com', 'josh.koh@profitpad.com', 'mshappee@bigwsales.com',
-  'natem@fairbankequipment.com',
-  'toms@fairbankequipment.com', 'justinm@fairbankequipment.com', 'dane@fairbankequipment.com',
-  'chrisb@fairbankequipment.com', 'brendeno@fairbankequipment.com', 'brads@fairbankequipment.com',
-  'davev@fairbankequipment.com', 'erice@fairbankequipment.com', 'czbecher@gmail.com',
-];
 const cfg = $('Read token').first().json;
 const r = $input.first().json || {};
 const deny = (status, msg) => ({ "ok": false, "statusCode": status, "body": { "error": msg } });
@@ -25,9 +16,9 @@ if (r.error) return deny(401, 'Session is not valid. Sign in again.');
 const c = r.payload || r;
 if (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');
 const me = String(c.e_user_id || '').trim().toUpperCase();
-const myEmail = String(c.email || '').trim().toLowerCase();
-const admin = cfg.ADMINS.includes(me);
-const everyone = admin || (!!myEmail && EXEC.includes(myEmail));
+const roles = Array.isArray(c.roles) ? c.roles : [];
+const admin = roles.includes('admin');
+const everyone = admin || roles.includes('exec');
 const p = cfg.query || {};
 
 // The customer picker.

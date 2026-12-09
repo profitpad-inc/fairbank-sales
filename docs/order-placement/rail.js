@@ -32,13 +32,13 @@
    its BottomBar in MobileNav.tsx):
    - Desktop: the Fairbank mark and Search (current on order placement);
      a divider; Customers, then Users and Outlook Sync, each only on its
-     own page and only for ADMIN_USERS (the Settings panel links to both,
-     also for ADMIN_USERS only); at the bottom
+     own page and only for admins (the Settings panel links to both,
+     also for admins only); at the bottom
      Expand / Collapse (saved per browser, SIDE_KEY) and Settings, whose
      panel opens beside the rail.
    - Phones (<768px, CSS): the rail is hidden and the bottom bar shows
      Harvest (reports/), Customers, Search and Settings, or for
-     ADMIN_USERS Executive, Harvest, Orders and Settings; Settings opens the same panel as a
+     admins Executive, Harvest, Orders and Settings; Settings opens the same panel as a
      sheet over a dimmed page.
    ============================================================ */
 (function () {
@@ -47,84 +47,34 @@
   var SIDE_KEY = "fop-rail-expanded";
   var THEME_KEY = "fop-theme";
 
-  // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
-  // request: "for now just becchr"). Matched against the page's user, so an
-  // admin acting as another rep (?e_user_id=) sees the pages as that rep
-  // does, without Users or Outlook integration (2026-11-26, on request: "if
-  // becchr is acting as coxdav, he shouldn't be able to see the outlook and
-  // users menus"). auth.js sets FB_USER.e_user_id to the rep acted as from
-  // the start, so the early mount() already gets it right. app.js uses this
-  // check too (FbRail.isAdmin); the flows check the same list on the
-  // session token, which stays the admin's own (ADMINS in
-  // n8n-flows/admin-users-list.json and admin-user-update.json).
-  var ADMIN_USERS = ["BECCHR"];
-
-  // Roles (2026-12-07): when the page's user carries roles (auth.js, from
-  // the session token or, while acting as a rep, from user-lookup; both read
-  // the 'roles' row of fairbank_sales_settings), they decide. The lists here
-  // are the fallback for tokens without roles; once every token has them
-  // (48 h after auth-refresh went live) they can be removed.
+  // Roles (2026-12-07; the only source since 2026-12-09): the page's user
+  // carries roles from auth.js (the session token or, while acting as a
+  // rep, user-lookup; both read the 'roles' row of fairbank_sales_settings:
+  // admin = Eclipse ids, exec and act_as = login emails). Add or remove an
+  // admin or exec there; it reaches the rep at their next token refresh.
+  // The lists that were here (ADMIN_USERS, EXEC_EMAILS) moved there, so no
+  // login email sits in the page code. A user without roles (a fresh
+  // sign-in before its first refresh, or the row could not be read) is a
+  // plain rep. Matched against the page's user, so an admin or exec acting
+  // as another rep (?e_user_id=) sees the pages as that rep does.
   function hasRole(user, role) {
-    return Array.isArray(user && user.roles) ? user.roles.indexOf(role) !== -1 : null;
+    return Array.isArray(user && user.roles) && user.roles.indexOf(role) !== -1;
   }
 
-  function isAdmin(user) {
-    var r = hasRole(user, "admin");
-    if (r !== null) return r;
-    var id = String(user.e_user_id || "").toUpperCase();
-    return ADMIN_USERS.indexOf(id) !== -1;
-  }
-
-  // Who sees the Executive Dash (2026-11-27, on request: "the exec dash
-  // should only be visible to these users"). Login emails (lower case),
-  // checked against HubSpot users, because seven of the ten have no
-  // e_user_id in HubSpot yet (Lon Jennings, Darrin Cox, Holli McCormick,
-  // Blaine Hutson, Vitaly Kan, Joshua Koh, Mia Shappee), so an Eclipse id
-  // list could not name them. Matched against the page's user like
-  // isAdmin(), so an exec acting as another rep sees what that rep sees.
-  // The webhook checks the same list on the session token's email (EXEC
-  // in the Validate node of n8n-flows/executive.json); keep both in step.
-  var EXEC_EMAILS = [
-    "lonj@fairbankequipment.com",       // Lon Jennings
-    "darrinc@fairbankequipment.com",    // Darrin Cox
-    "hollim@fairbankequipment.com",     // Holli McCormick
-    "brians@fairbankequipment.com",     // Brian Snyder (SNYBRI)
-    "blaineh@fairbankequipment.com",    // Blaine Hutson
-    "natem@fairbankequipment.com",      // Nate Meile (MEINAT), added 2026-12-02
-    "chris.becher@profitpad.com",       // Chris Becher (BECCHR)
-    "ali.ismail@profitpad.com",         // Ali Ismail (ISMALI)
-    "vitaly@profitpad.com",             // Vitaly Kan
-    "josh.koh@profitpad.com",           // Joshua Koh
-    "mshappee@bigwsales.com",           // Mia Shappee
-    "toms@fairbankequipment.com",       // Tom Swarm (SWATOM), added 2026-12-03
-    "justinm@fairbankequipment.com",    // Justin Moore (MOOJUS), added 2026-12-03
-    "dane@fairbankequipment.com",       // Dan Eilers (EILDAN), added 2026-12-03
-    "chrisb@fairbankequipment.com",     // Chris Buggeln (BUGCHR), added 2026-12-03
-    "brendeno@fairbankequipment.com",   // Brenden Osborn (OSBBRE), added 2026-12-03
-    "brads@fairbankequipment.com",      // Brad Sloan (SLOBRA), added 2026-12-03
-    "davev@fairbankequipment.com",      // Dave Vorce (VORDAV), added 2026-12-03
-    "erice@fairbankequipment.com",      // Eric Eldridge (ELDERI), added 2026-12-03
-    "czbecher@gmail.com",               // Chris Becher, personal, added 2026-12-03
-  ];
+  // Admins see Users, Outlook Sync and Sales Blitz. app.js uses this check
+  // too (FbRail.isAdmin).
+  function isAdmin(user) { return hasRole(user, "admin"); }
 
   // Who sees the Contacts page for now (2026-12-07, on request: "for now i
   // only want it showing for me, and if i sign in as dave it should show as
-  // he would see it"): ADMIN_USERS by the real login, so acting as a rep
-  // keeps the link and the page shows that rep's view. Built for every rep
-  // (their own contacts) and execs (everyone); widen this to open it up.
+  // he would see it"): admins by the real login, so acting as a rep keeps
+  // the link and the page shows that rep's view.
   function contactsOn(user) {
-    var real = (user && user.acting_for) || user || {};
-    var r = hasRole(real, "admin");
-    if (r !== null) return r;
-    return ADMIN_USERS.indexOf(String(real.e_user_id || "").toUpperCase()) !== -1;
+    return hasRole((user && user.acting_for) || user || {}, "admin");
   }
 
-  function isExec(user) {
-    var r = hasRole(user, "exec");
-    if (r !== null) return r;
-    var email = String(user.email || "").trim().toLowerCase();
-    return !!email && EXEC_EMAILS.indexOf(email) !== -1;
-  }
+  // Who sees the Executive Dash (2026-11-27, on request).
+  function isExec(user) { return hasRole(user, "exec"); }
 
   // Lucide icons (lucide.dev, ISC licence), the paths of lucide-react 1.74
   // as the CRM uses them, drawn at 20px with a 1.75 stroke like its sidebar.
@@ -139,6 +89,9 @@
     userCog: '<path d="M10 15H6a4 4 0 0 0-4 4v2"/><path d="m14.305 16.53.923-.382"/><path d="m15.228 13.852-.923-.383"/><path d="m16.852 12.228-.383-.923"/><path d="m16.852 17.772-.383.924"/><path d="m19.148 12.228.383-.923"/><path d="m19.53 18.696-.382-.924"/><path d="m20.772 13.852.924-.383"/><path d="m20.772 16.148.924.383"/><circle cx="18" cy="15" r="3"/><circle cx="9" cy="7" r="4"/>',
     packageSearch: '<path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/><circle cx="18.5" cy="15.5" r="2.5"/><path d="M20.27 17.27 22 19"/>',
     mail: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
+    // Cowboy hat (2026-12-09, Prospecting): not in Lucide, drawn in its style
+    // (24 grid, strokes only). Same path as cowboyHat in app.js.
+    cowboyHat: '<path d="M2 13.5c1.6 2.3 5.2 3.5 10 3.5s8.4-1.2 10-3.5"/><path d="M6.6 14.6 7.6 8c.3-1.8 1.9-2.8 3.4-2.2l1 .4 1-.4c1.5-.6 3.1.4 3.4 2.2l1 6.6"/><path d="M7.2 11.6c3.1.9 6.5.9 9.6 0"/>',
     wheat: '<path d="M2 22 16 8"/><path d="M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z"/><path d="M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/><path d="M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/><path d="M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/>',
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
@@ -247,7 +200,7 @@
   // (the same check as fopEmbedded() in app.js).
   function embedded() {
     try {
-      return window.parent !== window && !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="blitz"]');
+      return window.parent !== window && !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="prospecting"], main[data-page="blitz"]');
     } catch (e) { return false; }
   }
 
@@ -261,7 +214,7 @@
   // rail after sign-in as before. opts: { current, base } as for build().
   function mount(opts) {
     if (!window.FB_USER || !document.body) return;
-    if (opts.current !== "customers" && opts.current !== "deals" && opts.current !== "reports" && embedded()) document.documentElement.classList.add("fop-embed");
+    if (opts.current !== "customers" && opts.current !== "deals" && opts.current !== "reports" && opts.current !== "prospecting" && embedded()) document.documentElement.classList.add("fop-embed");
     build({ user: window.FB_USER, current: opts.current, base: opts.base });
   }
 
@@ -295,6 +248,7 @@
     // Project Harvest and Executive Dash live at the site root (/harvest/,
     // /executive/; moved 2026-12-02, the old order-placement/ URLs redirect).
     var reports = link(base + "../harvest/");
+    var prospecting = link(base + "../prospecting/");
     var executive = link(base + "../executive/");
     var blitz = link(base + "../sales-blitz/");
     var outlook = link(base + "../outlook-integration/");
@@ -328,15 +282,18 @@
       item("a", "handshake", "Orders", 'href="' + esc(deals) + '"' + currentAttr(current === "deals")) +
       // Reports (Project Harvest, 2026-11-26), under Orders, for everyone.
       // Labelled "Project Harvest" since 2026-11-30 (on request).
-      item("a", "wheat", "Project Harvest", 'href="' + esc(reports) + '"' + currentAttr(current === "reports")) +
+      // Prospecting (2026-12-09, on request: "in the sidebar, this should go
+      // right above ph"), for everyone.
+      item("a", "cowboyHat", "Prospecting", 'href="' + esc(prospecting) + '"' + currentAttr(current === "prospecting")) +
+      item("a", "wheat", "Project Harvest",'href="' + esc(reports) + '"' + currentAttr(current === "reports")) +
       // Executive Dash (HubSpot dashboard 21234379 in SQL, 2026-11-26), under
-      // Reports, for EXEC_EMAILS only (hidden otherwise; build() re-checks it
+      // Reports, for execs only (hidden otherwise; build() re-checks it
       // once the rep acted as is looked up).
       // Labelled "Executive Dash" since 2026-11-30 (on request).
       item("a", "trendingUp", "Executive Dash", 'href="' + esc(executive) + '" data-cell="exec-item"' +
         (isExec(user) ? "" : " hidden") + currentAttr(current === "executive")) +
       // Sales Blitz (route planner, 2026-12-03), under Executive Dash and for
-      // ADMIN_USERS only (BECCHR) since later that day (on request: "put
+      // admins only since later that day (on request: "put
       // sales blitz below the exec dash, and have it only be visible to
       // me"); hidden otherwise, build() re-checks it like the exec item. Only
       // the menu item is hidden: the page still opens from its URL. Desktop
@@ -372,7 +329,7 @@
       '<div data-cell="user-rows">' + userRowsHtml(user) + "</div>" +
       '<button type="button" class="fop-umenu__theme"></button>' +
       // Admin pages, above Feedback: Users and the Outlook Sync settings
-      // page (2026-11-26, on request), for ADMIN_USERS only.
+      // page (2026-11-26, on request), for admins only.
       // Contacts (2026-12-07, on request: "in settings, add a new link to a
       // contacts table"), for contactsOn(): also while acting as a rep.
       (contactsOn(user) ? '<a class="fop-umenu__link" href="' + esc(contacts) + '">Contacts</a>' : "") +
@@ -393,7 +350,7 @@
     tabbar.className = "fop-tabbar";
     tabbar.setAttribute("aria-label", "Main");
     // Phone bottom bar (2026-11-27, on request): Harvest, Customers, Search,
-    // Settings; for ADMIN_USERS: Executive, Harvest, Search, Settings
+    // Settings; for admins: Executive, Harvest, Search, Settings
     // (Search replaced Orders on 2026-12-01, on request). Harvest
     // is the Project Harvest reports page. The links are redrawn by build()
     // when the rep acted as is known; Settings stays put (bindMenu()).
@@ -542,5 +499,5 @@
     runShortcut(page);
   });
 
-  window.FbRail = { build: build, mount: mount, item: item, icon: icon, isAdmin: isAdmin, ADMIN_USERS: ADMIN_USERS, isExec: isExec, EXEC_EMAILS: EXEC_EMAILS, contactsOn: contactsOn };
+  window.FbRail = { build: build, mount: mount, item: item, icon: icon, isAdmin: isAdmin, isExec: isExec, contactsOn: contactsOn };
 })();

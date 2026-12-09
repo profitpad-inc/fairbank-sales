@@ -674,8 +674,31 @@
   // Order and customer loads behind the "Loading…" spinner (3 seconds more
   // than the flows' own 12 second timeout).
   var LOAD_TIMEOUT_MS = 15000;
-  var SUPPORT_EMAIL = "chris.becher@profitpad.com";
-  var ECLIPSE_DOWN_MSG = "The Eclipse API is down temporarily, please try again in a minute. If the issue persists, please email " + SUPPORT_EMAIL + ".";
+  // Support contacts (2026-12-09): the addresses live only in
+  // ../shared/contacts.js (window.FB_CONTACTS), loaded here, so this file
+  // holds no email address. Until it loads (or if it fails) the messages
+  // say "your Fairbank admin".
+  var SUPPORT_EMAIL = "your Fairbank admin";
+  var FEEDBACK_CC = "";
+  function eclipseDownMsg() {
+    return "The Eclipse API is down temporarily, please try again in a minute. If the issue persists, please email " + SUPPORT_EMAIL + ".";
+  }
+  var ECLIPSE_DOWN_MSG = eclipseDownMsg();
+  function useContacts() {
+    var c = window.FB_CONTACTS || {};
+    if (c.support) SUPPORT_EMAIL = String(c.support);
+    if (c.feedback_cc) FEEDBACK_CC = String(c.feedback_cc);
+    ECLIPSE_DOWN_MSG = eclipseDownMsg();
+  }
+  (function loadContacts() {
+    if (window.FB_CONTACTS) { useContacts(); return; }
+    var me = document.currentScript;
+    if (!me || !me.src) return;
+    var el = document.createElement("script");
+    el.src = new URL("../shared/contacts.js", me.src).href;
+    el.onload = useContacts;
+    (document.head || document.documentElement).appendChild(el);
+  })();
 
   // The orders list's two loads, through the 5 minute cache: shared by order
   // placement (resolveCustomer, fetchOrders) and the Customers panel's
@@ -5394,7 +5417,7 @@
     // dropped, and a comma (or ; or a space) ends an address.
     // A typed space is left alone: macOS text replacement (pma → address)
     // fires on it and swaps the text right after, by position, so changing
-    // the box here mixed the two ("czbecher@gmail.comecher@gmail.com").
+    // the box here mixed the two (the address came out with its tail doubled).
     // The next input (the replacement or the next key) ends the address.
     function onEmailInput(input, e) {
       if (e && e.inputType === "insertText" && /^\s+$/.test(e.data || "")) return;
@@ -8204,6 +8227,9 @@
     arrowUpDown: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
     shoppingCart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
     userCog: '<path d="M10 15H6a4 4 0 0 0-4 4v2"/><path d="m14.305 16.53.923-.382"/><path d="m15.228 13.852-.923-.383"/><path d="m16.852 12.228-.383-.923"/><path d="m16.852 17.772-.383.924"/><path d="m19.148 12.228.383-.923"/><path d="m19.53 18.696-.382-.924"/><path d="m20.772 13.852.924-.383"/><path d="m20.772 16.148.924.383"/><circle cx="18" cy="15" r="3"/><circle cx="9" cy="7" r="4"/>',
+    // Cowboy hat (2026-12-09, Prospecting): not in Lucide, drawn in its style
+    // (24 grid, strokes only). Same path as cowboyHat in rail.js.
+    cowboyHat: '<path d="M2 13.5c1.6 2.3 5.2 3.5 10 3.5s8.4-1.2 10-3.5"/><path d="M6.6 14.6 7.6 8c.3-1.8 1.9-2.8 3.4-2.2l1 .4 1-.4c1.5-.6 3.1.4 3.4 2.2l1 6.6"/><path d="M7.2 11.6c3.1.9 6.5.9 9.6 0"/>',
     wheat: '<path d="M2 22 16 8"/><path d="M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z"/><path d="M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/><path d="M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/><path d="M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/>',
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
@@ -8252,8 +8278,8 @@
   };
 
   // Admins (Eclipse user ids) who see the Users page (2026-11-26, on
-  // request: "for now just becchr"). The list and the check are in rail.js
-  // (FbRail.ADMIN_USERS, FbRail.isAdmin): matched against the page's user,
+  // request: "for now just becchr"). The check is in rail.js
+  // (FbRail.isAdmin, the token's admin role since 2026-12-09): matched against the page's user,
   // so an admin acting as another rep (?e_user_id=) is not an admin there
   // (2026-11-26, on request). The flows check the same list on the session
   // token (ADMINS in n8n-flows/admin-users-list.json and
@@ -8305,9 +8331,14 @@
   function feedbackNote(root) {
     var footer = document.createElement("footer");
     footer.className = "fop-feedback";
-    footer.textContent = "Got feedback? Send an email to chris.becher@profitpad.com and cc darrinc@fairbankequipment.com with the details. Please include a screenshot.";
+    // Addresses from ../shared/contacts.js, read when the footer shows.
+    function text() {
+      return "Got feedback? Send an email to " + SUPPORT_EMAIL + (FEEDBACK_CC ? " and cc " + FEEDBACK_CC : "") + " with the details. Please include a screenshot.";
+    }
+    footer.textContent = text();
     return {
       show: function (on) {
+        footer.textContent = text();
         if (on && footer.parentNode !== root.parentNode) root.parentNode.insertBefore(footer, root.nextSibling);
         else if (!on && footer.parentNode) footer.parentNode.removeChild(footer);
       },
@@ -8356,6 +8387,8 @@
   function initNewCustomer(root, user, opts) {
     opts = opts || {};
     var embedded = !!opts.embedded;
+    // opts.title: the embedded heading ("New prospect" on Prospecting).
+    var embedTitle = opts.title || "New customer";
     if (!embedded) initHeader(root, user, "new-customer");
     var params = readParams();
     var lockedBillTo = !embedded && /^\d+$/.test(params.get("e_bill_to_id") || "") ? params.get("e_bill_to_id") : "";
@@ -8383,7 +8416,9 @@
     // Ship To, Bill to or Contact); "customer" is the Eclipse create as
     // before. Picked under Name and Domain; a new ship-to is always a customer.
     var f = {
-      kind: lockedBillTo ? "customer" : "",
+      // opts.kind: the Prospecting page's Add prospect starts on Prospect
+      // (2026-12-09); the picker can still change it.
+      kind: lockedBillTo ? "customer" : (opts.kind || ""),
       name: "", domain: "", flags: lockedBillTo ? ["ship_to"] : [],
       outsideSales: String(user.default_territory || "").trim() || outsideOptions[0],
       address: "", address2: "", city: "", state: "", zip: "",
@@ -8392,6 +8427,31 @@
       // 2026-11-27, on request): { number, label, custom, region }.
       emails: [""], phones: [cuNewPhoneRow()],
     };
+    // opts.prefill (2026-12-09, on request: Create in Eclipse in the
+    // customer panel, "the new customer menu, just with a bunch of the fields
+    // already filled"): a HubSpot company with no Eclipse id (the panel's
+    // record). Always a customer (no Prospect / Customer choice); the create
+    // sends its hs_id, so the flow writes the new Eclipse id onto that
+    // company instead of making a second one, and the company is left out of
+    // the duplicate list.
+    var pre = !embedded || lockedBillTo ? null : opts.prefill || null;
+    if (pre) {
+      f.kind = "customer";
+      f.name = String(pre.name || "").split(" - ")[0].trim();
+      f.address = pre.address || ""; f.address2 = pre.address2 || ""; f.city = pre.city || "";
+      f.state = String(pre.state || "").toUpperCase(); f.zip = pre.zip || "";
+      f.industry = pre.industry || ""; f.description = pre.description || "";
+      var preEmails = cuParseEmails(pre.email).map(function (x) { return x.address; });
+      if (preEmails.length) f.emails = preEmails;
+      var prePhones = cuParsePhones(pre.all_phones).map(function (p) {
+        return Object.assign(cuNewPhoneRow(), { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0 });
+      });
+      if (prePhones.length) f.phones = prePhones;
+    }
+    // What the form held when it opened, so prefilled values alone are not
+    // "typed" (dirty()). Phone regions change when the parser loads: left out.
+    function snapForm() { return JSON.stringify(f, function (k, v) { return k === "region" ? undefined : v; }); }
+    var openSnap = pre ? snapForm() : "";
     // Phone rows' messages from the check on blur (cuCheckPhoneRow()).
     var phoneErr = {};
     var st = {
@@ -8460,9 +8520,28 @@
       });
     }
     function createBlocked() { return st.checking || st.creating || !st.options || stillNeeded().length > 0; }
+    var flagOn = null;
+    function flagWanted() {
+      return !stillNeeded().length && prospect() && !(f.emails.some(trim) && f.phones.some(function (p) { return trim(p.number); }) && fullAddress());
+    }
+    // "Still needed" only adds items on blur or a choice, like the bubble
+    // (2026-12-09, on request); an item the rep fixes drops off as they type.
+    var needShown = null;
     function needHtml() {
-      var need = stillNeeded();
-      return need.length ? "Still needed: " + esc(need.join(", ")) : "";
+      var live = stillNeeded();
+      if (needShown === null) needShown = live;
+      var need = needShown = needShown.filter(function (x) { return live.indexOf(x) !== -1; });
+      // Prospects (2026-12-09, on request): in orange next to Create until
+      // it has what Qualified needs (an email, a phone and a full address).
+      // Only once nothing required is missing (2026-12-09, on request: "don't
+      // show the orange until name and industry are filled").
+      // Decided only when a box loses focus or a choice changes, not while
+      // typing (2026-12-09, on request: "don't update the bubble state until blur").
+      if (flagOn === null) flagOn = flagWanted();
+      return (need.length ? "Still needed: " + esc(need.join(", ")) : "") +
+        (flagOn ? '<span class="fop-nc__flag"><span class="fop-nc__flag-lg">Will not count as Qualified until it has an email, a phone and an address.</span>' +
+          // At 360px and under, a shorter wording keeps it to 3 lines (2026-12-09, on request).
+          '<span class="fop-nc__flag-sm">Not Qualified until it has an email, phone and address.</span></span>' : "");
     }
     // Typing does not re-render the form, so the button, its hint and the
     // Google Maps link are updated in place.
@@ -8711,7 +8790,7 @@
       var opts = st.options || { states: [], industries: [] };
       var dis = st.creating ? " disabled" : "";
       var backUrl = opUrl(lockedBillTo ? { e_customer_id: lockedBillTo } : {});
-      return (embedded ? '<div class="fop-nc fop-nc--embed">' + embedHeadHtml("New customer") :
+      return (embedded ? '<div class="fop-nc fop-nc--embed">' + embedHeadHtml(embedTitle) :
         '<div class="fop-wrap fop-nc">' +
         // Back link like order placement's (2026-11-26); Alt+Q (Control+Q
         // on a Mac) follows it.
@@ -8727,7 +8806,7 @@
         field("fop-nc__f2", "Domain", input("domain", er, ' placeholder="example.com" inputmode="url"')) +
         // Prospect (HubSpot only) or Customer (Eclipse, then HubSpot);
         // a new ship-to is always a customer, so no choice there.
-        (lockedBillTo ? "" : field("fop-nc__f6", "Prospect or customer" + req(),
+        (lockedBillTo || pre ? "" : field("fop-nc__f6", "Prospect or customer" + req(),
           '<select class="fop-input' + bad(er, "kind") + '" id="nc-kind" data-f="kind"' + dis + ">" +
           '<option value=""' + (f.kind ? "" : " selected") + ">Select…</option>" +
           '<option value="prospect"' + (f.kind === "prospect" ? " selected" : "") + ">Prospect (HubSpot only, not in Eclipse)</option>" +
@@ -8783,6 +8862,8 @@
         // suggestion fills street, line 2, city, state and zip.
         field("fop-nc__f6", "Street address" + star, '<div class="fop-ac">' +
           input("address", er, ' placeholder="Start typing an address or business name" role="combobox" aria-expanded="false" aria-controls="nc-addr-list"') +
+          // Spinner while Google is searching (2026-12-09, on request).
+          '<span class="fop-spinner fop-ac__spin" id="nc-addr-spin" aria-hidden="true"></span>' +
           '<div class="fop-ac__list" id="nc-addr-list" role="listbox"></div></div>' + errHtml(er, "address")) +
         field("fop-nc__f6", "Address line 2", input("address2", er, ' placeholder="Suite, unit, building"')) +
         field("fop-nc__f2", "City" + star, input("city", er) + errHtml(er, "city")) +
@@ -8813,11 +8894,16 @@
 
     function actionsHtml() {
       var what = lockedBillTo ? "ship-to" : prospect() ? "prospect" : "customer";
-      return (st.error && !st.confirm ? '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" : "") +
+      // In the panel a spacer pushes the Create bar to the bottom edge even
+      // when the form is short (2026-12-09, on request: "pin that to the
+      // bottom no matter what"). Under 360px the button reads just "Create"
+      // (.fop-nc__what hidden, same request).
+      return (embedded ? '<div class="fop-nc__push" aria-hidden="true"></div>' : "") +
+        (st.error && !st.confirm ? '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" : "") +
         '<div class="fop-row fop-row--end fop-nc__actions">' +
         '<span class="fop-nc__need" id="nc-need">' + needHtml() + "</span>" +
         '<button type="button" class="fop-btn" data-action="nc-create"' + (createBlocked() ? " disabled" : "") + ">" +
-        (st.checking ? "Checking address…" : "Create " + what) + "</button></div>";
+        (st.checking ? "Checking address…" : 'Create<span class="fop-nc__what"> ' + what + "</span>") + "</button></div>";
     }
 
     // Full re-render, keeping the focused box and its caret.
@@ -8930,6 +9016,10 @@
         billto_shipto_flag: prospect() ? "" : f.flags.join(";"),
       }).then(function (d) {
         st.checking = false;
+        // The company being created in Eclipse is not its own duplicate.
+        if (pre && pre.hs_id && d && Array.isArray(d.duplicates)) {
+          d.duplicates = d.duplicates.filter(function (x) { return String(x.hs_id) !== String(pre.hs_id); });
+        }
         st.check = d;
         nextStep();
       }).catch(function (err) {
@@ -8972,6 +9062,8 @@
         emails: cleanEmails(), phones: cleanPhones(),
         bill_to_id: shipOnly() ? st.billTo.e_customer_id : "",
         hs_owner_id: user.hs_owner_id || "", e_user_id: user.e_user_id || "",
+        // Create in Eclipse: the existing HubSpot company to link.
+        hs_id: pre && pre.hs_id ? String(pre.hs_id) : "",
       }).then(function (d) {
         // Embedded: the host opens the new customer's panel (2026-12-01, on
         // request: "rather than showing this screen, just open the
@@ -9079,17 +9171,24 @@
       try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) { /* older browsers */ }
       return "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     }
+    function addrBusy(on) {
+      var sp = root.querySelector("#nc-addr-spin");
+      if (sp) sp.classList.toggle("fop-ac__spin--on", !!on);
+    }
     var addrSearch = debounce(function (input) {
       var q = input.value.trim();
-      if (document.activeElement !== input) return;
-      if (q.length < 3) { addrClose(); return; }
+      if (document.activeElement !== input) { addrBusy(false); return; }
+      if (q.length < 3) { addrBusy(false); addrClose(); return; }
       if (!addr.session) addr.session = newSession();
       var seq = ++addr.seq;
       getJson(API.newCustomerAddress, { q: q, session: addr.session }).then(function (d) {
-        if (seq !== addr.seq || document.activeElement !== input) return;
+        if (seq !== addr.seq) return;
+        addrBusy(false);
+        if (document.activeElement !== input) return;
         var items = d.suggestions || [];
         addrShow(input, items, items.length ? "" : "No matching addresses");
       }).catch(function (err) {
+        if (seq === addr.seq) addrBusy(false);
         if (seq === addr.seq && document.activeElement === input) addrShow(input, [], "Address search failed: " + err.message);
       });
     }, 300);
@@ -9109,6 +9208,7 @@
       var list = root.querySelector("#nc-addr-list");
       addr.open = false; addr.items = [];
       if (list) { list.classList.remove("fop-ac__list--open"); list.innerHTML = ""; }
+      addrBusy(false);
       var input = root.querySelector("#nc-address");
       if (input) input.setAttribute("aria-expanded", "false");
     }
@@ -9146,7 +9246,7 @@
       var redraw = !!st.check || st.tried || !!st.error;
       if (key) {
         f[key] = t.value;
-        if (key === "address") addrSearch(t);
+        if (key === "address") { addrBusy(t.value.trim().length >= 3); addrSearch(t); }
       } else if (t.hasAttribute("data-email")) f.emails[+t.getAttribute("data-email")] = t.value;
       else return;
       // Any edit after a check means checking again on Create.
@@ -9169,6 +9269,18 @@
     }
     root.addEventListener("input", onPhoneRowEvent);
     root.addEventListener("change", onPhoneRowEvent);
+    // The Qualified bubble catches up on blur and on any choice, after the
+    // other handlers have stored the value.
+    function syncFlag() {
+      queueMicrotask(function () {
+        flagOn = flagWanted();
+        needShown = stillNeeded();
+        paintLive();
+      });
+    }
+    root.addEventListener("focusout", syncFlag);
+    root.addEventListener("change", syncFlag);
+    root.addEventListener("click", syncFlag);
     root.addEventListener("focusout", function (e) {
       if (!e.target.closest || !e.target.closest(".fop-nc__phones")) return;
       if (cuPhoneLabelBlur(e, f.phones)) return;
@@ -9310,7 +9422,8 @@
       dirty: function () {
         if (st.done) return false;
         if (st.creating) return true;
-        return !!(trim(f.name) || trim(f.domain) || (f.kind && !lockedBillTo) || f.flags.length || trim(f.address) || trim(f.address2) || trim(f.city) ||
+        if (pre) return snapForm() !== openSnap || !!st.billTo;
+        return !!(trim(f.name) || trim(f.domain) || (f.kind && !lockedBillTo && f.kind !== (opts.kind || "")) || f.flags.length || trim(f.address) || trim(f.address2) || trim(f.city) ||
           f.state || trim(f.zip) || f.propane || f.industry || trim(f.description) || st.billTo ||
           f.emails.some(trim) || f.phones.some(function (p) { return trim(p.number) || trim(p.label); }));
       },
@@ -9554,9 +9667,9 @@
     return '<select class="fop-input fcu-owner" data-cell="owner" aria-label="Owner"><option value="">' + esc(blankLabel || "Pick an owner") + "</option></select>";
   }
   // My / All toggle and owner picker in one wrapper (2026-12-02, on request:
-  // "Mine|All|Pick v" on phones). Desktop: .fcu-who is display: contents,
+  // "Mine|All|Pick v" on phones, "Pick owner" since 2026-12-09). Desktop: .fcu-who is display: contents,
   // so the layout is as before. Phones: one segmented control, the picker
-  // its third part, labelled "Pick" until an owner is picked (cuPickLabel()).
+  // its third part, labelled "Pick owner" until an owner is picked (cuPickLabel()).
   // Customers and Project Harvest.
   var CU_NARROW = window.matchMedia ? window.matchMedia("(max-width: 767px)") : null;
   function cuWhoHtml() {
@@ -9566,7 +9679,7 @@
       cuOwnerSelectHtml() + "</div>";
   }
   function cuPickLabel(sel, blankLabel) {
-    return !blankLabel && CU_NARROW && CU_NARROW.matches && sel.closest(".fcu-who") ? "Pick" : (blankLabel || "Pick an owner");
+    return !blankLabel && CU_NARROW && CU_NARROW.matches && sel.closest(".fcu-who") ? "Pick owner" : (blankLabel || "Pick an owner");
   }
   // Crossing the phone width relabels the blank option in place.
   if (CU_NARROW && CU_NARROW.addEventListener) {
@@ -10192,13 +10305,18 @@
       industry: { label: "Industry" },
       ph_type: { label: "Project Harvest customer type" },
       description: { label: "Description" },
+      // Only on the Prospecting page (hooks.prospectingStage), above Owner
+      // (2026-12-09, on request). HubSpot's option values are the labels.
+      prospecting_stage: { label: "Prospecting stage" },
     };
+    function stageOpts() { return PR_STAGES.map(function (x) { return { value: x.label, label: x.label }; }); }
     var edit = null;   // { key, r, draft, saving, error, rowErr }
     function editViewHtml(key, r) {
       if (key === "phones") return cuPhonesHtml(cuParsePhones(r.all_phones));
       if (key === "emails") return cuEmailsHtml(cuParseEmails(r.email));
       if (key === "industry") return cell(r.industry ? cuOptionLabel(cuIndustries, r.industry) : "");
       if (key === "ph_type") return cell(r.ph_type ? cuOptionLabel(CU_PH_TYPES, r.ph_type) : "");
+      if (key === "prospecting_stage") return cell(r.prospecting_stage || "");
       return r.description ? '<span class="fcu-prop__notes">' + esc(r.description) + "</span>" : cell("");
     }
     function editPropHtml(key, r) {
@@ -10248,6 +10366,14 @@
         // that already has it still shows it as its current value.
         body = '<select class="fop-input" data-ed="value"' + dis + ">" +
           selectOpts(CU_PH_TYPES.filter(function (o) { return o.value !== "new_customer" || edit.r.ph_type === "new_customer"; }), edit.draft, "None") + "</select>";
+      } else if (k === "prospecting_stage") {
+        // No "None" (2026-12-09, on request): a stage can be changed, not
+        // cleared. A company with no stage yet starts on a placeholder.
+        body = '<select class="fop-input" data-ed="value"' + dis + ">" +
+          (edit.draft ? "" : '<option value="" disabled selected>Pick a stage</option>') +
+          stageOpts().map(function (o) {
+            return '<option value="' + esc(o.value) + '"' + (o.value === edit.draft ? " selected" : "") + ">" + esc(o.label) + "</option>";
+          }).join("") + "</select>";
       } else if (k === "emails") {
         body = cuEmailRowsHtml(edit.draft, edit.rowErr, dis);
       } else {
@@ -10320,7 +10446,7 @@
         ? cuParsePhones(r.all_phones).map(function (p) { return { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0 }; })
         : key === "emails"
         ? cuParseEmails(r.email).map(function (x) { return { address: x.address, label: x.label, custom: !!x.label && CU_EMAIL_LABELS.indexOf(x.label) < 0 }; })
-        : key === "ph_type" ? r.ph_type || "" : key === "industry" ? r.industry || "" : r.description || "";
+        : key === "ph_type" ? r.ph_type || "" : key === "prospecting_stage" ? r.prospecting_stage || "" : key === "industry" ? r.industry || "" : r.description || "";
       if (key === "phones" && !draft.length) draft.push(cuNewPhoneRow());
       if (key === "emails" && !draft.length) draft.push(cuNewEmailRow());
       edit = { key: key, r: r, draft: draft, saving: false, error: "", rowErr: {} };
@@ -10348,7 +10474,7 @@
     // (2026-11-27, on request). dropdown.js draws it; without that file the
     // select just stays focused.
     function openEditList(key) {
-      if (key !== "industry" && key !== "ph_type") return;
+      if (key !== "industry" && key !== "ph_type" && key !== "prospecting_stage") return;
       var s = panel.querySelector('[data-edit="' + key + '"] select[data-ed="value"]');
       if (s && !s.disabled && window.FbDropdown) window.FbDropdown.open(s);
     }
@@ -10394,7 +10520,7 @@
       paintEdit(e.key);
       postJson(CU_UPDATE_API, { hs_id: e.r.hs_id, properties: props }).then(function (d) {
         var c = (d && d.customer) || {};
-        ["description", "industry", "ph_type", "all_phones", "email"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
+        ["description", "industry", "ph_type", "all_phones", "email", "prospecting_stage"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
         if (edit === e) edit = null;
         if (kit.selected === e.r) paintEdit(e.key);
         if (hooks.saved) hooks.saved(e.r);
@@ -12169,6 +12295,13 @@
         // Ctrl / middle click still opens the full page in a new tab.
         (hasId
           ? '<a class="fop-btn" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs(opBase() + "", { e_customer_id: r.e_customer_id })) + '">' + lucideIcon("clipboardList") + "Orders</a>"
+          // No Eclipse id: Create in Eclipse (2026-12-09, on request), the
+          // New customer form filled from this company. A host without that
+          // form (Contacts, Sales Blitz, the contact sidebar) links to the
+          // Customers page, which opens it (?create_in_eclipse=1).
+          : r.hs_id
+          ? '<a class="fop-btn" data-action="create-in-eclipse" title="Create this company in Eclipse"' + (hooks.createInEclipse ? "" : ' target="_blank" rel="noopener"') +
+            ' href="' + esc(withActAs(opBase() + "customers/", { hs_customer_id: r.hs_id, create_in_eclipse: "1" })) + '">' + lucideIcon("plus") + "Create in Eclipse</a>"
           : '<button type="button" class="fop-btn" disabled title="This customer has no Eclipse id yet">' + lucideIcon("clipboardList") + "Orders</button>") +
         // New ship-to (2026-11-26, on request: "move the new shipto button to
         // below the orders button. only on billtos"; it left the framed
@@ -12186,6 +12319,7 @@
         '<div class="fcu-panel__body">' +
         // Order (2026-11-26, on request): the name is only in the header;
         // Bill to / Ship-tos sit last, above the links.
+        (hooks.prospectingStage && r.hs_id ? editPropHtml("prospecting_stage", r) : "") +
         propHtml("Owner", r.owner_name || (r.owner_id ? "Owner " + r.owner_id : "")) +
         // Copy and Open in Google Maps (2026-12-02, on request): Maps top
         // right of the label line like the editable properties' pencil,
@@ -12561,7 +12695,13 @@
       }
       if (onEditClick(e)) return;
       if ((b = t.closest('[data-action^="mail-"]'))) { onMailClick(b); return; }
-      if (t.closest('[data-action="orders"]')) {
+      if (t.closest('[data-action="create-in-eclipse"]')) {
+        // The host's New customer form, filled from this company (hosts
+        // without that form: the link opens it on the Customers page).
+        if (!hooks.createInEclipse || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        if (kit.selected) hooks.createInEclipse(kit.selected);
+      } else if (t.closest('[data-action="orders"]')) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
         e.preventDefault();
         // Orders again while this customer's orders are open: close them.
@@ -12725,6 +12865,7 @@
     // form also shows in that panel (openCreate()).
     var kit = cuPanelKit(root, user, withActAs, {
       indexOf: function (r) { return st.rows.indexOf(r); },
+      createInEclipse: function (r) { openCreate(r); },
       reset: function () { var was = !!ncForm; ncForm = null; return was; },
       busy: function () { return !!(ncForm && ncForm.dirty()); },
       leave: function () { return leaveCreate(); },
@@ -12947,7 +13088,9 @@
       if (!ncForm || !ncForm.dirty()) return true;
       return window.confirm("Discard this new customer? What you typed is not saved.");
     }
-    function openCreate() {
+    // prefill: a HubSpot company to create in Eclipse (the panel's Create in
+    // Eclipse, 2026-12-09); none for a plain new record.
+    function openCreate(prefill) {
       if (ncForm) { var f0 = panel.querySelector("#nc-name"); if (f0) f0.focus(); return; }
       kit.closeOrders();
       kit.selected = null;
@@ -12960,6 +13103,7 @@
       kit.syncUrl();
       var form = ncForm = initNewCustomer(panel.firstChild, user, {
         embedded: true,
+        prefill: prefill || null,
         onClose: function () { if (leaveCreate()) kit.closePanel(true); },
         // The list is reloaded once now (the new record may not show yet),
         // and the new customer's panel opens in place of the done view
@@ -13028,7 +13172,18 @@
     }
     // ?hs_customer_id= (+ orders, e_sorder_id): reopen what was open
     // (cuPanelKit's restore()).
-    if (!/^\d+$/.test(openId) && !params.get("create")) kit.restore(params);
+    // ?hs_customer_id=&create_in_eclipse=1 (2026-12-09): the panel's Create
+    // in Eclipse from a page without the New customer form; opens the form
+    // filled from that company (its panel if it already has an Eclipse id).
+    var eclipseFor = params.get("create_in_eclipse") === "1" ? String(params.get("hs_customer_id") || "") : "";
+    if (/^\d+$/.test(eclipseFor)) {
+      setUrlParam("create_in_eclipse", null);
+      getJson(CUSTOMERS_API, { hs_id: eclipseFor, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
+        var c = (d.customers || []).filter(function (x) { return String(x.hs_id) === eclipseFor; })[0];
+        if (!c || !panel.hidden) return;
+        if (c.e_customer_id) kit.openPanel(c); else openCreate(c);
+      }).catch(function () { /* the table still loads */ });
+    } else if (!/^\d+$/.test(openId) && !params.get("create")) kit.restore(params);
   }
 
   // ── Contacts (2026-12-07) ────────────────────────────────────────────────
@@ -13990,10 +14145,10 @@
       { key: "ly_full", label: "Last year full", kind: "money", tip: "Revenue for all of last year." + RP_REV },
       { key: "ly_ytd", label: "Last year YTD", kind: "money", tip: "Last year's revenue, Jan 1 to today's date last year." + RP_REV },
       { key: "ty_ytd", label: "Rev TY YTD", kind: "money", tip: "Revenue this year, Jan 1 to today." + RP_REV },
-      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var", tip: "Rev TY YTD minus Last year YTD. Red means behind last year." },
+      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var", tip: "Revenue this year minus Last year YTD. Red means behind last year." },
       { key: "target_total", label: "Target TY total", kind: "money", tip: "This year's target: Last year full x 1.1." },
       { key: "target_ytd", label: "Target YTD total", kind: "money", tip: "The target to date: Target TY total x days since Jan 1 / 365." },
-      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var", tip: "Rev TY YTD minus Target YTD total. Red means behind target." },
+      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var", tip: "Revenue this year minus Target YTD total. Red means behind target." },
       { key: "ph_notes", label: "PH company notes - general", kind: "notes", tip: "Project Harvest general notes on the HubSpot company." },
     ]),
     equipment: rpProspectCols("equipment", "Equip"),
@@ -14013,10 +14168,10 @@
       { key: "ty_ytd", label: "Rev TY YTD", kind: "money", tip: "Revenue this year, Jan 1 to today." + RP_REV },
       { key: "ty_ytd_cogs", label: "COGS TY YTD", kind: "money", tip: "Cost of goods sold (Eclipse COGS x quantity) for this year, Jan 1 to today." + RP_REV },
       { key: "gm_ty_ytd", label: "Gross margin TY YTD", kind: "pct", tip: "Gross margin for this year, Jan 1 to today: (revenue minus COGS) / revenue." },
-      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var", tip: "Rev TY YTD minus Last year YTD. Red means behind last year." },
+      { key: "variance_ly", label: "Variance YTD vs LY YTD", kind: "var", tip: "Revenue this year minus Last year YTD. Red means behind last year." },
       { key: "target_total", label: "Target TY total", kind: "money", tip: "This year's target: Last year full x 1.1." },
       { key: "target_ytd", label: "Target YTD total", kind: "money", tip: "The target to date: Target TY total x days since Jan 1 / 365." },
-      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var", tip: "Rev TY YTD minus Target YTD total. Red means behind target." },
+      { key: "variance_target", label: "Variance YTD vs target YTD", kind: "var", tip: "Revenue this year minus Target YTD total. Red means behind target." },
       { key: "ph_notes", label: "PH company notes - general", kind: "notes", tip: "Project Harvest general notes on the HubSpot company." },
     ]),
   };
@@ -14053,7 +14208,10 @@
   // Column header tooltips (Reports and Executive Dash): any <th data-tip>
   // inside el. One fixed box on <body>, so a scrolling frame does not clip
   // it; shows at once (no title delay), just above the hovered header.
-  function headerTips(el) {
+  // sel: which elements carry a tip (default th[data-tip]; Prospecting's
+  // stage buttons pass "button[data-tip]").
+  function headerTips(el, sel) {
+    sel = sel || "th[data-tip]";
     var tip = document.createElement("div");
     tip.className = "frp-tip";
     tip.setAttribute("role", "tooltip");
@@ -14068,7 +14226,7 @@
       tip.style.left = left + "px";
       tip.style.top = Math.max(4, r.top - h - 6) + "px";
     }
-    function thOf(e) { return e.target.closest && e.target.closest("th[data-tip]"); }
+    function thOf(e) { return e.target.closest && e.target.closest(sel); }
     el.addEventListener("mouseover", function (e) { var th = thOf(e); if (th) showTip(th); else hideTip(); });
     el.addEventListener("mouseleave", hideTip);
     // Capture, so a scroll in any frame inside el hides it (scroll does not bubble).
@@ -14202,6 +14360,7 @@
         return -1;
       },
       // The Add customer form, same hooks as the Customers page.
+      createInEclipse: function (r) { openCreate(r); },
       reset: function () { var was = !!ncForm; ncForm = null; return was; },
       busy: function () { return !!(ncForm && ncForm.dirty()); },
       leave: function () { return leaveCreate(); },
@@ -14221,7 +14380,9 @@
       if (!ncForm || !ncForm.dirty()) return true;
       return window.confirm("Discard this new customer? What you typed is not saved.");
     }
-    function openCreate() {
+    // prefill: a HubSpot company to create in Eclipse (the panel's Create in
+    // Eclipse, 2026-12-09); none for a plain new record.
+    function openCreate(prefill) {
       if (ncForm) { var f0 = panel.querySelector("#nc-name"); if (f0) f0.focus(); return; }
       kit.closeOrders();
       kit.selected = null;
@@ -14234,6 +14395,7 @@
       kit.syncUrl();
       var form = ncForm = initNewCustomer(panel.firstChild, user, {
         embedded: true,
+        prefill: prefill || null,
         onClose: function () { if (leaveCreate()) kit.closePanel(true); },
         // The new customer's panel opens in place of the done view, looked
         // up by hs_id, else the Eclipse id, up to 6 tries 2 s apart (HubSpot
@@ -14679,6 +14841,509 @@
     cuBindPhone(root, render);
     load();
     // ?hs_customer_id= (+ orders, e_sorder_id): a refresh reopens the panel.
+    kit.restore(params);
+  }
+
+  // ── Prospecting (2026-12-09) ─────────────────────────────────────────────
+  // prospecting/index.html (<main data-page="prospecting" data-base="../order-placement/">).
+  // Works like Project Harvest (on request: "a new page that will function a
+  // lot like project harvest"): one tab per value of the HubSpot company
+  // property "Prospecting Stage" (prospecting_stage), read from the warehouse
+  // copy hs_customers through e-order-placement/prospecting (flow
+  // n8n-flows/prospecting.json). Every row of one stage loads at once (at
+  // most 2,000, newest first), so the filter box and the column sorting work
+  // on the page. A row opens the company in the right panel, as on Harvest.
+  var PROSPECTING_API = N8N + "e-order-placement/prospecting";
+  var PR_START = "new";
+  // Stage tabs, in the user's order. desc: the line above the table.
+  var PR_STAGES = [
+    { key: "new", label: "New", short: "New", desc: "Never contacted." },
+    { key: "attempting", label: "Attempting", short: "Attempt", desc: "At least 1 email sent or 1 call made. Set by hand, or automatically by an email." },
+    { key: "connected", label: "Connected", short: "Connect", desc: "At least 1 email reply or 1 successful call. Set by hand, or automatically by an email." },
+    { key: "nurture", label: "Nurture", short: "Nurture", desc: "Set by hand, for automated outreach. Not in use yet." },
+    // "Prospect" became "Qualified" in HubSpot (2026-12-09, on request).
+    { key: "qualified", label: "Qualified", short: "Qualified", desc: "Has a phone, email and address, but no purchases." },
+    { key: "customer", label: "Customer", short: "Customer", desc: "At least 1 purchase." },
+    { key: "disqualified", label: "Disqualified", short: "DQ", desc: "Set by hand: not interested." },
+  ];
+  // Columns (on request: Prospect, City, emails, phones, Create Date), plus
+  // Owner on All owners only, as on Harvest. Header tooltips as on Harvest.
+  var PR_COLUMNS = [
+    { key: "name", label: "Prospect", kind: "text", tip: "Company name from HubSpot (on Qualified and Customer, with its Eclipse ID, AG / LP and Bill-to / Ship-to pills). Click a row to open the company." },
+    { key: "owner_name", label: "Owner", kind: "text", tip: "The company's HubSpot owner." },
+    { key: "place", label: "City", kind: "text", tip: "City and state from HubSpot." },
+    { key: "emails", label: "Emails", kind: "list", tip: "Email addresses of the contacts linked to this company in HubSpot (copied every 15 minutes)." },
+    { key: "phones", label: "Phones", kind: "list", tip: "The company's phone from HubSpot, then the phones of its linked contacts." },
+    { key: "hs_created_at", label: "Create date", kind: "date", tip: "The date the company was created in HubSpot." },
+  ];
+  // On every tab but Prospect and Customer, the three pills get their own
+  // columns to the right of Create date, still as pills (on request,
+  // 2026-12-09: "for tabs new through nurture & disqualified, the eclipse id,
+  // ag/lp, and bill ship should be columns to the right of create date").
+  var PR_PILL_STAGES = { qualified: true, customer: true };
+  var PR_PILL_COLUMNS = [
+    { key: "e_customer_id", label: "Eclipse ID", kind: "pill", tip: "The company's Eclipse customer ID, if it has one." },
+    { key: "kind", label: "AG / LP", kind: "pill", tip: "AG or LP, from the company name in HubSpot." },
+    { key: "billto_shipto_flag", label: "Bill / Ship", kind: "pill", tip: "Bill-to, ship-to, or both, from HubSpot." },
+  ];
+  function prPillHtml(r, key) {
+    var h = key === "e_customer_id" ? cuIdPill(r.e_customer_id) : key === "kind" ? cuKindPill(cuKind(r.name)) : cuFlagPills(r.billto_shipto_flag);
+    return h || '<span class="fcu-empty">--</span>';
+  }
+  function prValue(r, key) {
+    if (key === "name") return cuShortName(r.name);
+    if (key === "kind") return cuKind(r.name);
+    if (key === "place") return [r.city, r.state].filter(Boolean).join(", ");
+    if (key === "emails" || key === "phones") return (r[key] || []).join(", ");
+    return r[key];
+  }
+  // Emails and phones: the first one as plain text (not a link, on request:
+  // "should not be clickable"), then "+N more" beneath it.
+  function prListHtml(list) {
+    list = list || [];
+    if (!list.length) return '<span class="fcu-empty">--</span>';
+    return '<span class="fpr-item">' + esc(list[0]) + "</span>" +
+      (list.length > 1 ? '<span class="fpr-more">+' + (list.length - 1) + " more</span>" : "");
+  }
+
+  function initProspecting(root, user) {
+    initHeader(root, user, "prospecting");
+    var params = readParams();
+    var actAs = params.get("e_user_id") || "";
+    function withActAs(path, q) {
+      var p = new URLSearchParams(q || {});
+      if (actAs) p.set("e_user_id", actAs);
+      var s = p.toString();
+      return path + (s ? "?" + s : "");
+    }
+    var startStage = params.get("stage");
+    if (startStage === "prospect") startStage = "qualified"; // old links
+    if (!PR_STAGES.some(function (x) { return x.key === startStage; })) startStage = PR_START;
+    var st = {
+      stage: startStage,
+      owner: params.get("owner") === "all" ? "all" : "mine",
+      ownerId: params.get("owner_id") || "", owners: [],
+      q: String(params.get("q") || "").trim(), sort: "hs_created_at", dir: "desc",
+      rows: [], total: null, counts: {}, metrics: {}, warnings: [],
+      loading: false, error: "", req: 0,
+    };
+
+    root.innerHTML =
+      '<div class="fcu fcu--full">' +
+      '<header class="fcu-head">' +
+      // The count next to the title was taken out and then put back (both on
+      // request, 2026-12-09): the number of companies on the picked stage.
+      '<div class="fcu-title">' + lucideIcon("cowboyHat") + '<h1>Prospecting</h1><span class="fcu-count" data-cell="count"></span></div>' +
+      // Add prospect, top right (2026-12-09, on request): Harvest's Add
+      // customer form in the right panel, headed "New prospect" and starting
+      // on Prospect. Still a link: Cmd / Ctrl / middle click opens the full
+      // New customer page in a new tab.
+      '<div class="frp-head-end">' +
+      '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs(opBase() + "new-customer/")) + '" title="Add prospect" aria-label="Add prospect">' + lucideIcon("plus") + '<span class="fcu-create__lbl">Add prospect</span></a></div>' +
+      "</header>" +
+      '<div class="frp-totals fpr-totals" data-cell="totals"></div>' +
+      '<div class="fcu-toolbar frp-bar">' +
+      '<div class="fcu-toggle frp-reports" role="group" aria-label="Prospecting stage">' +
+      // data-tip: the stage's description on hover (on request).
+      PR_STAGES.map(function (x) { return '<button type="button" data-stage="' + x.key + '" aria-label="' + esc(x.label) + '" data-tip="' + esc(x.desc) + '">' +
+        '<span class="frp-reports__full">' + esc(x.label) + '</span><span class="frp-reports__short">' + esc(x.short) + "</span>" +
+        '<span class="fpr-n" data-count="' + x.key + '"></span></button>'; }).join("") +
+      "</div></div>" +
+      '<div class="fcu-toolbar">' +
+      '<label class="fcu-search">' + lucideIcon("search") +
+      '<input type="search" id="fpr-q" placeholder="Filter prospects" aria-label="Filter prospects" autocomplete="off">' +
+      '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
+      cuSortBtnHtml() +
+      cuWhoHtml() +
+      "</div>" +
+      '<p class="frp-desc" data-cell="desc"></p>' +
+      '<div class="fcu-warn" data-cell="warn" hidden></div>' +
+      '<div class="fcu-frame" data-cell="frame"></div>' +
+      "</div>";
+
+    var qBox = root.querySelector("#fpr-q");
+    var clearBtn = root.querySelector('[data-action="clear"]');
+    var frame = root.querySelector('[data-cell="frame"]');
+    headerTips(root.querySelector(".frp-reports"), "button[data-tip]");
+    qBox.value = st.q;
+    clearBtn.hidden = !st.q;
+    var shown = [];
+    // The Customers page's right panel (cuPanelKit()), as on Harvest.
+    var kit = cuPanelKit(root, user, withActAs, {
+      indexOf: function (r) {
+        for (var i = 0; i < shown.length; i++) {
+          if (shown[i] === r || (r.hs_id && String(shown[i].hs_id) === String(r.hs_id))) return i;
+        }
+        return -1;
+      },
+      // Editable Prospecting stage above Owner (2026-12-09, on request). A save
+      // also writes the warehouse copy (customer-update flow), so the list is
+      // reloaded and the company moves to its new tab.
+      prospectingStage: true,
+      // A new stage switches to its tab (2026-12-09, on request), so the
+      // company stays in view; the panel stays open.
+      saved: function (r) {
+        var to = PR_STAGES.filter(function (x) { return x.label === (r && r.prospecting_stage); })[0];
+        if (to && to.key !== st.stage) {
+          st.stage = to.key;
+          setUrlParam("stage", to.key === PR_START ? null : to.key);
+        }
+        load();
+      },
+      // The Add prospect form, same hooks as Harvest's Add customer.
+      createInEclipse: function (r) { openCreate(r); },
+      reset: function () { var was = !!ncForm; ncForm = null; return was; },
+      busy: function () { return !!(ncForm && ncForm.dirty()); },
+      leave: function () { return leaveCreate(); },
+      closed: function (wasCreate, fromForm) {
+        if (!wasCreate && !fromForm) return false;
+        var cb = root.querySelector('[data-action="create"]');
+        if (cb) cb.focus({ preventScroll: true });
+        return true;
+      },
+    });
+    var panel = kit.panel;
+
+    // ── Add prospect in the panel (Harvest's openCreate()) ──
+    var ncForm = null;
+    function leaveCreate() {
+      if (!ncForm || !ncForm.dirty()) return true;
+      return window.confirm("Discard this new prospect? What you typed is not saved.");
+    }
+    // prefill: a HubSpot company to create in Eclipse (the panel's Create in
+    // Eclipse, 2026-12-09); none for a plain new record.
+    function openCreate(prefill) {
+      if (ncForm) { var f0 = panel.querySelector("#nc-name"); if (f0) f0.focus(); return; }
+      kit.closeOrders();
+      kit.selected = null;
+      root.querySelectorAll(".fcu-picked").forEach(function (el) { el.classList.remove("fcu-picked"); });
+      panel.innerHTML = '<div class="fcu-nc"></div>';
+      panel.classList.add("fcu-panel--wide");
+      panel.hidden = false;
+      document.body.classList.add("fcu-panel-open", "fcu-panel-wide");
+      kit.navPush("panel");
+      kit.syncUrl();
+      var form = ncForm = initNewCustomer(panel.firstChild, user, {
+        embedded: true,
+        // Create in Eclipse: the New customer form, filled from the company.
+        prefill: prefill || null,
+        // Prospect or customer starts on Select… (2026-12-09, on request).
+        title: prefill ? "New customer" : "New prospect",
+        onClose: function () { if (leaveCreate()) kit.closePanel(true); },
+        // The new company's panel opens in place of the done view (looked up
+        // by hs_id, else the Eclipse id, up to 6 tries 2 s apart). The list
+        // comes from the warehouse, so it shows there after the next sync.
+        onCreated: function (d, showDone) {
+          var hsId = d.hs_id ? String(d.hs_id) : "";
+          var eId = d.e_customer_id ? String(d.e_customer_id) : "";
+          if (!hsId && !eId) { showDone(); return; }
+          var q = hsId ? { hs_id: hsId } : { q: "." + eId };
+          var tries = 0;
+          (function lookUp() {
+            tries++;
+            getJson(CUSTOMERS_API, Object.assign({ owner: "all", e_user_id: user.e_user_id || "" }, q), LOAD_TIMEOUT_MS).then(function (res) {
+              if (ncForm !== form) return;
+              var c = (res.customers || []).filter(function (x) {
+                return hsId ? String(x.hs_id) === hsId : String(x.e_customer_id) === eId;
+              })[0];
+              if (c) { kit.openPanel(c); return; }
+              if (tries < 6) { setTimeout(lookUp, 2000); return; }
+              showDone();
+            }).catch(function () { if (ncForm === form) showDone(); });
+          })();
+        },
+      });
+    }
+    function openCustomer(r) {
+      kit.openPending(r);
+      getJson(CUSTOMERS_API, { hs_id: r.hs_id, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (!kit.isPending(r)) return;
+        var c = (d.customers || []).filter(function (x) { return String(x.hs_id) === String(r.hs_id); })[0];
+        if (c) kit.openPanel(c);
+        else kit.failPending(r, "This company was not found in HubSpot.");
+      }).catch(function (err) {
+        kit.failPending(r, (err && err.message) || "Could not load the company.");
+      });
+    }
+
+    function showOwner() { return st.owner === "all" && !st.ownerId; }
+    function pillsInName() { return !!PR_PILL_STAGES[st.stage]; }
+    function shownCols() {
+      var list = showOwner() ? PR_COLUMNS : PR_COLUMNS.filter(function (c) { return c.key !== "owner_name"; });
+      // "Customer" instead of "Prospect" on the Customer tab (2026-12-09, on request).
+      if (st.stage === "customer") list = list.map(function (c) { return c.key === "name" ? Object.assign({}, c, { label: "Customer" }) : c; });
+      return pillsInName() ? list : list.concat(PR_PILL_COLUMNS);
+    }
+    function fixSort() {
+      if (shownCols().some(function (c) { return c.key === st.sort; })) return;
+      st.sort = "hs_created_at";
+      st.dir = "desc";
+    }
+    // On phones the stage strip scrolls sideways; keep the picked stage in
+    // view (a ?stage= link to Customer opened with it hidden). Done again once
+    // the counts are in, since they widen the buttons.
+    var shownStage = "";
+    function paintToggles() {
+      var picked = null;
+      root.querySelectorAll("[data-stage]").forEach(function (b) {
+        var on = b.getAttribute("data-stage") === st.stage;
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        if (on) picked = b;
+      });
+      root.querySelectorAll("[data-count]").forEach(function (el) {
+        var n = rpNum(st.counts[el.getAttribute("data-count")]);
+        el.textContent = n == null ? "" : n.toLocaleString("en-US");
+      });
+      var key = st.stage + (Object.keys(st.counts).length ? "+" : "");
+      if (picked && shownStage !== key) {
+        shownStage = key;
+        var strip = picked.parentNode;
+        if (strip.scrollWidth > strip.clientWidth) {
+          var left = picked.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+          strip.scrollLeft = Math.max(0, left - (strip.clientWidth - picked.offsetWidth) / 2);
+        }
+      }
+      root.querySelectorAll("[data-owner]").forEach(function (b) {
+        b.setAttribute("aria-pressed", !st.ownerId && b.getAttribute("data-owner") === st.owner ? "true" : "false");
+      });
+      cuPaintOwners(root, st.owners, st.ownerId);
+    }
+    root.querySelector('[data-cell="owner"]').addEventListener("change", function (e) {
+      var v = e.target.value;
+      if (v === st.ownerId) return;
+      st.ownerId = v;
+      setUrlParam("owner_id", v || null);
+      load();
+    });
+
+    function visibleRows() {
+      var q = st.q.toLowerCase();
+      var list = !q ? st.rows.slice() : st.rows.filter(function (r) {
+        return [r.name, r.e_customer_id, r.city, r.state, r.owner_name, (r.emails || []).join(" "), (r.phones || []).join(" ")].some(function (v) {
+          return String(v || "").toLowerCase().indexOf(q) !== -1;
+        });
+      });
+      // Dates are ISO strings, so text order is date order.
+      var dir = st.dir === "asc" ? 1 : -1;
+      list.sort(function (a, b) {
+        var va = String(prValue(a, st.sort) || ""), vb = String(prValue(b, st.sort) || "");
+        if (!va && vb) return 1;
+        if (va && !vb) return -1;
+        return va.localeCompare(vb) * dir;
+      });
+      return list;
+    }
+    function headHtml(cols) {
+      return "<tr>" + cols.map(function (c) {
+        var on = st.sort === c.key;
+        var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
+        return '<th class="' + (c.key === "name" ? "fcu-lead" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '" data-tip="' + esc(c.tip) + '">' +
+          '<button type="button" class="fcu-sort" data-sort="' + c.key + '" aria-description="' + esc(c.tip) + '">' + esc(c.label) + icon + "</button></th>";
+      }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
+    }
+    headerTips(frame);
+    function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
+    function cellHtml(r, c) {
+      if (c.kind === "list") return '<td class="fpr-list">' + prListHtml(r[c.key]) + "</td>";
+      if (c.kind === "pill") return '<td class="fpr-pill">' + prPillHtml(r, c.key) + "</td>";
+      var v = prValue(r, c.key);
+      if (c.kind === "date") return "<td>" + (v ? esc(cuDate(v)) : '<span class="fcu-empty">--</span>') + "</td>";
+      return "<td>" + (v ? esc(v) : '<span class="fcu-empty">--</span>') + "</td>";
+    }
+    function rowHtml(cols, r, i) {
+      return '<tr data-row="' + i + '"' + (isPicked(r) ? ' class="fcu-picked"' : "") + ">" +
+        '<td class="fcu-lead"><div class="fcu-namecell' + (pillsInName() ? "" : " fpr-namecell--bare") + '">' +
+        (pillsInName() ?
+          '<span class="fcu-slot fcu-slot--id">' + cuIdPill(r.e_customer_id) + "</span>" +
+          '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" +
+          '<span class="fcu-slot fcu-slot--flag">' + cuFlagPills(r.billto_shipto_flag) + "</span>" : "") +
+        '<button type="button" class="fcu-name" data-open="' + i + '" title="' + esc(r.name) + '"><span class="fcu-name__t">' + esc(cuShortName(r.name) || "--") + "</span></button></div></td>" +
+        cols.slice(1).map(function (c) { return cellHtml(r, c); }).join("") +
+        '<td class="fcu-fill" aria-hidden="true"></td></tr>';
+    }
+    function cardItem(r, i) {
+      var fields = [{ label: "City", text: prValue(r, "place") }, { label: "Email", text: (r.emails || [])[0] || "" },
+        { label: "Phone", text: (r.phones || [])[0] || "" }, { label: "Created", text: r.hs_created_at ? cuDate(r.hs_created_at) : "" }];
+      if (showOwner()) fields.push({ label: "Owner", text: r.owner_name });
+      return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name),
+        pills: cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag), fields: fields };
+    }
+
+    // 100 rows at a time, more as the spinner scrolls into view (as on Harvest).
+    var PR_PAGE = 100;
+    st.limit = PR_PAGE;
+    var pageSig = "";
+    var moreObs = window.IntersectionObserver ? new IntersectionObserver(function (entries) {
+      if (!entries.some(function (en) { return en.isIntersecting; })) return;
+      st.limit += PR_PAGE;
+      render();
+    }, { rootMargin: "600px 0px" }) : null;
+
+    function render() {
+      var meta = PR_STAGES.filter(function (x) { return x.key === st.stage; })[0];
+      fixSort();
+      var sig = [st.stage, st.owner, st.ownerId, st.q, st.sort, st.dir, st.rows.length].join("|");
+      if (sig !== pageSig) { pageSig = sig; st.limit = PR_PAGE; }
+      var cols = shownCols();
+      cuPaintSortMenu(root, cols.filter(function (c) { return c.kind !== "list"; }).map(function (c) { return { sort: c.key, label: c.label, kind: c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
+      paintToggles();
+      root.querySelector('[data-cell="desc"]').textContent = meta.desc;
+      var total = rpNum(st.total);
+      root.querySelector('[data-cell="count"]').textContent = total == null ? "" : total.toLocaleString("en-US") + (total === 1 ? " prospect" : " prospects");
+      // Prospects created (on request): last month, this month, this year.
+      // Companies in stage Prospect or Customer only (user, 2026-12-09: "the
+      // counts at the top should be specifically for customers in stage
+      // prospect or customer"; the flow counts them), on every tab.
+      var m = st.metrics || {};
+      var tiles = [["Created last month", m.last_month], ["Created this month", m.this_month], ["Created this year", m.this_year]];
+      var tileTip = "Companies in stage Qualified or Customer, by the date they were created in HubSpot.";
+      root.querySelector('[data-cell="totals"]').innerHTML = rpNum(m.this_year) == null ? "" : tiles.map(function (t) {
+        var n = rpNum(t[1]);
+        return '<div class="frp-tile" title="' + esc(tileTip) + '"><span class="frp-tile__l">' + esc(t[0]) + '</span><span class="frp-tile__v">' + esc(n == null ? "--" : n.toLocaleString("en-US")) + "</span></div>";
+      }).join("");
+      var warn = root.querySelector('[data-cell="warn"]');
+      warn.hidden = !st.warnings.length;
+      warn.textContent = st.warnings.join(" ");
+      shown = visibleRows();
+      var page = moreObs ? shown.slice(0, st.limit) : shown;
+      var html = "";
+      if (page.length) {
+        html = cuIsPhone() ? cuCardsHtml(page.map(cardItem))
+          : '<table class="fcu-grid"><thead>' + headHtml(cols) + "</thead><tbody>" + page.map(function (r, i) { return rowHtml(cols, r, i); }).join("") + "</tbody></table>";
+      }
+      if (page.length < shown.length) html += '<div class="frp-more" data-cell="more"><div class="fop-spinner"></div></div>';
+      if (st.error) {
+        html += '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="retry">Retry</button></div>';
+      } else if (st.loading && !st.rows.length) {
+        html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading ' + esc(meta.label) + "…</div></div>";
+      } else if (!shown.length) {
+        html += '<div class="fcu-empty-state"><strong>' +
+          (st.q ? "No prospects match “" + esc(st.q) + "”" : st.ownerId ? "No " + esc(meta.label) + " prospects for this owner" : st.owner === "mine" ? "None of your companies are in " + esc(meta.label) : "No companies are in " + esc(meta.label)) +
+          "</strong>" + (st.q || st.ownerId ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
+      }
+      frame.innerHTML = html;
+      if (moreObs) {
+        moreObs.disconnect();
+        var more = frame.querySelector('[data-cell="more"]');
+        if (more) moreObs.observe(more);
+      }
+    }
+
+    function apply(d) {
+      if (d.owners && d.owners.length) st.owners = d.owners;
+      st.rows = d.rows || [];
+      st.total = d.total == null ? st.rows.length : d.total;
+      st.counts = d.counts || {};
+      st.metrics = d.metrics || {};
+      st.warnings = d.warnings || [];
+    }
+    // The last answer for these filters shows at once, then the fresh one.
+    function load() {
+      var id = ++st.req;
+      fixSort();
+      var q = { stage: st.stage, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      var key = viewCacheKey("prospecting", q);
+      var cached = viewCacheGet(key);
+      st.loading = true;
+      st.error = "";
+      if (cached) apply(cached);
+      else { st.rows = []; st.total = null; }
+      frame.scrollTop = 0;
+      render();
+      getJson(PROSPECTING_API, q, 30000).then(function (d) {
+        if (id !== st.req) return;
+        viewCacheSet(key, d);
+        apply(d);
+      }).catch(function (err) {
+        if (id !== st.req) return;
+        if (!cached) st.error = (err && err.message) || "Could not load the prospects.";
+      }).then(function () {
+        if (id !== st.req) return;
+        st.loading = false;
+        render();
+        rowKeys.loaded();
+      });
+    }
+
+    function typed() {
+      var q = qBox.value.trim();
+      if (q === st.q) return;
+      st.q = q;
+      setUrlParam("q", q || null);
+      render();
+    }
+    var filterSoon = debounce(typed, 150);
+    qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; filterSoon(); });
+    var rowKeys = cuRowKeys(root, qBox);
+    qBox.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && qBox.value) { e.stopPropagation(); clearFilter(); }
+      if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        typed();
+        rowKeys.enter(st.loading);
+      }
+    });
+    function clearFilter() {
+      qBox.value = "";
+      clearBtn.hidden = true;
+      if (st.q) { st.q = ""; setUrlParam("q", null); render(); }
+      qBox.focus();
+    }
+
+    root.addEventListener("click", function (e) {
+      var t = e.target;
+      var b;
+      if (t.closest('[data-cell="panel"], [data-cell="orders"]')) return;
+      if ((b = t.closest("[data-stage]"))) {
+        var sk = b.getAttribute("data-stage");
+        if (sk === st.stage) return;
+        st.stage = sk;
+        setUrlParam("stage", sk === PR_START ? null : sk);
+        load();
+      } else if ((b = t.closest("[data-owner]"))) {
+        var o = b.getAttribute("data-owner");
+        if (o === st.owner && !st.ownerId) return;
+        st.owner = o;
+        st.ownerId = "";
+        setUrlParam("owner", o === "all" ? "all" : null);
+        setUrlParam("owner_id", null);
+        load();
+      } else if ((b = t.closest("[data-sort]"))) {
+        var s = b.getAttribute("data-sort");
+        var col = PR_COLUMNS.filter(function (c) { return c.key === s; })[0] || {};
+        if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
+        else { st.sort = s; st.dir = col.kind === "date" ? "desc" : "asc"; }
+        render();
+      } else if (t.closest('[data-action="create"]')) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        openCreate();
+      } else if (t.closest('[data-action="retry"]')) {
+        load();
+      } else if (t.closest('[data-action="clear"]')) {
+        clearFilter();
+      } else if (t.closest('[data-action="reset"]')) {
+        qBox.value = "";
+        clearBtn.hidden = true;
+        st.q = "";
+        setUrlParam("q", null);
+        if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else render();
+      } else if ((b = t.closest("[data-row]"))) {
+        var r = shown[Number(b.getAttribute("data-row"))];
+        if (!r || !r.hs_id) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) {
+          window.open(withActAs(opBase() + "customers/", { hs_customer_id: r.hs_id }), "_blank", "noopener");
+          return;
+        }
+        if (!leaveCreate()) return;
+        openCustomer(r);
+      }
+    });
+
+    cuBindPhone(root, render);
+    load();
+    // ?hs_customer_id=: a refresh reopens the panel.
     kit.restore(params);
   }
 
@@ -15658,7 +16323,7 @@
       if (fe && fe.getAttribute("data-cell") === "orders-frame") return true;
       // blitz: Sales Blitz opens the same customer panel (2026-12-03);
       // without it the frame redirected to a whole Customers page.
-      return !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="blitz"]');
+      return !!window.parent.document.querySelector('main[data-page="customers"], main[data-page="deals"], main[data-page="reports"], main[data-page="prospecting"], main[data-page="blitz"]');
     } catch (e) { return false; }
   }
 
@@ -15868,7 +16533,7 @@
 
   function initExecutive(root, user) {
     initHeader(root, user, "executive");
-    // Only FbRail.EXEC_EMAILS (2026-11-27, on request); the webhook checks
+    // Execs only (FbRail.isExec, the token's exec role; 2026-11-27, on request); the webhook checks
     // the same list on the session token and answers 403 to anyone else.
     if (!window.FbRail.isExec(user)) {
       root.innerHTML = '<div class="fcu"><div class="fcu-empty-state"><strong>The Executive Dash is not available to you.</strong>' +
@@ -16177,7 +16842,7 @@
   // default for admins, and open to harvest by default for everyone else").
   // Arriving at plain order-placement/ from outside the app (typed or
   // bookmarked URL, home-screen icon, sign-in return, the site root's
-  // redirect) goes to executive/ for FbRail.ADMIN_USERS (who can see it).
+  // redirect) goes to executive/ for admins (FbRail.isAdmin, who can see it).
   // Everyone else stays here on customer search (2026-11-30, on request:
   // "for non-admin users, have it default to this screen"; was reports/
   // Harvest). Not when the URL carries anything
@@ -16420,7 +17085,9 @@
       '<div class="fcu-toolbar">' +
       '<div class="fop-ac fbz-addr"><label class="fcu-search">' + lucideIcon("search") +
       '<input type="search" id="fbz-addr" placeholder="Find a customer, or add a point by address" aria-label="Find a customer, or add a point by address" ' +
-      'role="combobox" aria-expanded="false" aria-controls="fbz-addr-list" autocomplete="off"></label>' +
+      'role="combobox" aria-expanded="false" aria-controls="fbz-addr-list" autocomplete="off">' +
+      // Spinner while the search runs (2026-12-09, on request, as in New customer).
+      '<span class="fop-spinner fbz-addr__spin" id="fbz-addr-spin" aria-hidden="true"></span></label>' +
       '<div class="fop-ac__list" id="fbz-addr-list" role="listbox"></div></div>' +
       '<div class="fcu-toggle" role="group" aria-label="Miles either side of the drive">' +
       BZ_WIDTHS.map(function (w) { return '<button type="button" data-width="' + w + '" title="Within ' + w + ' miles of the drive">' + w + " mi</button>"; }).join("") + "</div>" +
@@ -18099,11 +18766,16 @@
       addrList.classList.remove("fop-ac__list--open");
       addrList.innerHTML = "";
       addrInput.setAttribute("aria-expanded", "false");
+      addrBusy(false);
+    }
+    function addrBusy(on) {
+      var sp = root.querySelector("#fbz-addr-spin");
+      if (sp) sp.classList.toggle("fbz-addr__spin--on", !!on);
     }
     var addrSearch = debounce(function () {
       var q = addrInput.value.trim();
-      if (document.activeElement !== addrInput) return;
-      if (q.length < 2) { addrClose(); return; }
+      if (document.activeElement !== addrInput) { addrBusy(false); return; }
+      if (q.length < 2) { addrBusy(false); addrClose(); return; }
       var seq = ++addr.seq;
       // Customers from 2 characters, addresses (a billed Google request)
       // from 3. A list already open stays as it is until both answer.
@@ -18120,7 +18792,9 @@
       }
       if (!addr.asked) addrPaint();
       Promise.all([custP, placeP]).then(function (res) {
-        if (seq !== addr.seq || document.activeElement !== addrInput) return;
+        if (seq !== addr.seq) return;
+        addrBusy(false);
+        if (document.activeElement !== addrInput) return;
         addr.cust = res[0]; addr.places = res[1].items; addr.placeMsg = res[1].msg;
         addr.asked = true; addr.active = 0;
         if (!addr.tabPicked) addr.tab = addr.cust.length || !(addr.places.length || addr.placeMsg) ? "cust" : "place";
@@ -18182,7 +18856,10 @@
         render();
       });
     }
-    addrInput.addEventListener("input", addrSearch);
+    addrInput.addEventListener("input", function () {
+      addrBusy(addrInput.value.trim().length >= 2);
+      addrSearch();
+    });
     addrInput.addEventListener("keydown", function (e) {
       // Tab switches between the Customers and Addresses pills while both show.
       if (e.key === "Tab" && !e.shiftKey && addrList.querySelector("[data-addr-tab]")) {
@@ -18572,6 +19249,7 @@
     else if (page === "users") initUsers(root, window.FB_USER || {});
     else if (page === "contacts") initContacts(root, window.FB_USER || {});
     else if (page === "reports") initReports(root, window.FB_USER || {});
+    else if (page === "prospecting") initProspecting(root, window.FB_USER || {});
     else if (page === "executive") initExecutive(root, window.FB_USER || {});
     else if (page === "blitz") initSalesBlitz(root, window.FB_USER || {});
     else initApp(root);

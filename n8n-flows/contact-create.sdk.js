@@ -15,9 +15,7 @@ const hook = trigger({ type: 'n8n-nodes-base.webhook', version: 2, config: { nam
 
 const readToken = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Read token', position: [220, 0],
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Contact create (2026-12-08): POST { company_id, firstname, lastname, title, email, phone }.
-// Admins (Eclipse user ids, upper case): keep in step with ADMIN_USERS in
-// docs/order-placement/rail.js and the contact link flow.
-const ADMINS = ['BECCHR'];
+// Admin and exec come from the token's roles claim (Check).
 const HUB_ID = '43793456';
 const item = $input.first().json;
 const h = item.headers || {};
@@ -25,7 +23,7 @@ const m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);
 if (!m) return { "ok": false, "statusCode": 401, "body": { "error": "No session token." } };
 let b = item.body || {};
 if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { b = {}; } }
-return { "ok": true, "token": m[1], "ADMINS": ADMINS, "HUB_ID": HUB_ID, "req": b };
+return { "ok": true, "token": m[1], "HUB_ID": HUB_ID, "req": b };
 ` } } });
 
 const hasToken = ifElse({ version: 2, config: { name: 'Has token?', position: [440, 0], parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' }, conditions: [{ id: 'c3a1d0e0-0000-4000-8000-000000000001', leftValue: expr('{{ $json.ok }}'), rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} } } });
@@ -36,18 +34,9 @@ const verify = node({ type: 'n8n-nodes-base.jwt', version: 1, config: { name: 'V
 
 const check = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Check', position: [880, -100],
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// The JWT node checked the signature and expiry with the session secret.
-// ADMINS and EXEC (same list as the contact link flow and EXEC_EMAILS in
-// docs/order-placement/rail.js) may add a contact to any customer; everyone
+// Admin or exec in the token's roles claim (the 'roles' row of
+// fairbank_sales_settings, added by session refresh) may add a contact to any customer; everyone
 // else only to customers they own (Postgres: allowed decides).
-const EXEC = [
-  'lonj@fairbankequipment.com', 'darrinc@fairbankequipment.com', 'hollim@fairbankequipment.com',
-  'brians@fairbankequipment.com', 'blaineh@fairbankequipment.com', 'chris.becher@profitpad.com',
-  'ali.ismail@profitpad.com', 'vitaly@profitpad.com', 'josh.koh@profitpad.com', 'mshappee@bigwsales.com',
-  'natem@fairbankequipment.com',
-  'toms@fairbankequipment.com', 'justinm@fairbankequipment.com', 'dane@fairbankequipment.com',
-  'chrisb@fairbankequipment.com', 'brendeno@fairbankequipment.com', 'brads@fairbankequipment.com',
-  'davev@fairbankequipment.com', 'erice@fairbankequipment.com', 'czbecher@gmail.com',
-];
 const cfg = $('Read token').first().json;
 const r = $input.first().json || {};
 const deny = (status, msg) => ({ "ok": false, "statusCode": status, "body": { "error": msg } });
@@ -55,8 +44,8 @@ if (r.error) return deny(401, 'Session is not valid. Sign in again.');
 const c = r.payload || r;
 if (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');
 const me = String(c.e_user_id || '').trim().toUpperCase();
-const myEmail = String(c.email || '').trim().toLowerCase();
-const everyone = cfg.ADMINS.includes(me) || (!!myEmail && EXEC.includes(myEmail));
+const roles = Array.isArray(c.roles) ? c.roles : [];
+const everyone = roles.includes('admin') || roles.includes('exec');
 const b = cfg.req || {};
 const clean = (x, max) => String(x == null ? '' : x).replace(/[\\u0000-\\u001f]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, max);
 const company = clean(b.company_id, 30);

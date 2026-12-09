@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="../auth.js"></script>
+  <script src="../shared/theme-boot.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fairbank | Prospecting</title>
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=Lexend+Deca:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="../order-placement/styles.css">
+  <script src="../order-placement/rail.js"></script>
+  <script src="../order-placement/dropdown.js"></script>
+  <script src="../order-placement/app.js" defer></script>
+</head>
+<body>
+  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). -->
+  <script>window.FbRail && FbRail.mount({ current: "prospecting", base: "../order-placement/" });</script>
+  <!--
+    Prospecting (HubSpot company property prospecting_stage, from the fairbank
+    warehouse through e-order-placement/prospecting). Same app.js as order
+    placement; it boots into initProspecting() because of data-page.
+    data-base points the sidebar links into order-placement/.
+  -->
+  <main id="app" class="fop-app" data-page="prospecting" data-base="../order-placement/">
+    <noscript>
+      <div class="fop-alert fop-alert--error">
+        This tool requires JavaScript. Enable JavaScript and reload the page.
+      </div>
+    </noscript>
+  </main>
+</body>
+</html>

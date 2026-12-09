@@ -28,15 +28,13 @@ const hook = trigger({ type: 'n8n-nodes-base.webhook', version: 2, config: { nam
   parameters: { httpMethod: 'GET', path: 'e-order-placement/admin/dashboard', responseMode: 'responseNode', authentication: 'jwtAuth', options: { allowedOrigins: '*' } } } });
 
 const readToken = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Read token', position: [220, 0],
-  parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Admins (Eclipse user ids, upper case): keep in step with ADMIN_USERS in
-// docs/order-placement/rail.js and the admin users flow.
-const ADMINS = ['BECCHR'];
+  parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Who is an admin comes from the token's roles claim (Check).
 const HUB_ID = '43793456';
 const item = $input.first().json;
 const h = item.headers || {};
 const m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);
 if (!m) return { "ok": false, "statusCode": 401, "body": { "error": "No session token." } };
-return { "ok": true, "token": m[1], "ADMINS": ADMINS, "HUB_ID": HUB_ID, "query": item.query || {} };
+return { "ok": true, "token": m[1], "HUB_ID": HUB_ID, "query": item.query || {} };
 ` } } });
 
 const hasToken = ifElse({ version: 2, config: { name: 'Has token?', position: [440, 0], parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' }, conditions: [{ id: 'd5b1a0e0-0000-4000-8000-000000000001', leftValue: expr('{{ $json.ok }}'), rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} } } });
@@ -54,8 +52,10 @@ const deny = (status, msg) => ({ "ok": false, "statusCode": status, "body": { "e
 if (r.error) return deny(401, 'Session is not valid. Sign in again.');
 const c = r.payload || r;
 if (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');
-const me = String(c.e_user_id || '').trim().toUpperCase();
-if (!cfg.ADMINS.includes(me)) return deny(403, 'Only admins can open this page.');
+// Admins: the token's roles claim, from the 'roles' row of
+// fairbank_sales_settings (added by session refresh). No claim: not an admin.
+const roles = Array.isArray(c.roles) ? c.roles : [];
+if (!roles.includes('admin')) return deny(403, 'Only admins can open this page.');
 let months = parseInt(String(cfg.query.months || '7'), 10);
 if (!(months >= 1 && months <= 24)) months = 7;
 const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));

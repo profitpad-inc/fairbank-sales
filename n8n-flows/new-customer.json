@@ -30,7 +30,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// New customer (bill-to, ship-to or both) or a new ship-to on an existing\n// bill-to. Eclipse first, then HubSpot through \"E Customers → HS\"\n// (7RvySfhLM96IcGZC), then the HubSpot-only fields.\nconst b = $input.first().json.body || {};\nconst s = (v) => String(v == null ? '' : v).trim();\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { success: false, error: msg } } }];\n\nconst flags = (Array.isArray(b.billto_shipto_flag) ? b.billto_shipto_flag : s(b.billto_shipto_flag).split(';'))\n  .map(s).filter((f) => f === 'bill_to' || f === 'ship_to');\nconst input = {\n  name: s(b.name),\n  domain: s(b.domain).toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/\\/.*$/, ''),\n  isBillTo: flags.includes('bill_to'),\n  isShipTo: flags.includes('ship_to'),\n  address: s(b.address),\n  address2: s(b.address2),\n  city: s(b.city),\n  state: s(b.state).toUpperCase(),\n  zip: s(b.zip).replace(/[\\s-]/g, ''),\n  propane: s(b.e_propane_customer),\n  industry: s(b.industry),\n  description: s(b.description),\n  billToId: s(b.bill_to_id),\n  hsOwnerId: s(b.hs_owner_id),\n  eUserId: s(b.e_user_id).toUpperCase(),\n  // Picked on the page from the rep's territories (like an order's).\n  outsideSales: s(b.outside_salesperson),\n  // From Google Address Validation in the check (latitude / longitude on\n  // the HubSpot company; customer-lookup uses them for branch distances).\n  lat: b.latitude === '' || b.latitude == null ? null : Number(b.latitude),\n  lng: b.longitude === '' || b.longitude == null ? null : Number(b.longitude),\n  emails: (Array.isArray(b.emails) ? b.emails : []).map(s).filter(Boolean),\n  phones: (Array.isArray(b.phones) ? b.phones : [])\n    .map((p) => ({ number: s(p && p.number), description: s(p && p.description) }))\n    .filter((p) => p.number),\n};\n\nif (!input.name) return bad('Enter a name.');\nif (!input.isBillTo && !input.isShipTo) return bad('Pick Bill To, Ship To or both.');\nif (!input.address || !input.city || !input.state || !input.zip) return bad('Enter the street address, city, state and zip.');\nif (!/^[A-Z]{2}$/.test(input.state)) return bad('State must be a 2-letter code.');\nif (!/^\\d{5}(\\d{4})?$/.test(input.zip)) return bad('Zip must be 5 or 9 digits.');\nif (input.propane !== 'yes' && input.propane !== 'no') return bad('Pick Propane or Not Propane.');\nconst shipOnly = input.isShipTo && !input.isBillTo;\nif (shipOnly && !/^\\d+$/.test(input.billToId)) return bad('A ship-to needs its bill-to.');\nif (!shipOnly) input.billToId = '';\nconst coord = (v, max) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= max;\nif (!coord(input.lat, 90) || !coord(input.lng, 180)) { input.lat = null; input.lng = null; }\nconst badEmail = input.emails.find((e) => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(e));\nif (badEmail) return bad('Not a valid email: ' + badEmail);\nconst badPhone = input.phones.find((p) => p.number.replace(/\\D/g, '').length < 7);\nif (badPhone) return bad('Not a valid phone number: ' + badPhone.number);\n\nreturn [{ json: { ok: true, input, shipOnly } }];\n"
+        "jsCode": "// New customer (bill-to, ship-to or both) or a new ship-to on an existing\n// bill-to. Eclipse first, then HubSpot through \"E Customers → HS\"\n// (7RvySfhLM96IcGZC), then the HubSpot-only fields.\n// hs_id (2026-12-09, the customer panel's Create in Eclipse): an existing\n// HubSpot company with no Eclipse id; the new Eclipse id is written onto it\n// before the sync, so no second company is made.\nconst b = $input.first().json.body || {};\nconst s = (v) => String(v == null ? '' : v).trim();\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { success: false, error: msg } } }];\n\nconst flags = (Array.isArray(b.billto_shipto_flag) ? b.billto_shipto_flag : s(b.billto_shipto_flag).split(';'))\n  .map(s).filter((f) => f === 'bill_to' || f === 'ship_to');\nconst input = {\n  name: s(b.name),\n  domain: s(b.domain).toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/\\/.*$/, ''),\n  isBillTo: flags.includes('bill_to'),\n  isShipTo: flags.includes('ship_to'),\n  address: s(b.address),\n  address2: s(b.address2),\n  city: s(b.city),\n  state: s(b.state).toUpperCase(),\n  zip: s(b.zip).replace(/[\\s-]/g, ''),\n  propane: s(b.e_propane_customer),\n  industry: s(b.industry),\n  description: s(b.description),\n  billToId: s(b.bill_to_id),\n  hsOwnerId: s(b.hs_owner_id),\n  eUserId: s(b.e_user_id).toUpperCase(),\n  hsId: s(b.hs_id),\n  // Picked on the page from the rep's territories (like an order's).\n  outsideSales: s(b.outside_salesperson),\n  // From Google Address Validation in the check (latitude / longitude on\n  // the HubSpot company; customer-lookup uses them for branch distances).\n  lat: b.latitude === '' || b.latitude == null ? null : Number(b.latitude),\n  lng: b.longitude === '' || b.longitude == null ? null : Number(b.longitude),\n  emails: (Array.isArray(b.emails) ? b.emails : []).map(s).filter(Boolean),\n  phones: (Array.isArray(b.phones) ? b.phones : [])\n    .map((p) => ({ number: s(p && p.number), description: s(p && p.description) }))\n    .filter((p) => p.number),\n};\n\nif (input.hsId && !/^\\d{1,20}$/.test(input.hsId)) return bad('Bad hs_id.');\nif (!input.name) return bad('Enter a name.');\nif (!input.isBillTo && !input.isShipTo) return bad('Pick Bill To, Ship To or both.');\nif (!input.address || !input.city || !input.state || !input.zip) return bad('Enter the street address, city, state and zip.');\nif (!/^[A-Z]{2}$/.test(input.state)) return bad('State must be a 2-letter code.');\nif (!/^\\d{5}(\\d{4})?$/.test(input.zip)) return bad('Zip must be 5 or 9 digits.');\nif (input.propane !== 'yes' && input.propane !== 'no') return bad('Pick Propane or Not Propane.');\nconst shipOnly = input.isShipTo && !input.isBillTo;\nif (shipOnly && !/^\\d+$/.test(input.billToId)) return bad('A ship-to needs its bill-to.');\nif (!shipOnly) input.billToId = '';\nconst coord = (v, max) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= max;\nif (!coord(input.lat, 90) || !coord(input.lng, 180)) { input.lat = null; input.lng = null; }\nconst badEmail = input.emails.find((e) => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(e));\nif (badEmail) return bad('Not a valid email: ' + badEmail);\nconst badPhone = input.phones.find((p) => p.number.replace(/\\D/g, '').length < 7);\nif (badPhone) return bad('Not a valid phone number: ' + badPhone.number);\n\nreturn [{ json: { ok: true, input, shipOnly } }];\n"
       },
       "id": "cd9c59c8-869d-516c-9e86-39de21d71461",
       "name": "Validate",
@@ -299,7 +299,7 @@
           "conditions": [
             {
               "id": "cc69af07-d0bd-5966-b14d-e46ec0118a3f",
-              "leftValue": "={{ $json.linkBillTo }}",
+              "leftValue": "={{ $('Check create').first().json.linkBillTo }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -453,7 +453,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// HubSpot-only fields, written after \"E Customers → HS\" has made the\n// company (matched by e_customer_id). Not name: that flow writes HubSpot's\n// composite \"Name - Bill/Ship - AG - City, ST - id\".\nconst inp = $('Validate').first().json.input;\nconst props = { e_propane_customer: inp.propane };\nif (inp.domain) props.domain = inp.domain;\nif (inp.industry) props.industry = inp.industry;\nif (inp.description) props.description = inp.description;\n// Owner: the page's hs_owner_id, else the rep's owner from HubSpot: owner id\n// (owners by userId = the user's hs_internal_user_id).\nconst ow = $('HubSpot: owner id').first().json || {};\nconst ownerId = inp.hsOwnerId || (!ow.error && ow.objectFound !== false && ow.id ? String(ow.id) : '');\nif (ownerId) props.hubspot_owner_id = ownerId;\nif (inp.lat != null && inp.lng != null) { props.latitude = String(inp.lat); props.longitude = String(inp.lng); }\nreturn [{ json: { id: $('Check create').first().json.id, props } }];\n"
+        "jsCode": "// HubSpot-only fields, written after \"E Customers → HS\" has made the\n// company (matched by e_customer_id). Not name: that flow writes HubSpot's\n// composite \"Name - Bill/Ship - AG - City, ST - id\".\nconst inp = $('Validate').first().json.input;\nconst props = { e_propane_customer: inp.propane };\nif (inp.domain) props.domain = inp.domain;\nif (inp.industry) props.industry = inp.industry;\nif (inp.description) props.description = inp.description;\n// Owner: the page's hs_owner_id, else the rep's owner from HubSpot: owner id\n// (owners by userId = the user's hs_internal_user_id). Not for an existing\n// company (Create in Eclipse, hs_id): it keeps its owner.\nconst ow = $('HubSpot: owner id').first().json || {};\nconst ownerId = inp.hsOwnerId || (!ow.error && ow.objectFound !== false && ow.id ? String(ow.id) : '');\nif (ownerId && !inp.hsId) props.hubspot_owner_id = ownerId;\nif (inp.lat != null && inp.lng != null) { props.latitude = String(inp.lat); props.longitude = String(inp.lng); }\nreturn [{ json: { id: $('Check create').first().json.id, props } }];\n"
       },
       "id": "866ecafe-1a55-5e3d-9709-96de13596be0",
       "name": "HubSpot fields",
@@ -499,7 +499,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// The customer exists in Eclipse by now, so anything after the create that\n// fails is a warning, not an error.\nconst k = $('Check create').first().json;\nconst warnings = [];\nif (!$('Build').first().json.ownerFound) warnings.push('No HubSpot user has Eclipse id ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so home branch and sales source used the defaults.');\n// Plan bill-to link, not Link to bill-to?: the IF runs on every create\n// (its false branch too), so it is executed even when Plan never ran\n// (2026-12-01: every bill-to create crashed here, execution 420341).\nif ($('Plan bill-to link').isExecuted) {\n  const l = $('Plan bill-to link').first().json;\n  if (l.warning) warnings.push(l.warning);\n  if (l.update && $('Eclipse: add to bill-to').isExecuted) {\n    const u = $('Eclipse: add to bill-to').first().json || {};\n    if (u.error) warnings.push('The ship-to was created but could not be added to bill-to ' + l.billToId + \"'s ship-to list: \" + u.error);\n  }\n}\nconst sync = $('HubSpot sync (E Customers → HS)').first().json || {};\nif (sync.error) warnings.push('HubSpot sync failed (' + String(sync.error.message || sync.error).slice(0, 200) + '); the company should still show in HubSpot within a few minutes.');\nconst hs = $('HubSpot: set company fields').first().json || {};\nlet hsId = '';\nif (hs.error) warnings.push('HubSpot domain, industry, description, propane, owner and map location were not saved: ' + String(hs.error).slice(0, 300));\nelse hsId = String(hs.id || '');\nreturn [{ json: { statusCode: 200, body: Object.assign({ success: true, hs_id: hsId, warnings }, k.created) } }];\n"
+        "jsCode": "// The customer exists in Eclipse by now, so anything after the create that\n// fails is a warning, not an error.\nconst k = $('Check create').first().json;\nconst warnings = [];\nif (!$('Build').first().json.ownerFound) warnings.push('No HubSpot user has Eclipse id ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so home branch and sales source used the defaults.');\n// Create in Eclipse (hs_id): the existing company could not take the new\n// Eclipse id, so the sync may have made a second HubSpot company.\nif ($('HubSpot: link company').isExecuted) {\n  const lk = $('HubSpot: link company').first().json || {};\n  if (lk.error) warnings.push('The Eclipse id could not be saved on the existing HubSpot company (' + String(lk.error.message || lk.error).slice(0, 200) + '); HubSpot may now have a second company for this customer.');\n}\n// Plan bill-to link, not Link to bill-to?: the IF runs on every create\n// (its false branch too), so it is executed even when Plan never ran\n// (2026-12-01: every bill-to create crashed here, execution 420341).\nif ($('Plan bill-to link').isExecuted) {\n  const l = $('Plan bill-to link').first().json;\n  if (l.warning) warnings.push(l.warning);\n  if (l.update && $('Eclipse: add to bill-to').isExecuted) {\n    const u = $('Eclipse: add to bill-to').first().json || {};\n    if (u.error) warnings.push('The ship-to was created but could not be added to bill-to ' + l.billToId + \"'s ship-to list: \" + u.error);\n  }\n}\nconst sync = $('HubSpot sync (E Customers → HS)').first().json || {};\nif (sync.error) warnings.push('HubSpot sync failed (' + String(sync.error.message || sync.error).slice(0, 200) + '); the company should still show in HubSpot within a few minutes.');\nconst hs = $('HubSpot: set company fields').first().json || {};\nlet hsId = '';\nif (hs.error) warnings.push('HubSpot domain, industry, description, propane, owner and map location were not saved: ' + String(hs.error).slice(0, 300));\nelse hsId = String(hs.id || '');\nreturn [{ json: { statusCode: 200, body: Object.assign({ success: true, hs_id: hsId, warnings }, k.created) } }];\n"
       },
       "id": "a5b3841e-1b21-5195-9553-c91b2e0ded89",
       "name": "Shape",
@@ -579,6 +579,67 @@
       },
       "onError": "continueRegularOutput",
       "notes": "One fairbank_sales_activity row (customer_created per Eclipse customer made). Continues on error."
+    },
+    {
+      "name": "Existing company?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2280,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "5b0e6f53-9a3e-4a51-9b7e-2f6a1c0d8e11",
+              "leftValue": "={{ !!$('Validate').first().json.input.hsId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "HubSpot: link company",
+      "type": "CUSTOM.hubspotApi",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        380
+      ],
+      "notes": "Create in Eclipse: the new Eclipse id onto the existing company, before E Customers → HS upserts by e_customer_id.",
+      "parameters": {
+        "resource": "objects",
+        "objectType": "0-2",
+        "operation": "update",
+        "objectId": "={{ $('Validate').first().json.input.hsId }}",
+        "updateInputMode": "json",
+        "updateJson": "={{ JSON.stringify({ e_customer_id: $('Check create').first().json.id }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "hubspotApi": {
+          "id": "sVf2mkwjVlflhBbV",
+          "name": "Fairbank Webtool"
+        }
+      }
     }
   ],
   "connections": {
@@ -706,7 +767,7 @@
       "main": [
         [
           {
-            "node": "Link to bill-to?",
+            "node": "Existing company?",
             "type": "main",
             "index": 0
           }
@@ -854,6 +915,35 @@
         [
           {
             "node": "Ship-to only?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Existing company?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: link company",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Link to bill-to?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: link company": {
+      "main": [
+        [
+          {
+            "node": "Link to bill-to?",
             "type": "main",
             "index": 0
           }

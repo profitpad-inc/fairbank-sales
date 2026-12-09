@@ -1,0 +1,18 @@
+{
+  "_about": "2026-12-09: outlook db (S8xezHAa0hqBT7M2, webhook e-order-placement/outlook): Admin check GET and Admin check POST read the session token's roles claim (the 'roles' row of fairbank_sales_settings) instead of the hard-coded ADMINS list. Applied as a draft 2026-12-09 (live before: a9cb5762-f546-490d-85f9-e18165bea22c); published 2026-12-09 on request, active 64bcce7d-2e38-4481-9686-0680d6025265.",
+  "workflowId": "S8xezHAa0hqBT7M2",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Admin check GET",
+      "path": "/jsCode",
+      "value": "// Admins only: the token's roles claim, from the 'roles' row of\n// fairbank_sales_settings (added by session refresh). The webhook's JWT auth\n// has already checked the token's signature and expiry, so the claims are\n// only read here. No roles claim: not an admin.\n// Passes the webhook item through (query, body, headers) plus admin.\nconst item = $input.first().json || {};\nlet claims = {};\ntry {\n  const tok = String((item.headers || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n  const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n  claims = JSON.parse(Buffer.from(part, 'base64').toString('utf8')) || {};\n} catch (e) {\n  claims = {};\n}\nconst roles = Array.isArray(claims.roles) ? claims.roles : [];\nconst admin = roles.includes('admin');\nreturn { ...item, admin };\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Admin check POST",
+      "path": "/jsCode",
+      "value": "// Admins only: the token's roles claim, from the 'roles' row of\n// fairbank_sales_settings (added by session refresh). The webhook's JWT auth\n// has already checked the token's signature and expiry, so the claims are\n// only read here. No roles claim: not an admin.\n// Passes the webhook item through (query, body, headers) plus admin.\nconst item = $input.first().json || {};\nlet claims = {};\ntry {\n  const tok = String((item.headers || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n  const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n  claims = JSON.parse(Buffer.from(part, 'base64').toString('utf8')) || {};\n} catch (e) {\n  claims = {};\n}\nconst roles = Array.isArray(claims.roles) ? claims.roles : [];\nconst admin = roles.includes('admin');\nreturn { ...item, admin };\n"
+    }
+  ]
+}

@@ -232,6 +232,12 @@ textarea.fop-notes { display: block; min-height: calc(2.1em + 18px); line-height
 
 /* ── Autocomplete ── */
 .fop-ac { position: relative; }
+/* Address type-ahead spinner, inside the box on the right (2026-12-09, on request). */
+.fop-ac__spin {
+  display: none; position: absolute; right: 12px; top: 50%; margin-top: -8px;
+  width: 16px; height: 16px; border-width: 2px; pointer-events: none;
+}
+.fop-ac__spin.fop-ac__spin--on { display: block; }
 .fop-ac__list {
   display: none; position: absolute; z-index: 50; left: 0; top: calc(100% + 4px);
   min-width: 100%; width: max-content; max-width: min(560px, 92vw); max-height: 300px; overflow-y: auto;
@@ -2752,7 +2758,28 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 .fcu-panel.fcu-panel--wide { width: 600px; }
 @media (min-width: 1280px) { body.fcu-panel-open.fcu-panel-wide { padding-right: 0; } }
 @media (min-width: 1440px) { body.fcu-panel-open.fcu-panel-wide { padding-right: 600px; } }
-.fcu-nc { padding: 0 20px 24px; }
+/* No bottom padding (2026-12-09, on request): the sticky Create bar sits on
+   the panel's bottom edge with nothing showing under it. */
+.fcu-nc { padding: 0 20px; }
+/* The page behind does not scroll while the create form is open
+   (2026-12-09, on request); fcu-panel-wide is only set for that form. */
+html:has(> body.fcu-panel-wide), body.fcu-panel-wide, body.fcu-panel-wide .fcu-frame { overflow: hidden; }
+body.fcu-panel-wide .fcu-panel { overscroll-behavior: contain; }
+/* The Qualified note in the Create bar (2026-12-09, on request): a light
+   orange bubble on the left of the bar. */
+.fop-nc__flag {
+  display: block; text-align: left; padding: 8px 12px; border-radius: 10px;
+  color: var(--warning); font-weight: 600;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.fop-nc__flag-sm { display: none; }
+/* At 360px and under (2026-12-09, on request): 3 lines, not 4, with the shorter
+   wording at the same size. */
+@media (max-width: 360px) {
+  .fop-nc__flag-lg { display: none; }
+  .fop-nc__flag-sm { display: inline; }
+}
 .fop-nc--embed .fop-nc__ehead {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
   margin: 0 -20px; padding: 16px 20px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
@@ -2760,13 +2787,22 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 .fop-nc__etitle { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
 .fop-nc--embed .fop-nc__ehead svg { width: 18px; height: 18px; }
 .fop-nc--embed > .fop-alert { margin-top: 16px; }
+.fop-nc--embed > .fop-alert + .fop-nc__actions { margin-top: 16px; }
 .fop-nc--embed .fop-nc__card { padding: 14px; }
-.fop-nc--embed .fop-nc__actions { position: sticky; bottom: 0; margin: 16px -20px 0; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); flex-wrap: wrap; }
+/* The Create bar on the panel's bottom edge however short the form
+   (2026-12-09, on request): .fcu-nc and the form grow to fill the panel
+   (a flex column) and .fop-nc__push takes the spare height, 16px at least. */
+.fcu-nc { flex: 1 0 auto; display: flex; flex-direction: column; }
+.fop-nc--embed { flex: 1 0 auto; display: flex; flex-direction: column; }
+.fop-nc__push { flex: 1 0 16px; }
+.fop-nc--embed .fop-nc__actions { position: sticky; bottom: 0; margin: 0 -20px; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); flex-wrap: wrap; }
 @media (max-width: 767px) {
   .fcu-panel.fcu-panel--wide { width: 100vw; }
-  .fcu-nc { padding: 0 16px 16px; }
+  .fcu-nc { padding: 0 16px; }
   .fop-nc--embed .fop-nc__ehead, .fop-nc--embed .fop-nc__actions { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
 }
+/* At 360px and under, Create says just "Create" (2026-12-09, on request). */
+@media (max-width: 360px) { .fop-nc__what { display: none; } }
 
 /* Customers pills (2026-11-26, on request, colours from the user's
    screenshot): Bill To teal, Ship To purple, both solid with white text in
@@ -3157,6 +3193,26 @@ select.fop-input.frp-contacts[hidden] { display: none; }
 .frp-tile { display: flex; flex-direction: column; gap: 2px; min-width: 130px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); }
 .frp-tile__l { font-size: 12px; color: var(--muted); }
 .frp-tile__v { font-size: 18px; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+/* Prospecting (2026-12-09): stage counts in the tab buttons, emails and phones cells. */
+.fpr-n { margin-left: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fpr-n:empty { display: none; }
+[aria-pressed="true"] > .fpr-n { color: inherit; opacity: 0.8; }
+.fpr-list { max-width: 220px; }
+.fpr-list .fpr-item { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpr-more { display: block; font-size: 12px; color: var(--muted); }
+.fpr-pill { white-space: nowrap; }
+/* Name only (pills in their own columns): one grid column, not the four slots. */
+.fcu-namecell.fpr-namecell--bare { grid-template-columns: minmax(0, 1fr); min-width: 170px; }
+/* The tiles sit between the title and the stage bar (2026-12-09, on request:
+   "this spacing looks weird"): 16px above, and the stage bar's own 16px below. */
+.frp-totals.fpr-totals { margin: 16px 0 0; }
+/* The three "Created" tiles share the width on phones instead of scrolling
+   sideways like Harvest's five (two classes, to beat the phone rule below). */
+@media (max-width: 767px) {
+  .frp-totals.fpr-totals { overflow: visible; margin-right: 0; padding-right: 0; }
+  .frp-totals.fpr-totals .frp-tile { flex: 1 1 0; min-width: 0; padding: 6px 8px; }
+  .frp-totals.fpr-totals .frp-tile__l { font-size: 11px; }
+}
 .frp-neg { color: var(--err-text) !important; }
 .frp-pos { color: var(--ok-text) !important; }
 .fcu-grid td.frp-notes { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3482,6 +3538,9 @@ button.fcu-msg__head:hover { background: var(--row-hover); }
 /* ── Sales Blitz (docs/sales-blitz/, 2026-12-03): map on the left, the
    stops along the drive on the right. Desktop only. ── */
 .fbz-addr .fcu-search { width: 340px; }
+/* Search spinner (2026-12-09, on request), at the right of the box. */
+.fbz-addr__spin { display: none; flex: none; width: 16px; height: 16px; border-width: 2px; }
+.fbz-addr__spin.fbz-addr__spin--on { display: block; }
 select.fop-input.fbz-min { width: auto; height: 34px; padding-top: 0; padding-bottom: 0; font-size: 14px; }
 .fbz-points { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .fbz-points:empty { display: none; }

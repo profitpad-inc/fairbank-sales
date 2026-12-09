@@ -1,5 +1,5 @@
 {
- "_about": "2026-12-07: ?ms_email_id= (admins only) for Outlook Sync's Emails tab side panel. Applied to tf1qeZD4DodYo2i4 and published 2026-12-07 on request: active a50337e5-2e64-4267-b0ba-5b36f5ac924c, rollback a4122525-74e3-45da-80c5-442018a4a030.",
+ "_about": "2026-12-07: ?ms_email_id= (admins only) for Outlook Sync's Emails tab side panel. Applied to tf1qeZD4DodYo2i4 and published 2026-12-07 on request: active a50337e5-2e64-4267-b0ba-5b36f5ac924c, rollback a4122525-74e3-45da-80c5-442018a4a030. Superseded 2026-12-09: Validate now reads the token's roles claim, see customer-emails-roles.ops.json (the ADMINS list below is history).",
  "workflowId": "tf1qeZD4DodYo2i4",
  "operations": [
   {

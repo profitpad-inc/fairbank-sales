@@ -26,6 +26,7 @@ Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does
   - `https://n8n.fairbankequipment.com/webhook/fairbank-product-inquiry?...` (customer search: `e_customer_name=<text>`; `e_customer_id` alone does not work)
   - `https://n8n.fairbankequipment.com/webhook/e-order-placement/admin/dashboard?months=7` (Users page Dashboard tab; read-only; needs an admin's session token; about 20 s, it pages through HubSpot searches)
 - `e-order-placement/reports` also takes `&contacts=none|some` (Top and All Customers, 2026-12-08).
+- `https://n8n.fairbankequipment.com/webhook/e-order-placement/prospecting?stage=new&owner=all` (Prospecting page; read-only; needs a session token; `stage` = new, attempting, connected, nurture, prospect, customer or disqualified; added 2026-12-09)
 - **Do not send POST, PUT, PATCH or DELETE requests** to any webhook. That includes `e-order-placement/contact-create` (creates a real HubSpot contact), `e-order-placement/contact-update` (changes a real HubSpot contact) and `e-order-placement/contact-link`. A POST to `e-order-placement/outlook` overwrites the live Outlook sync settings in production; a POST to `e-order-placement/*` or `update-hs-deal` writes to live Eclipse orders or HubSpot deals.
 - Keep the existing navy and gold colour scheme, the Barlow and Barlow Condensed fonts, and the visual style unless the user asks otherwise.
 - Don't ask me to commit/push, the user will say when they want to commit
@@ -39,6 +40,7 @@ Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does
 - Yes: `docs/product-lookup/*` (added 2026-10-23, on request)
 - Yes: `docs/sales-outreach/*` (added 2026-10-29, on request)
 - Yes: `docs/sales-blitz/*` (added 2026-12-03, on request)
+- Yes: `docs/prospecting/*` (added 2026-12-09, on request: the new Prospecting page)
 - Yes: `docs/auth.js`, `README.md`, `HANDOFF.md`, `AGENTS.md`
 - Yes: `handoff/*`, `CHANGELOG.md` (added 2026-12-07, when HANDOFF.md was split)
 - Yes: `docs/shared/*` (added 2026-12-07, shared front-end scripts)

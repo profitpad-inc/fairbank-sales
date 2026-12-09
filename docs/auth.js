@@ -29,8 +29,8 @@
    whose e_user_id was cleared) is signed out on their next open. A
    session left unopened for 48 hours ends and needs HubSpot sign-in.
 
-   Acting as another rep: only the admin logins (ACT_AS_EMAILS or
-   ACT_AS_HS_USER_ID) may add ?e_user_id=XXX to a page's URL. The page
+   Acting as another rep: only logins whose token has the act_as role may
+   add ?e_user_id=XXX to a page's URL. The page
    then works as that rep: window.FB_USER holds their e_user_id and the
    rest of their HubSpot user (user-lookup flow), with the real login in
    FB_USER.acting_for. window.FB_USER_READY resolves once that lookup is
@@ -65,14 +65,9 @@
   // only once that webhook uses the same JWT credential in n8n.
   var PROTECTED = ['e-order-placement/', 'sales-outreach/', 'fairbank-product-inquiry'];
 
-  // The only logins that may act as another rep with ?e_user_id=
-  // (lower case emails; the HubSpot user id is Chris Becher's).
-  var ACT_AS_EMAILS = [
-    'chris.becher@profitpad.com',
-    'ali.ismail@profitpad.com',
-    'darrinc@fairbankequipment.com',
-  ];
-  var ACT_AS_HS_USER_ID = '62490421';
+  // Who may act as another rep is the act_as role in the session token
+  // (the 'roles' row of fairbank_sales_settings, 2026-12-09: the email list
+  // that was here moved there only).
   var USER_LOOKUP_URL = N8N + 'e-order-placement/user';
 
   var KEY_SESSION = 'fb_session';
@@ -119,9 +114,10 @@
 
   // Roles from the session token (2026-12-07): ['admin', 'exec', 'act_as']
   // as they apply, from the 'roles' row of fairbank_sales_settings (set by
-  // auth-refresh). Left off when the token has none (older token, or the row
-  // could not be read), so rail.js and the act-as check fall back to their
-  // own lists.
+  // auth-refresh). Left off when the token has none (a fresh sign-in before
+  // its first refresh, or the row could not be read); rail.js and the act-as
+  // check then treat the login as a plain rep (no fallback lists since
+  // 2026-12-09).
   function withRoles(u, roles) {
     if (Array.isArray(roles)) u.roles = roles.map(String);
     else delete u.roles;
@@ -175,11 +171,8 @@
   // ?e_user_id=XXX on an admin login: the rep to act as (upper case), or
   // '' when there is none, it is the admin's own id or this is not an admin.
   function actAsIdFor(c) {
-    // The token's act_as role when it has roles, else the lists above.
-    var mine = Array.isArray(c.roles) ? c.roles.indexOf('act_as') >= 0 :
-      (ACT_AS_EMAILS.indexOf(String(c.email || '').trim().toLowerCase()) >= 0 ||
-      String(c.hs_user_id || '') === ACT_AS_HS_USER_ID || String(c.sub || '') === ACT_AS_HS_USER_ID);
-    if (!mine) return '';
+    // The token's act_as role only.
+    if (!Array.isArray(c.roles) || c.roles.indexOf('act_as') < 0) return '';
     var q = new URLSearchParams(window.location.search.replace(/^\?/, '').replace(/\?/g, '&'));
     var id = String(q.get('e_user_id') || '').trim().toUpperCase();
     return id && id !== String(c.e_user_id || '').toUpperCase() ? id : '';
@@ -276,8 +269,12 @@
   }
 
   // Sliding session: a fresh 48-hour token each time a page opens.
+  // A token with no roles claim (a fresh HubSpot sign-in: auth-hubspot does
+  // not add roles) is refreshed at once, so admins and execs get their roles
+  // without waiting REFRESH_AFTER_S (2026-12-09).
   function refreshSession() {
-    if (Date.now() / 1000 - Number(claims.iat || 0) < REFRESH_AFTER_S) return;
+    var noRoles = !Array.isArray(claims.roles);
+    if (!noRoles && Date.now() / 1000 - Number(claims.iat || 0) < REFRESH_AFTER_S) return;
     nativeFetch(REFRESH_URL, { headers: { Authorization: 'Bearer ' + token } })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {

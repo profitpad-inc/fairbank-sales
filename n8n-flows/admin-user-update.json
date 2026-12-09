@@ -30,7 +30,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Admins who may read and change HubSpot user settings (Eclipse user ids,\n// upper case). Keep in step with ADMIN_USERS in docs/order-placement/app.js.\nconst ADMINS = ['BECCHR'];\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst h = item.headers || {};\nconst m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);\nif (!m) return [{ json: { ok: false, statusCode: 401, body: { error: 'No session token.' } } }];\nreturn [{ json: { ok: true, token: m[1], ADMINS, HUB_ID, query: item.query || {}, reqBody: item.body || {} } }];\n"
+        "jsCode": "// Who is an admin comes from the session token's roles claim (Check admin).\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst h = item.headers || {};\nconst m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);\nif (!m) return [{ json: { ok: false, statusCode: 401, body: { error: 'No session token.' } } }];\nreturn [{ json: { ok: true, token: m[1], HUB_ID, query: item.query || {}, reqBody: item.body || {} } }];\n"
       },
       "name": "Read token",
       "type": "n8n-nodes-base.code",
@@ -102,7 +102,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// The JWT node checked the signature and expiry with the session secret.\nconst cfg = $('Read token').first().json;\nconst r = $input.first().json;\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nif (r.error) return deny(401, 'Session is not valid. Sign in again.');\nconst c = r.payload || r;\nif (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nconst me = String(c.e_user_id || '').trim().toUpperCase();\nif (!cfg.ADMINS.includes(me)) return deny(403, 'Only admins can manage users.');\nreturn [{ json: { ok: true, admin: me } }];\n"
+        "jsCode": "// The JWT node checked the signature and expiry with the session secret.\nconst cfg = $('Read token').first().json;\nconst r = $input.first().json;\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nif (r.error) return deny(401, 'Session is not valid. Sign in again.');\nconst c = r.payload || r;\nif (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nconst me = String(c.e_user_id || '').trim().toUpperCase();\n// Admins: the token's roles claim, from the 'roles' row of\n// fairbank_sales_settings (added by session refresh). No claim: not an admin.\nconst roles = Array.isArray(c.roles) ? c.roles : [];\nif (!roles.includes('admin')) return deny(403, 'Only admins can manage users.');\nreturn [{ json: { ok: true, admin: me } }];\n"
       },
       "name": "Check admin",
       "type": "n8n-nodes-base.code",
