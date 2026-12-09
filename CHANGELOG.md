@@ -2,7 +2,33 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, customer panel buttons side by side on desktop too** (on request: "lets have this on desktop too"). The Customers panel's Orders and + New ship-to buttons share one row at every width, not only below 768px; Orders alone still fills the row. Not checked in a browser.
+
 **2026-12-08, customer panel buttons side by side on phones** (on request). Below 768px the Customers panel's Orders and + New ship-to buttons share one row (`.fcu-panel__actions` in `docs/order-placement/styles.css`); a customer with no New ship-to keeps Orders full width. Desktop unchanged. Not checked in a browser.
+
+**2026-12-09, Product Lookup on phones: id pill beside the name, smaller name** (on request). The id pill stays on the name's first line, and the name is 22px under 768px (was 26px), still 18px at 360px and under (on request). CSS only; not checked in a browser.
+
+**2026-12-09, Product Lookup on phones: Change product beside "Product Lookup"** (on request, from a phone screenshot). Under 768px the button sits on the kicker's line instead of its own row above it, and the title runs full width below. CSS only (`styles.css`); not checked in a browser.
+
+**2026-12-09, Product Lookup status chips: include only** (on request: "don't need the excluded function"). A chip click now toggles on (✓) and off; the red struck-through exclude step and `&exclude=` are gone (old links' `&exclude=` is ignored and dropped from the URL on the next chip click). `app.js` passes `node --check`; not checked in a browser.
+
+**2026-12-09, Product tab: no AG / LP or Bill / Ship pills on level customers** (on request). Levels 4 to 1 show the id pill, name and address only; a chosen customer keeps all the pills. `app.js` passes `node --check`; not checked in a browser.
+
+**2026-12-09, Stock by branch: total lined up with the qty pills** (on request: "nudge the total stock left a bit"). The Total stock number sits in an uncoloured `fop-stock` box, so it centres under the branch qty pills. `app.js` passes `node --check`; not checked in a browser.
+
+**2026-12-09, Product Lookup loads the open tab first** (on request: "seems like it's not loading the price info until it also loads the orders and customers. shouldn't it load the tab its on first?"). Both calls used to start together; the orders call is faster (1.7 s vs 2.4 s in executions 460049 to 460051), so the counts showed before the price. Now on Product the orders call waits for the price on screen, and on Orders or Customers the pricing waits for the orders; clicking the other tab early asks for its data at once. `app.js` passes `node --check`; not checked in a browser.
+
+**2026-12-08, Product Lookup: Change product at the first title line; tabs stay put** (on request, from screenshots). From 768px up Change product lines up with the title's first line however long the name is (a blank kicker and a one-line title-sized box beside the title). The tabs no longer drop a few pixels on Orders and Customers: the Product tab and a loading list tab draw a hidden stand-in the size of the search box (desktop only). `app.js` passes `node --check`; not checked in a browser.
+
+**2026-12-08, Product tab: customer shown like the Customers table, with address** (on request). The priced customer is now the id, AG / LP and Bill / Ship pills, the name up to the first " - ", and the address under it. Customer records (level customers and a chosen or URL customer) now come from `e-order-placement/customers?q=.<id>&owner=all`, which has the address and flag; the customer search still uses the inquiry flow. Level cache key is now `pl-level-customers-2`. `app.js` passes `node --check`; not checked in a browser or against the live webhooks. Details in `handoff/pages.md`.
+
+**2026-12-08, Product tab: customer name lined up with the id pill** (on request: "the name is slightly too high compared to the id pill"). The priced customer's name and id pill now share a text baseline (`styles.css`, card only; the Customers tab rows are unchanged). Not checked in a browser.
+
+**2026-12-08, Product tab: customer name stays put on Choose** (on request, from screenshots of level 1 and Choose). Change customer made the row taller, so the name sat lower than on a level. From 768px up the button now takes no height in the row (`.pl-cust-card__end`, `styles.css`); phones unchanged. Not checked in a browser.
+
+**2026-12-08, Product Lookup: Change product stays beside the name** (on request, from a screenshot where a long product name pushed it onto its own line). From 768px up the header no longer wraps; the product name wraps instead (`.pl-top` in `styles.css`). Phones keep the button above the title as before. `app.js` passes `node --check`; not checked in a browser.
+
+**2026-12-08, Product tab: no HubSpot link** (on request: "remove the HubSpot link"). The priced customer's card under the price level selector shows only the id and name (plus Change customer on Choose); `HS_COMPANY` and its CSS rule are gone. `app.js` passes `node --check`; not checked in a browser.
 
 **2026-12-08, Product tab: fewer calls on open** (on request, page changes 1, 2 and 4 from the efficiency ideas). The level customers' names and price classes are kept in localStorage for a day (`pl-level-customers`), so the 4 id searches run once a day per browser instead of on every page load. The customer on screen is priced first and the other levels after it answers, instead of all at once. Pricing answers are kept 5 minutes per product and customer, so reopening a product or using Back asks nothing (Retry still asks). `app.js` passes `node --check`; not checked in a browser. Details in `handoff/pages.md`.
 

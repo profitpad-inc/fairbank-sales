@@ -18,7 +18,7 @@
 // An order opens in order placement at the generation that has the product
 // (?e_sorder_id=S2738846.0001); a customer opens its orders list there
 // (?e_customer_id=…). ?e_product_id=106331 opens a product straight away,
-// &view=orders or &view=customers shows that tab, &include=Bid&exclude=Cancel
+// &view=orders or &view=customers shows that tab, &include=Bid,Invoice
 // sets the status filter, and &e_customer_id=60623 is the pricing customer
 // on the Product tab (kept when the product changes).
 //
@@ -40,10 +40,12 @@
   // The flow the old Product Inquiry page used (and order placement uses
   // for pricing); auth.js adds the session token (it is in PROTECTED).
   var INQUIRY = "https://n8n.fairbankequipment.com/webhook/fairbank-product-inquiry";
-  var HS_COMPANY = "https://app.hubspot.com/contacts/43793456/record/0-2/";
+  // The Customers page's list (HubSpot companies with the address and the
+  // Bill To / Ship To flag); ?q=.<id>&owner=all finds one customer.
+  var CUSTOMERS = "https://n8n.fairbankequipment.com/webhook/e-order-placement/customers";
   var ORDER_PAGE = "../order-placement/";
   var COST_KEY = "pl-show-cost"; // the "Cost and margin" switch, remembered
-  var LEVELS_KEY = "pl-level-customers"; // the level customers' records, kept a day
+  var LEVELS_KEY = "pl-level-customers-2"; // the level customers' records (with address), kept a day
   var LEVELS_TTL = 24 * 60 * 60 * 1000;
   var PRICE_TTL = 5 * 60 * 1000;          // a product and customer's pricing, kept 5 minutes
   // Price level customers (user, 2026-12-08): the Product tab prices the
@@ -164,10 +166,10 @@
       product: null,        // { e_product_id, name, uom }
       tab: "product",       // product | orders | customers
       filter: "",
-      statuses: {},         // Eclipse status → "in" | "out" (status filter chips)
+      statuses: {},         // Eclipse status → "in" (status filter chips that are on)
       deals: null,          // { loading, error, data } for the open product
       pick: "4",            // price level shown: "4" | "3" | "2" | "1" | "choose"
-      customer: null,       // the chosen customer (pick "choose") { e_customer_id, name, price_class, hs_customer_id }
+      customer: null,       // the chosen customer (pick "choose") { e_customer_id, name, price_class, address fields once found }
       inqBy: {},            // e_customer_id → { loading, error, data } for the open product
       showCost: readCost(), // unit cost, margin and list price shown
     };
@@ -296,9 +298,13 @@
       if (push) state.statuses = {};
       setParams({ e_product_id: p.e_product_id, view: tabParam() }, push);
       if (push) saveStatuses();
-      loadDeals();
+      // The open tab's data first, the other once it answers: on Product the
+      // price on screen, then the orders (tab counts show "…" until then);
+      // on Orders or Customers the orders, then the pricing.
       state.inqBy = {};
-      loadAllPricing();
+      state.deals = { loading: true, waiting: true };
+      if (state.tab === "product") loadAllPricing(startDeals);
+      else loadDeals().then(function () { loadAllPricing(); });
       render();
     }
 
@@ -335,6 +341,7 @@
       setParams({ e_customer_id: c.e_customer_id, level: "choose" }, false);
       loadInquiry(c.e_customer_id);
       render();
+      fillCustomer(c.e_customer_id);
     }
 
     function clearCustomer() {
@@ -345,24 +352,30 @@
       if (el) el.focus();
     }
 
-    // Name, price class and HubSpot id for a customer id (id search, leading
-    // dot); then(hit or undefined).
+    // The Customers page's row for a customer id: name, price class,
+    // address, Bill To / Ship To flag; then(hit or undefined).
     function findCustomer(id) {
-      return getJson({ e_customer_name: "." + id }, INQUIRY).then(function (d) {
-        return (Array.isArray(d.e_customers) ? d.e_customers : []).filter(function (x) { return String(x.e_customer_id) === String(id); })[0];
+      return getJson({ q: "." + id, owner: "all" }, CUSTOMERS).then(function (d) {
+        return (Array.isArray(d.customers) ? d.customers : []).filter(function (x) { return String(x.e_customer_id) === String(id); })[0];
       });
     }
 
-    // &e_customer_id: pricing starts at once; the name and price class come
-    // from the id search.
-    function customerFromUrl(id) {
-      state.customer = { e_customer_id: id, name: "" };
+    // Fills the chosen customer (picked from the search, or from the URL)
+    // with its full row, if it is still the chosen one.
+    function fillCustomer(id) {
       findCustomer(id).then(function (hit) {
-        if (hit && state.customer && state.customer.e_customer_id === id) {
+        if (hit && state.customer && String(state.customer.e_customer_id) === String(id)) {
           state.customer = hit;
           render();
         }
-      }).catch(function () { /* the card keeps the id */ });
+      }).catch(function () { /* the card keeps what the search gave */ });
+    }
+
+    // &e_customer_id: pricing starts at once; the name, price class and
+    // address come from the Customers page's list.
+    function customerFromUrl(id) {
+      state.customer = { e_customer_id: id, name: "" };
+      fillCustomer(id);
     }
 
     // The four level customers' names and price classes: from localStorage
@@ -401,12 +414,13 @@
     // other level customers and the chosen customer once it answers, so
     // Eclipse isn't asked five times at once. A level clicked before then
     // is asked for at once (setPick).
-    function loadAllPricing() {
+    function loadAllPricing(after) {
       resolveLevels();
       var map = state.inqBy;
       var shown = pricingCustomer();
       (shown ? loadInquiry(shown.e_customer_id) : Promise.resolve()).then(function () {
         if (state.inqBy !== map) return;
+        if (after) after();
         LEVELS.forEach(function (l) { loadInquiry(l.id); });
         if (state.customer) loadInquiry(state.customer.e_customer_id);
       });
@@ -443,11 +457,16 @@
       });
     }
 
+    // Starts the orders call if pickProduct() held it back for the price.
+    function startDeals() {
+      if (state.product && state.deals && state.deals.waiting) loadDeals();
+    }
+
     function loadDeals() {
       var seq = ++dealsSeq;
       var id = state.product.e_product_id;
       state.deals = { loading: true };
-      getJson({ e_product_id: id }).then(function (d) {
+      return getJson({ e_product_id: id }).then(function (d) {
         if (seq !== dealsSeq) return;
         state.deals = { data: d };
         render();
@@ -474,11 +493,10 @@
 
     function allOrders() { return (state.deals && state.deals.data && state.deals.data.orders) || []; }
 
-    // Status filter: a generation passes when its status is not excluded
-    // and, if any status is included, is one of them.
+    // Status filter: when any status is on, a generation passes only with
+    // one of them. (Excluding a status was dropped 2026-12-09, on request.)
     function genPasses(g) {
       var mark = state.statuses[g.status];
-      if (mark === "out") return false;
       var anyIn = Object.keys(state.statuses).some(function (s) { return state.statuses[s] === "in"; });
       return !anyIn || mark === "in";
     }
@@ -507,7 +525,7 @@
       }).map(function (s) { return { status: s, count: n[s] }; });
     }
 
-    // Chips cycle on click: off → include (✓) → exclude (✕) → off.
+    // A click turns a chip on (✓, only these statuses) or off.
     function statusChipsHtml() {
       var list = statusCounts();
       if (!list.length) return "";
@@ -516,9 +534,9 @@
         '<span class="pl-statuses__lbl">Status</span>' +
         list.map(function (s) {
           var mark = state.statuses[s.status] || "";
-          var title = mark === "in" ? "Included. Click to exclude." : mark === "out" ? "Excluded. Click to clear." : "Click to include only this status.";
+          var title = mark === "in" ? "Included. Click to clear." : "Click to include only this status.";
           return '<button type="button" class="pl-st' + (mark ? " pl-st--" + mark : "") + '" data-status="' + esc(s.status) + '" title="' + title + '" aria-pressed="' + (mark ? "true" : "false") + '">' +
-            (mark === "in" ? '<span class="pl-st__mark" aria-hidden="true">✓</span>' : mark === "out" ? '<span class="pl-st__mark" aria-hidden="true">✕</span>' : "") +
+            (mark === "in" ? '<span class="pl-st__mark" aria-hidden="true">✓</span>' : "") +
             esc(statusLabel(s.status)) + ' <span class="pl-st__n">' + s.count.toLocaleString("en-US") + "</span></button>";
         }).join("") +
         (any ? '<button type="button" class="pl-st__clear" data-action="clear-statuses">Clear</button>' : "") +
@@ -526,24 +544,23 @@
     }
 
     function cycleStatus(s) {
-      var next = { "": "in", "in": "out", "out": "" }[state.statuses[s] || ""];
-      if (next) state.statuses[s] = next; else delete state.statuses[s];
+      if (state.statuses[s]) delete state.statuses[s]; else state.statuses[s] = "in";
       saveStatuses();
       render();
     }
 
-    // &include=Bid,Invoice&exclude=Cancel (replaced, not pushed).
+    // &include=Bid,Invoice (replaced, not pushed); an old link's &exclude=
+    // is ignored and dropped.
     function saveStatuses() {
       var pick = function (mark) {
         return Object.keys(state.statuses).filter(function (s) { return state.statuses[s] === mark; }).join(",") || null;
       };
-      setParams({ include: pick("in"), exclude: pick("out") }, false);
+      setParams({ include: pick("in"), exclude: null }, false);
     }
 
     function readStatuses(p) {
       state.statuses = {};
       String(p.get("include") || "").split(",").filter(Boolean).forEach(function (s) { state.statuses[s] = "in"; });
-      String(p.get("exclude") || "").split(",").filter(Boolean).forEach(function (s) { state.statuses[s] = "out"; });
     }
 
     // One entry per ship-to on the product's orders, most recent order first.
@@ -635,6 +652,56 @@
     // Product tab (the old Product Inquiry page): a price level selector
     // (4, 3, 2, 1, Choose), the customer priced, then price class, volume
     // pricing and stock by branch for that customer.
+    // The customer the way the Customers table's first column shows it
+    // (order-placement app.js cuShortName / cuKind / cuFlagPills / cuAddress):
+    // id pill, AG / LP, Bill / Ship, the name up to the first " - ", and the
+    // address under it.
+    function shortName(name) {
+      return String(name || "").trim().replace(/^-\s*/, "").split(" - ")[0].trim();
+    }
+    function kindOf(name) {
+      var m = String(name || "").match(/\s-\s(AG|LP)\s-\s/);
+      return m ? m[1] : "";
+    }
+    // billto_shipto_flag, or the composite name's "Bill" / "Ship" /
+    // "Bill/Ship" part while the full row is not in yet.
+    function flagOf(c) {
+      if (c.billto_shipto_flag) return c.billto_shipto_flag;
+      var parts = String(c.name || "").split(" - ").map(function (x) { return x.trim(); });
+      if (parts.indexOf("Bill/Ship") !== -1) return "bill_to;ship_to";
+      if (parts.indexOf("Bill") !== -1) return "bill_to";
+      if (parts.indexOf("Ship") !== -1) return "ship_to";
+      return "";
+    }
+    function flagPill(flag) {
+      var parts = String(flag || "").split(";");
+      var bill = parts.indexOf("bill_to") !== -1, ship = parts.indexOf("ship_to") !== -1;
+      if (bill && ship) {
+        return '<span class="fcu-pill fcu-pill--both" title="Bill To / Ship To">' +
+          '<span class="fcu-pill__half fcu-pill--bill">B</span><span class="fcu-pill__half fcu-pill--ship">S</span></span>';
+      }
+      if (bill) return '<span class="fcu-pill fcu-pill--bill" title="Bill To">Bill</span>';
+      if (ship) return '<span class="fcu-pill fcu-pill--ship" title="Ship To">Ship</span>';
+      return "";
+    }
+    function addressOf(c) {
+      var cityLine = [c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      return [c.address, c.address2, cityLine].filter(Boolean).join(", ");
+    }
+    function custHeadHtml(c) {
+      // A level customer shows only its id pill (on request, 2026-12-09).
+      var level = state.pick !== "choose";
+      var kind = level ? "" : kindOf(c.name), addr = addressOf(c);
+      return '<div class="pl-cust__top">' +
+        '<span class="fcu-namepills">' +
+        '<span class="fcu-pill fcu-pill--id" title="E customer ID">' + esc(c.e_customer_id) + "</span>" +
+        (kind ? '<span class="fcu-pill fcu-pill--' + kind.toLowerCase() + '">' + kind + "</span>" : "") +
+        (level ? "" : flagPill(flagOf(c))) +
+        "</span>" +
+        '<b title="' + esc(c.name || "") + '">' + esc(shortName(c.name) || "Customer " + c.e_customer_id) + "</b></div>" +
+        (addr ? '<div class="pl-cust__addr">' + esc(addr) + "</div>" : "");
+    }
+
     function customerCardHtml() {
       var seg = function (p, label, title) {
         var on = state.pick === p;
@@ -657,10 +724,9 @@
       } else {
         who = '<div class="pl-cust-card">' +
           '<div class="pl-cust-card__main">' +
-          '<div class="pl-cust__top"><span class="fop-badge">' + esc(c.e_customer_id) + "</span><b>" + esc(c.name || "Customer " + c.e_customer_id) + "</b></div>" +
+          custHeadHtml(c) +
           "</div>" +
           '<div class="pl-cust-card__end">' +
-          (c.hs_customer_id ? '<a class="fop-xlink" href="' + esc(HS_COMPANY + c.hs_customer_id) + '" target="_blank" rel="noopener noreferrer">HubSpot</a>' : "") +
           (state.pick === "choose" ? '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-customer">Change customer</button>' : "") +
           "</div></div>";
       }
@@ -713,7 +779,7 @@
       }).join("");
       var stockHtml = stock.length
         ? '<table class="fop-table pl-table"><thead><tr><th>Branch</th><th class="pl-num">Qty</th></tr></thead><tbody>' + stockRows +
-          '</tbody><tfoot><tr><td>Total stock</td><td class="pl-num">' + esc(qtyText(total)) + "</td></tr></tfoot></table>"
+          '</tbody><tfoot><tr><td>Total stock</td><td class="pl-num"><span class="fop-stock">' + esc(qtyText(total)) + "</span></td></tr></tfoot></table>"
         : '<div class="fop-muted">No stock information available.</div>';
 
       return '<div class="fop-card">' + stats + "</div>" +
@@ -743,7 +809,9 @@
         (listTab && dl.data
           ? '<input id="pl-filter" class="fop-input pl-filter" type="search" autocomplete="off" spellcheck="false" value="' + esc(state.filter) + '" ' +
             'placeholder="' + (state.tab === "customers" ? "Search customers by name or ID" : "Search orders by customer, order or PO") + '" aria-label="Search the list">'
-          : "") +
+          // A hidden stand-in of the same size, so the tabs sit at the same
+          // height on every tab (desktop; phones hide it).
+          : '<input class="fop-input pl-filter pl-filter--ghost" tabindex="-1" aria-hidden="true" disabled>') +
         "</div>";
       var body;
       if (!listTab) body = customerCardHtml() + pricingHtml();
@@ -761,11 +829,15 @@
       body = bar + body;
       return (
         '<div class="fop-wrap fop-wrap--orders">' +
-        '<div class="fop-top"><div>' +
+        '<div class="fop-top pl-top"><div class="pl-top__main">' +
         '<div class="fop-kicker">Product Lookup</div>' +
         '<h1 class="fop-h1 pl-title"><span class="fop-badge" title="Eclipse product id">' + esc(p.e_product_id) + "</span> " + esc(name || "Product " + p.e_product_id) + "</h1>" +
         "</div>" +
-        '<div class="fop-row"><button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-product">Change product</button></div></div>' +
+        // A blank kicker and a box one title line tall (it has the title's
+        // classes, so its font size follows every .fop-h1 rule): the button
+        // sits at the title's first line however many lines the name takes.
+        '<div class="fop-row pl-top__side"><div class="fop-kicker pl-top__ghost" aria-hidden="true">&nbsp;</div>' +
+        '<div class="fop-h1 pl-top__end"><button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-product">Change product</button></div></div></div>' +
         body + "</div>"
       );
     }
@@ -855,6 +927,10 @@
       else if (t.hasAttribute("data-status")) cycleStatus(t.getAttribute("data-status"));
       else if (t.hasAttribute("data-tab")) {
         state.tab = t.getAttribute("data-tab");
+        // A tab clicked before its data was asked for: ask now (both skip
+        // what is already loaded or loading).
+        if (state.tab !== "product") startDeals();
+        else loadAllPricing();
         setParams({ view: tabParam() }, false);
         acClose();
         render();

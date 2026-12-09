@@ -11,15 +11,43 @@ a.fop-order { text-decoration: none; }
 /* Id tile left of the product name, which wraps beside it. */
 .pl-title { display: flex; align-items: flex-start; gap: 10px; line-height: 1.2; }
 .pl-title .fop-badge { flex: none; margin-top: .3em; font-size: 14px; }
+/* Change product stays beside the title; the name wraps first (2026-12-08).
+   Phones keep order placement's layout (buttons above the title). */
+.pl-top { flex-wrap: nowrap; }
+.pl-top__main { flex: 1 1 auto; min-width: 0; }
+.pl-top > .fop-row { flex: none; }
+/* Change product at the title's first line, not its last (2026-12-08). */
+@media (min-width: 768px) {
+  .pl-top { align-items: flex-start; }
+  .pl-top__side { flex-direction: column; align-items: flex-end; gap: 0; flex-wrap: nowrap; }
+  .pl-top__end { display: flex; align-items: flex-end; height: 1.2em; line-height: 1.2; }
+}
+/* Phones (2026-12-09, on request): Change product on the "Product Lookup"
+   line, the title full width under both. */
+@media (max-width: 767px) {
+  .pl-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+  .pl-top__main { display: contents; }
+  .pl-top__main > .fop-kicker { grid-row: 1; grid-column: 1; }
+  .pl-top > .pl-top__side { grid-row: 1; grid-column: 2; align-self: center; order: 0; }
+  .pl-top__main > .pl-title { grid-row: 2; grid-column: 1 / -1; }
+  /* Id pill on the name's first line (order placement's phone .fop-h1
+     wraps, which put the pill on a line of its own), and a smaller name:
+     22px here, 18px at 360px and under as before (2026-12-09, on request). */
+  .pl-title { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  html .pl-title { font-size: 22px; }
+  .pl-top__ghost { display: none; }
+  .pl-top__end { margin: 0; }
+}
 
 /* Orders / Customers tabs with the list search beside them. */
 .pl-bar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--steel); }
 .pl-bar .fop-tabs { flex: none; }
 .pl-filter { flex: 1; min-width: 220px; max-width: 360px; margin: 0 0 8px auto; }
+.pl-filter--ghost { visibility: hidden; }
 .pl-count { margin-left: 4px; color: var(--muted); font-weight: 500; }
 
-/* Status filter chips: off (outline), included (accent, ✓), excluded
-   (red, ✕, struck through). A click cycles off → include → exclude → off. */
+/* Status filter chips: off (outline) or included (accent, ✓); a click
+   toggles. Excluded chips were dropped 2026-12-09, on request. */
 .pl-statuses { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pl-statuses__lbl { margin-right: 4px; font-size: 13px; color: var(--muted); }
 .pl-st {
@@ -32,8 +60,6 @@ a.fop-order { text-decoration: none; }
 .pl-st__n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .pl-st__mark { font-weight: 600; }
 .pl-st--in { color: var(--gold-lt); border-color: var(--gold); background: rgba(200, 150, 42, .14); }
-.pl-st--out { color: var(--err-text); border-color: rgba(255, 95, 95, .45); background: rgba(255, 95, 95, .1); text-decoration: line-through; }
-.pl-st--out .pl-st__mark { text-decoration: none; }
 html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
 .pl-st__clear { padding: 3px 6px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; cursor: pointer; text-decoration: underline; }
 .pl-st__clear:hover { color: var(--text); }
@@ -68,8 +94,18 @@ html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
 .pl-pricefor .fop-hint { margin-top: -4px; }
 .pl-cust-card { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
 .pl-cust-card__main { flex: 1 1 220px; min-width: 0; }
+/* Pills (id, AG / LP, Bill / Ship) then the short name, as in the
+   Customers table; the address under them (2026-12-08). */
+.pl-cust-card .pl-cust__top { align-items: center; }
+.pl-cust__addr { margin-top: 4px; color: var(--muted); font-size: 14px; }
 .pl-cust-card__end { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.pl-cust-card__end .fop-xlink { align-self: center; }
+/* Change customer takes no height, so the name sits where it does on a
+   level (2026-12-08). Under 768px the button may wrap below the name, so
+   it keeps its height there. */
+@media (min-width: 768px) {
+  .pl-cust-card { flex-wrap: nowrap; }
+  .pl-cust-card__end { height: 0; flex: none; flex-wrap: nowrap; }
+}
 
 .pl-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .pl-stat {
@@ -90,7 +126,12 @@ html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
   .pl-bar { border-bottom: 0; }
   .pl-bar .fop-tabs { width: 100%; border-bottom: 1px solid var(--steel); }
   .pl-filter { max-width: none; width: 100%; margin: 0; }
+  .pl-filter--ghost { display: none; }
   .pl-inq { grid-template-columns: 1fr; }
   .pl-stat { flex-basis: 40%; }
   .pl-stat__val { font-size: 19px; }
+}
+
+@media (max-width: 360px) {
+  html .pl-title { font-size: 18px; }
 }
