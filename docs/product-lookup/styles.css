@@ -76,7 +76,7 @@ html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
 .pl-qty { margin-left: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Product tab (the old Product Inquiry page, 2026-12-08). */
-/* Price level selector: 4 3 2 1 Choose, one segmented row. */
+/* Price level selector: 4 3 2 1 Select Customer, one segmented row. */
 .pl-pricefor { display: flex; flex-direction: column; gap: 12px; }
 .pl-levels { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .pl-levels__lbl { margin: 0; }
@@ -90,6 +90,12 @@ html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
 .pl-seg__btn:hover { background: var(--row-hover); }
 .pl-seg__btn:focus-visible { outline: 2px solid var(--gold-lt); outline-offset: -2px; }
 .pl-seg__btn--on, .pl-seg__btn--on:hover { color: var(--on-gold); background: var(--gold); }
+/* Select Customer reads just "Select" at 360px and under (2026-12-09, on request). */
+.pl-seg__short { display: none; }
+@media (max-width: 360px) {
+  .pl-seg__long { display: none; }
+  .pl-seg__short { display: inline; }
+}
 .pl-cust-search .fop-input { width: 100%; }
 .pl-pricefor .fop-hint { margin-top: -4px; }
 .pl-cust-card { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
@@ -98,6 +104,20 @@ html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
    Customers table; the address under them (2026-12-08). */
 .pl-cust-card .pl-cust__top { align-items: center; }
 .pl-cust__addr { margin-top: 4px; color: var(--muted); font-size: 14px; }
+/* A picked customer (Select Customer) is a link that opens the customer
+   panel; level customers are plain (.pl-cust-static) (2026-12-09). */
+.pl-cust-open { display: block; color: inherit; text-decoration: none; border-radius: 6px; }
+.pl-cust-open:hover .pl-cust__top b { color: var(--gold-lt); text-decoration: underline; }
+.pl-cust-open:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+/* The customer panel sits outside #app (.pl-panel-host, app.js), so it
+   gets order placement's type rule for .fop-app here. */
+html .pl-panel-host,
+html .pl-panel-host *:not(svg):not(path) {
+  font-family: 'Lexend Deca', 'Barlow', sans-serif !important;
+  letter-spacing: normal !important;
+  text-transform: none !important;
+}
+html .pl-panel-host { font-size: 14px; color: var(--text); }
 .pl-cust-card__end { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 /* Change customer takes no height, so the name sits where it does on a
    level (2026-12-08). Under 768px the button may wrap below the name, so
@@ -134,4 +154,12 @@ html[data-theme="light"] .pl-st--in { background: rgba(0, 145, 174, .1); }
 
 @media (max-width: 360px) {
   html .pl-title { font-size: 18px; }
+}
+
+/* Phones: 24px under the last card (2026-12-09, on request). Order
+   placement's phone rule leaves 96px (--fop-bar-h) for its order action
+   bar, which this page does not have; the bottom tab bar has its own room
+   (body padding). */
+@media (max-width: 767px) {
+  main.fop-app[data-page="product-lookup"] { padding-bottom: 24px; }
 }

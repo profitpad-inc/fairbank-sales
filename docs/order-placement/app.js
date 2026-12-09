@@ -8204,6 +8204,7 @@
     arrowUpDown: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
     shoppingCart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
     userCog: '<path d="M10 15H6a4 4 0 0 0-4 4v2"/><path d="m14.305 16.53.923-.382"/><path d="m15.228 13.852-.923-.383"/><path d="m16.852 12.228-.383-.923"/><path d="m16.852 17.772-.383.924"/><path d="m19.148 12.228.383-.923"/><path d="m19.53 18.696-.382-.924"/><path d="m20.772 13.852.924-.383"/><path d="m20.772 16.148.924.383"/><circle cx="18" cy="15" r="3"/><circle cx="9" cy="7" r="4"/>',
+    wheat: '<path d="M2 22 16 8"/><path d="M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"/><path d="M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z"/><path d="M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/><path d="M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/><path d="M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"/>',
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
     route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
@@ -14142,7 +14143,7 @@
       '<header class="fcu-head">' +
       // "Project " drops when the title would wrap (2026-12-02, on request):
       // fitTitle() below hides it once "Harvest" falls to a second line.
-      '<div class="fcu-title">' + lucideIcon("chartColumn") + '<h1 class="frp-title"><span class="frp-title__pre">Project </span><span class="frp-title__main">Harvest</span></h1><span class="fcu-count" data-cell="count"></span></div>' +
+      '<div class="fcu-title">' + lucideIcon("wheat") + '<h1 class="frp-title"><span class="frp-title__pre">Project </span><span class="frp-title__main">Harvest</span></h1><span class="fcu-count" data-cell="count"></span></div>' +
       // Add customer, top right (2026-12-02, on request): the Customers
       // page's New customer form in the right panel (openCreate()); still a
       // link, so a Cmd / Ctrl / middle click opens the full page in a new tab.
@@ -18557,6 +18558,9 @@
     var root = document.getElementById("app");
     if (!root) return;   // a page that only mounts FbContactSidebar
     var page = root.getAttribute("data-page");
+    // Product Lookup loads this file only for its customer panel
+    // (FbContactSidebar.mount); it runs its own app.js.
+    if (page === "product-lookup") return;
     if (!page && !root.getAttribute("data-layout") && customerLinkRedirect()) return;
     if (!page && !root.getAttribute("data-layout") && landingRedirect()) return;
     // Framed in the Customers orders panel: no sidebar, phone bar or

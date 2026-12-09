@@ -15,6 +15,10 @@
   <link rel="stylesheet" href="styles.css">
   <!-- The shared sidebar (FbRail), the same as order placement's. -->
   <script src="../order-placement/rail.js"></script>
+  <!-- Order placement's app.js for the customer panel (FbContactSidebar.mount);
+       it boots nothing on this page (data-page="product-lookup"). Before
+       app.js, so FbContactSidebar is there when this page starts. -->
+  <script src="../order-placement/app.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -25,7 +29,8 @@
     it (or the customers on those orders). ?e_product_id=106331 opens a
     product straight away. All behaviour lives in app.js.
   -->
-  <main id="app" class="fop-app">
+  <!-- data-base: the customer panel's links and orders frame go to order placement. -->
+  <main id="app" class="fop-app" data-page="product-lookup" data-base="../order-placement/">
     <noscript>
       <div class="fop-alert fop-alert--error">
         This tool requires JavaScript. Enable JavaScript and reload the page.

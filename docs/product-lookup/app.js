@@ -23,7 +23,7 @@
 // on the Product tab (kept when the product changes).
 //
 // Backend (n8n):
-//   e-order-placement/product-lookup?q=…             product search (HubSpot)
+//   e-order-placement/product-lookup?q=…             product search (Eclipse; .246 = by id)    
 //   e-order-placement/product-lookup?e_product_id=…  orders with the product (HubSpot)
 //   fairbank-product-inquiry?e_customer_name=…       customer search (HubSpot; .60623 = by id)
 //   fairbank-product-inquiry?e_customer_id=…&e_product_id=…
@@ -692,14 +692,47 @@
       // A level customer shows only its id pill (on request, 2026-12-09).
       var level = state.pick !== "choose";
       var kind = level ? "" : kindOf(c.name), addr = addressOf(c);
-      return '<div class="pl-cust__top">' +
+      // A picked customer (Select Customer) is a link to the Customers page
+      // (Cmd / Ctrl-click opens it in a new tab); a plain click opens order
+      // placement's customer panel here (openCustomerPanel()). Level
+      // customers are not clickable (on request, 2026-12-09).
+      var open = level ? '<div class="pl-cust-static">' :
+        '<a class="pl-cust-open" data-action="open-customer" href="' + esc(ORDER_PAGE + "customers/?open=" + encodeURIComponent(c.e_customer_id)) + '" title="Open the customer">';
+      return open +
+        '<div class="pl-cust__top">' +
         '<span class="fcu-namepills">' +
         '<span class="fcu-pill fcu-pill--id" title="E customer ID">' + esc(c.e_customer_id) + "</span>" +
         (kind ? '<span class="fcu-pill fcu-pill--' + kind.toLowerCase() + '">' + kind + "</span>" : "") +
         (level ? "" : flagPill(flagOf(c))) +
         "</span>" +
         '<b title="' + esc(c.name || "") + '">' + esc(shortName(c.name) || "Customer " + c.e_customer_id) + "</b></div>" +
-        (addr ? '<div class="pl-cust__addr">' + esc(addr) + "</div>" : "");
+        (addr ? '<div class="pl-cust__addr">' + esc(addr) + "</div>" : "") +
+        (level ? "</div>" : "</a>");
+    }
+
+    // ── Customer panel: order placement's own (FbContactSidebar.mount in
+    // ../order-placement/app.js, loaded by index.html), as on Outlook Sync.
+    // Mounted on first use in a box outside #app, since render() replaces
+    // #app's contents. Its Orders button opens the orders list in a frame
+    // (#app's data-base points it at order placement).
+    var panelKit = null;
+    function customerPanel() {
+      if (panelKit || !window.FbContactSidebar) return panelKit;
+      var host = document.createElement("div");
+      host.className = "pl-panel-host";
+      document.body.appendChild(host);
+      panelKit = window.FbContactSidebar.mount(host, {});
+      return panelKit;
+    }
+
+    // false when the panel is not there (the link then opens the
+    // Customers page).
+    function openCustomerPanel(c) {
+      var kit = customerPanel();
+      var hs = c && (c.hs_id || c.hs_customer_id);
+      if (!kit || !hs) return false;
+      kit.openByHsId({ hs_id: hs, name: c.name || "", e_customer_id: c.e_customer_id, billto_shipto_flag: c.billto_shipto_flag || "" });
+      return true;
     }
 
     function customerCardHtml() {
@@ -707,10 +740,11 @@
         var on = state.pick === p;
         return '<button type="button" class="pl-seg__btn' + (on ? " pl-seg__btn--on" : "") + '" data-pick="' + p + '" aria-pressed="' + on + '" title="' + esc(title) + '">' + esc(label) + "</button>";
       };
-      var picker = '<div class="pl-levels"><span class="fop-label pl-levels__lbl" id="pl-levels-lbl">Price level</span>' +
+      var picker = '<div class="pl-levels"><span class="fop-label pl-levels__lbl" id="pl-levels-lbl">Price class</span>' +
         '<div class="pl-seg" role="group" aria-labelledby="pl-levels-lbl">' +
-        LEVELS.map(function (l) { return seg(l.level, l.level, "Level " + l.level + " (customer " + l.id + ")"); }).join("") +
-        seg("choose", "Choose", "Price for a customer you pick") + "</div></div>";
+        LEVELS.map(function (l) { return seg(l.level, l.level, "Price class " + l.level + " (customer " + l.id + ")"); }).join("") +
+        seg("choose", "Select Customer", "Price for a customer you pick").replace("Select Customer<",
+          '<span class="pl-seg__long">Select Customer</span><span class="pl-seg__short">Select</span><') + "</div></div>";
 
       var c = pricingCustomer();
       var who;
@@ -771,11 +805,18 @@
 
       var stock = Array.isArray(d.stock_info) ? d.stock_info : [];
       var total = 0;
+      // "2 - GRAND ISLAND (GRAND ISLAND, NE)" -> "2 - GRAND ISLAND, NE": the
+      // part before "(", then the part between "," and ")", in capitals
+      // (2026-12-09, on request). Anything else stays as sent, in capitals.
+      function branchName(w) {
+        var m = /^([^(]*?)\s*\([^,)]*,\s*([^)]*?)\s*\)/.exec(w || "");
+        return (m ? m[1] + ", " + m[2] : String(w || "")).toUpperCase();
+      }
       var stockRows = stock.map(function (s) {
         var n = parseInt(s.warehouseQty, 10) || 0;
         total += n;
         var cls = n > 5 ? "ok" : n > 0 ? "low" : "none";
-        return "<tr><td>" + esc(s.warehouse || "-") + '</td><td class="pl-num"><span class="fop-stock fop-stock--' + cls + '">' + esc(qtyText(n)) + "</span></td></tr>";
+        return '<tr><td title="' + esc(s.warehouse || "") + '">' + esc(branchName(s.warehouse) || "-") + '</td><td class="pl-num"><span class="fop-stock fop-stock--' + cls + '">' + esc(qtyText(n)) + "</span></td></tr>";
       }).join("");
       var stockHtml = stock.length
         ? '<table class="fop-table pl-table"><thead><tr><th>Branch</th><th class="pl-num">Qty</th></tr></thead><tbody>' + stockRows +
@@ -923,6 +964,12 @@
     root.addEventListener("click", function (e) {
       var t = e.target.closest("[data-tab], [data-action], [data-status], [data-pick]");
       if (!t || t.getAttribute("data-action") === "toggle-cost") return;
+      if (t.getAttribute("data-action") === "open-customer") {
+        // Cmd / Ctrl / Shift / middle click: the link (Customers page).
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        if (openCustomerPanel(pricingCustomer())) e.preventDefault();
+        return;
+      }
       if (t.hasAttribute("data-pick")) setPick(t.getAttribute("data-pick"));
       else if (t.hasAttribute("data-status")) cycleStatus(t.getAttribute("data-status"));
       else if (t.hasAttribute("data-tab")) {
@@ -958,6 +1005,7 @@
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
       var tag = (document.activeElement && document.activeElement.tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.target.closest && e.target.closest(".pl-panel-host")) return;
       var f = root.querySelector("#pl-filter") || root.querySelector("#pl-cust") || root.querySelector("#pl-search");
       if (f) { e.preventDefault(); f.focus(); }
     });
@@ -997,6 +1045,12 @@
     }
 
     start();
+    // A reload with the customer panel open (?hs_customer_id=, &orders=1,
+    // written by the panel) opens it again.
+    if (/^\d+$/.test(new URLSearchParams(window.location.search).get("hs_customer_id") || "")) {
+      var kit0 = customerPanel();
+      if (kit0) kit0.restore(new URLSearchParams(window.location.search));
+    }
   }
 
   // ── Left rail (shared with order placement) ──────────────────────────────
