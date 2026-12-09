@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Create in Eclipse: no autofocus** (on request). The prefilled New customer form no longer focuses Name (or anything) when it opens; a plain New customer / prospect form still starts in Name. `initNewCustomer()` in `order-placement/app.js`. Also noted: the new-customer flow does not set HubSpot `create_in_eclipse`. See `handoff/dashboards.md`.
+
 **2026-12-09, Phones: every dropdown closes the keyboard** (on request). Lists with a search box now blur the focused text field too; tap the search box to type. `open()` in `order-placement/dropdown.js`. Not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
 
 **2026-12-09, Phones: a dropdown without a search box closes the keyboard** (on request). Opening such a list blurs the text field that had the keyboard (`open()` in `order-placement/dropdown.js`, touch screens only). `node --check` passes; not checked on a phone. See `handoff/order-placement.md` (Dropdowns).

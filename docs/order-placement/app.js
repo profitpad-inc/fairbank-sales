@@ -9408,7 +9408,10 @@
     render();
     loadOptions();
     if (lockedBillTo) loadBillTo(lockedBillTo);
-    if (embedded) focusId("nc-name");
+    // No focus for Create in Eclipse (2026-12-09, on request: "it should not
+    // autofocus on the customer name (or any other box)"); a plain new record
+    // still starts in Name.
+    if (embedded && !pre) focusId("nc-name");
     // The phone parser (libphonenumber) loads in the background; the
     // country pickers show once it is in. Without it the rows still work
     // with the plain 7-digit check.
