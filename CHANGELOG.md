@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, product-lookup flow: unused HubSpot product search removed** (on request). `HubSpot: search products` and `Shape products` are deleted from AapmJciRidB07Bpg; `Validate` now only handles the orders lookup and bad input, and `Route` has only the deals rule. Published. Manual runs: orders for 246 and for an unknown id, `.abc`, `a` and `.246` all answer as before. `n8n-flows/product-lookup.json` updated by hand to match.
+
 **2026-12-09, Product Lookup: smaller bottom gap on phones** (on request). Under 768px the page now ends 24px under the last card instead of 96px (order placement's room for its order action bar, `--fop-bar-h`, which this page has no use for); `main.fop-app[data-page="product-lookup"]` in `docs/product-lookup/styles.css`. The bottom tab bar keeps its own room. Checked in the browser pane at 375px on the stubbed copy.
 
 **2026-12-09, Product Lookup: id and number searches on Eclipse too** (on request). `.246` now uses Eclipse's product id filter and an all-digit search its keyword, so no product search goes to HubSpot any more; an exact id match is listed first. Flow AapmJciRidB07Bpg published. Manual runs: ".246" 0.57 s, "10559" 0.58 s (11 matches, 10559 first), "a2805" 0.44 s, ".999999999" no matches. `n8n-flows/product-lookup.json` updated by hand to match. Not checked from the page with a real session.
