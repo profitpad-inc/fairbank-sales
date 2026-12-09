@@ -1,6 +1,6 @@
 {
   "name": "Fairbank Sales",
-  "short_name": "Fairbank",
+  "short_name": "Fairbank Sales",
   "description": "Fairbank Equipment sales tools: orders, product lookup, customers and prospecting.",
   "id": "../order-placement/",
   "start_url": "../order-placement/",

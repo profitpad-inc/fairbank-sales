@@ -63,7 +63,7 @@
   add('meta', { name: 'theme-color', content: '#0e2245' });
   add('meta', { name: 'mobile-web-app-capable', content: 'yes' });
   add('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
-  add('meta', { name: 'apple-mobile-web-app-title', content: 'Fairbank' });
+  add('meta', { name: 'apple-mobile-web-app-title', content: 'Fairbank Sales' });
   add('meta', { name: 'apple-mobile-web-app-status-bar-style', content: 'black' });
 })();
 
