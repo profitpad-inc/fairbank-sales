@@ -57,19 +57,22 @@ const TM = "date_trunc('month', " + ET + ")";
 const LM = "(" + TM + " - interval '1 month')";
 const TY = "date_trunc('year', " + ET + ")";
 const LIMIT = 2000;
+// HubSpot company property date_prospect_became_qualified (2026-12-09, on
+// request), kept in hs_customers.props by hs customers sync. A date property:
+// "YYYY-MM-DD" (or a timestamp at midnight UTC) becomes a plain date.
+const QD = "c.props->>'date_prospect_became_qualified'";
+const QON = "(CASE WHEN btrim(coalesce(" + QD + ", '')) = '' THEN NULL WHEN " + QD + " ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(" + QD + ", 10)::date " +
+  "ELSE (hs_ts(" + QD + ") AT TIME ZONE 'UTC')::date END)";
 const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(NULLIF(c.state_2char, ''), c.state) AS state, " +
-  'c.owner_id, c.billto_shipto_flag, c.hs_created_at, c.phone, c.props->>\'email\' AS company_email, c.prospecting_stage, ' + stageKey + ' AS stage_key ' +
+  'c.owner_id, c.billto_shipto_flag, c.hs_created_at, c.address, c.phone, c.props->>\'all_phones\' AS all_phones, c.props->>\'email\' AS company_email, c.prospecting_stage, ' + QON + ' AS qualified_on, ' + stageKey + ' AS stage_key ' +
   "FROM hs_customers c CROSS JOIN LATERAL (SELECT lower(regexp_replace(coalesce(c.prospecting_stage, ''), '[^a-zA-Z]', '', 'g')) AS k) z " +
   'WHERE NOT c.archived AND c.prospecting_stage IS NOT NULL' + ownerSql + "),\n" +
   "base AS (SELECT * FROM acc WHERE stage_key = '" + v.stage + "')\n" +
   'SELECT (SELECT coalesce(json_agg(x ORDER BY x.hs_created_at DESC NULLS LAST, x.name), \'[]\'::json) FROM (' +
-  'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.phone, b.company_email, ' +
-  // Emails and phones of the contacts linked to the company (hs_contact_companies,
-  // archived contacts left out); Shape puts the company's own first and dedupes.
-  "(SELECT coalesce(array_agg(DISTINCT lower(btrim(e))) FILTER (WHERE btrim(e) <> ''), '{}') FROM hs_contact_companies cc " +
-  'JOIN hs_contacts k ON k.hs_id = cc.contact_id AND NOT k.archived CROSS JOIN LATERAL unnest(k.emails) e WHERE cc.company_id = b.hs_id) AS emails, ' +
-  "(SELECT coalesce(array_agg(ph ORDER BY ph), '{}') FROM (SELECT DISTINCT btrim(ph) AS ph FROM hs_contact_companies cc " +
-  "JOIN hs_contacts k ON k.hs_id = cc.contact_id AND NOT k.archived CROSS JOIN LATERAL unnest(k.phones) ph WHERE cc.company_id = b.hs_id AND btrim(ph) <> '') q) AS contact_phones " +
+  // Emails and phones are the company's own only (2026-12-09, on request: "it
+  // should just be emails on the customer, not its contacts. same for
+  // phones"); the linked contacts' are no longer read.
+  'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.phone, b.all_phones, b.company_email, b.qualified_on ' +
   'FROM (SELECT * FROM base ORDER BY hs_created_at DESC NULLS LAST, name LIMIT ' + LIMIT + ') b) x) AS rows,\n' +
   '  (SELECT count(*) FROM base) AS total,\n' +
   "  (SELECT coalesce(json_object_agg(stage_key, n), '{}'::json) FROM (SELECT stage_key, count(*) AS n FROM acc WHERE stage_key IS NOT NULL GROUP BY 1) s) AS counts,\n" +
@@ -77,18 +80,21 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   // Customers with first purchase last month / this month", then "also add this
   // year as a 3rd column"), months and year in
   // US/Eastern, with the owner filter, over every company with a prospecting stage.
-  //  - prospects_*: by HubSpot create date.
+  //  - qualified_*: by the company's "Date prospect became qualified"
+  //    (date_prospect_became_qualified, 2026-12-09, on request: "use that date
+  //    property for the prospects qualified metric"); replaced the earlier
+  //    create date + address, email and phone rule (same day).
   //  - first_purchase_*: the company's earliest invoiced order in ph_orders
   //    (Project Harvest's orders: Eclipse invoices since 2025-01-01, deleted
   //    generations and the excluded products left out), by order date; a bill-to
   //    by bill_to_id, otherwise by ship_to_id (Harvest's rule).
-  "  (SELECT json_build_object('prospects_last_month', count(*) FILTER (WHERE d >= " + LM + " AND d < " + TM + "), " +
-  "'prospects_this_month', count(*) FILTER (WHERE d >= " + TM + "), " +
-  "'prospects_this_year', count(*) FILTER (WHERE d >= " + TY + "), " +
+  "  (SELECT json_build_object('qualified_last_month', count(*) FILTER (WHERE qo >= " + LM + "::date AND qo < " + TM + "::date), " +
+  "'qualified_this_month', count(*) FILTER (WHERE qo >= " + TM + "::date), " +
+  "'qualified_this_year', count(*) FILTER (WHERE qo >= " + TY + "::date), " +
   "'first_purchase_last_month', count(*) FILTER (WHERE f >= " + LM + "::date AND f < " + TM + "::date), " +
   "'first_purchase_this_month', count(*) FILTER (WHERE f >= " + TM + "::date), " +
   "'first_purchase_this_year', count(*) FILTER (WHERE f >= " + TY + "::date)) " +
-  "FROM (SELECT a.hs_created_at AT TIME ZONE 'America/New_York' AS d, " +
+  "FROM (SELECT a.qualified_on AS qo, " +
   "CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL " +
   "WHEN coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' THEN (SELECT min(o.order_date) FROM ph_orders o WHERE o.bill_to_id = a.e_customer_id::text) " +
   "ELSE (SELECT min(o.order_date) FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) END AS f FROM acc a) m) AS metrics,\n" +
@@ -130,20 +136,24 @@ const rows = arr(r.rows).map((x) => {
   // The company's own emails first (HubSpot company "email", 2026-12-09, on
   // request: a company showed none here while its panel had one): joined with
   // ";" or line breaks, each "<address>" or "<address> (<label>)", as the
-  // Customers panel reads them. Then the contacts' emails, each once.
+  // Customers panel reads them. Company only since 2026-12-09 (on request),
+  // no linked contacts.
   const seenEm = {};
   const emails = [];
   const own = String(x.company_email || '').split(/[;\r\n]+/).map((e) => e.replace(/\([^)]*\)/g, ''));
-  for (const em of own.concat(arr(x.emails))) {
+  for (const em of own) {
     const t = String(em || '').trim().toLowerCase();
     if (!t || t.indexOf('@') < 1 || seenEm[t]) continue;
     seenEm[t] = true;
     emails.push(t);
   }
-  // Company phone first, then the contacts' phones, each number once (by digits).
+  // The company's phones only (2026-12-09, on request): its all_phones (one
+  // "<number>" or "<number> (<label>)" per line, as the Customers panel shows
+  // them, label dropped), then its main phone, each number once (by digits).
   const seen = {};
   const phones = [];
-  for (const ph of [x.phone].concat(arr(x.contact_phones))) {
+  const allPh = String(x.all_phones || '').split(/\r?\n|;/).map((l) => l.replace(/\s*\([^()]*\)\s*$/, ''));
+  for (const ph of allPh.concat([x.phone])) {
     const t = String(ph || '').trim();
     const d = t.replace(/\D/g, '').replace(/^1(?=\d{10})/, '');
     if (!t || !d || seen[d]) continue;
@@ -156,6 +166,9 @@ const rows = arr(r.rows).map((x) => {
     owner_id: x.owner_id || '', owner_name: x.owner_id ? (ownerName[String(x.owner_id)] || '') : '',
     billto_shipto_flag: x.billto_shipto_flag || '', hs_created_at: x.hs_created_at || null,
     prospecting_stage: x.prospecting_stage || '', emails, phones,
+    // Date prospect became qualified, as noon UTC so it shows the same day in
+    // US time zones and sorts as text (2026-12-09).
+    qualified_at: x.qualified_on ? String(x.qualified_on).slice(0, 10) + 'T12:00:00Z' : null,
   };
 });
 const total = Number(r.total) || 0;

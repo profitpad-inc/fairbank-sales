@@ -2751,6 +2751,11 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
    background as the panel (white in light), body text colour (dark gray in
    light), on request. margin-top: auto keeps it at the bottom on short
    panels. */
+/* The Customer tab's pane fills the rest of the panel as a column, so the
+   footer's margin-top: auto reaches the bottom on short panels, phones and
+   desktop (2026-12-09, on request: "the created/modified should always be at
+   the bottom"). */
+.fcu-panel > .fcu-pane[data-pane="details"]:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 .fcu-panel__meta {
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
   margin-top: auto; padding: 12px 20px;
@@ -3270,11 +3275,13 @@ select.fop-input.frp-contacts[hidden] { display: none; }
 /* Customers, Orders and Users too (2026-11-27, on request: "there's a gap
    at the bottom here"): the fixed 100vh - 190px left an empty strip under
    the table on tall windows; now the table reaches the window's bottom. */
+/* Prospecting too (2026-12-09, on request: "like ph, prospecting should not
+   have two scrollbars on desktop"). */
 @media (min-width: 768px) {
-  body:has(> .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"])) { height: 100vh; display: flex; flex-direction: column; }
-  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
-  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
+  body:has(> .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"])) { height: 100vh; display: flex; flex-direction: column; }
+  .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"]) > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
+  .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"]) .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
 }
 /* Phones: the five report buttons and the five total tiles each in one row
    that scrolls sideways (like the Deals stage switch), instead of wrapping

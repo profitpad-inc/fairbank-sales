@@ -10297,6 +10297,33 @@
       prospecting_stage: { label: "Prospecting stage" },
     };
     function stageOpts() { return PR_STAGES.map(function (x) { return { value: x.label, label: x.label }; }); }
+    // Stage rules (2026-12-09, on request): New, Attempting, Connected,
+    // Nurture and Disqualified move freely among each other, with Qualified
+    // and Customer greyed out in the list. Qualified (or the old name,
+    // Prospect) can only move to Disqualified or Nurture ("actually in
+    // qualified they can move to dq", then "and nurture"). Customer cannot be edited at all: no pencil, no
+    // click to edit. The current stage stays enabled so it shows as picked.
+    // Nurture can go back to New, Attempting or Connected only while the
+    // company is missing a street address, an email or a phone ("in nurture,
+    // they can only move to new/attempting/connected if they have no
+    // address and email and phone"), read from the company's own Address,
+    // Emails and Phones in the panel (linked contacts are not counted here).
+    // With all three, Nurture can move to Qualified instead ("nurture can
+    // move into qualified if they have all of address/email/phone").
+    function stageKeyOf(v) { return String(v || "").toLowerCase().replace(/[^a-z]/g, ""); }
+    function stageLocked(v) { return /^customer/.test(stageKeyOf(v)); }
+    function hasAllContactInfo(r) {
+      return !!String(r.address || "").trim() && cuParseEmails(r.email).length > 0 && cuParsePhones(r.all_phones).length > 0;
+    }
+    function stageAllowed(from, to, r) {
+      var f = stageKeyOf(from), t = stageKeyOf(to);
+      if (/^(qualif|prospect)/.test(f)) return /^(disqualif|nurtur)/.test(t);
+      if (/^nurtur/.test(f) && /^qualif/.test(t)) return !!r && hasAllContactInfo(r);
+      if (/^(qualif|customer|prospect)/.test(t)) return false;
+      if (/^nurtur/.test(f) && /^(new|attempt|connect)/.test(t)) return !r || !hasAllContactInfo(r);
+      return true;
+    }
+    function propLocked(key, r) { return key === "prospecting_stage" && !!r && stageLocked(r.prospecting_stage); }
     var edit = null;   // { key, r, draft, saving, error, rowErr }
     function editViewHtml(key, r) {
       if (key === "phones") return cuPhonesHtml(cuParsePhones(r.all_phones));
@@ -10307,7 +10334,7 @@
       return r.description ? '<span class="fcu-prop__notes">' + esc(r.description) + "</span>" : cell("");
     }
     function editPropHtml(key, r) {
-      return '<div class="fcu-prop fcu-prop--edit" data-edit="' + key + '">' + editInner(key, r) + "</div>";
+      return '<div class="fcu-prop' + (propLocked(key, r) ? "" : " fcu-prop--edit") + '" data-edit="' + key + '">' + editInner(key, r) + "</div>";
     }
     // While editing, Cancel and Save sit at the right of the property's
     // label line, as in the CRM (2026-11-27, on request).
@@ -10328,7 +10355,7 @@
           "</span></div>" + editorHtml() + "</div>";
       }
       return '<div class="fcu-prop__lbl">' + esc(EDITS[key].label) +
-        '<button type="button" class="fcu-prop__pen" data-action="edit-prop" aria-label="Edit ' + esc(EDITS[key].label) + '">' + lucideIcon("pencil") + "</button>" +
+        (propLocked(key, r) ? "" : '<button type="button" class="fcu-prop__pen" data-action="edit-prop" aria-label="Edit ' + esc(EDITS[key].label) + '">' + lucideIcon("pencil") + "</button>") +
         "</div>" + '<div class="fcu-prop__val">' + editViewHtml(key, r) + "</div>";
     }
     function selectOpts(opts, v, none) {
@@ -10359,7 +10386,7 @@
         body = '<select class="fop-input" data-ed="value"' + dis + ">" +
           (edit.draft ? "" : '<option value="" disabled selected>Pick a stage</option>') +
           stageOpts().map(function (o) {
-            return '<option value="' + esc(o.value) + '"' + (o.value === edit.draft ? " selected" : "") + ">" + esc(o.label) + "</option>";
+            return '<option value="' + esc(o.value) + '"' + (o.value === edit.draft ? " selected" : "") + (o.value !== edit.r.prospecting_stage && !stageAllowed(edit.r.prospecting_stage, o.value, edit.r) ? " disabled" : "") + ">" + esc(o.label) + "</option>";
           }).join("") + "</select>";
       } else if (k === "emails") {
         body = cuEmailRowsHtml(edit.draft, edit.rowErr, dis);
@@ -10431,6 +10458,7 @@
     function startEdit(key) {
       var r = kit.selected;
       if (!r || !r.hs_id) return;
+      if (propLocked(key, r)) return;
       if (edit && edit.saving) return;
       if (edit && edit.key !== key) { var was = edit.key; edit = null; paintEdit(was); }
       var draft = key === "phones"
@@ -14122,7 +14150,7 @@
   var RP_LEAD = [
     { key: "name", label: "Customer", kind: "text", tip: "Customer name from HubSpot, with its Eclipse ID, AG / LP and Bill-to / Ship-to pills. Click a name to open the customer." },
     { key: "owner_name", label: "Owner", kind: "text", tip: "The customer's HubSpot owner." },
-    { key: "place", label: "City", kind: "text", tip: "City and state from HubSpot." },
+    { key: "place", label: "City", kind: "text", tip: "City and state." },
   ];
   function rpProspectCols(seg, label) {
     var what = seg === "parts" ? "parts revenue (GL types FTPT, LPPT, OTPT)" : "equipment revenue (GL types FTHE, LPHE, OTHE, FTTK, TRLR)";
@@ -14892,11 +14920,11 @@
   // Columns (on request: Prospect, City, emails, phones, Create Date), plus
   // Owner on All owners only, as on Harvest. Header tooltips as on Harvest.
   var PR_COLUMNS = [
-    { key: "name", label: "Prospect", kind: "text", tip: "Company name from HubSpot (on Qualified and Customer, with its Eclipse ID, AG / LP and Bill-to / Ship-to pills). Click a row to open the company." },
+    { key: "name", label: "Prospect", kind: "text", tip: "Name of the prospect." },
     { key: "owner_name", label: "Owner", kind: "text", tip: "The company's HubSpot owner." },
-    { key: "place", label: "City", kind: "text", tip: "City and state from HubSpot." },
-    { key: "emails", label: "Emails", kind: "list", tip: "Email addresses of the contacts linked to this company in HubSpot (copied every 15 minutes)." },
-    { key: "phones", label: "Phones", kind: "list", tip: "The company's phone from HubSpot, then the phones of its linked contacts." },
+    { key: "place", label: "City", kind: "text", tip: "City and state." },
+    { key: "emails", label: "Emails", kind: "list", tip: "Email addresses on the company in HubSpot." },
+    { key: "phones", label: "Phones", kind: "list", tip: "Phone numbers on the company in HubSpot." },
     { key: "hs_created_at", label: "Create date", kind: "date", tip: "The date the company was created in HubSpot." },
   ];
   // On every tab but Prospect and Customer, the three pills get their own
@@ -14904,10 +14932,11 @@
   // 2026-12-09: "for tabs new through nurture & disqualified, the eclipse id,
   // ag/lp, and bill ship should be columns to the right of create date").
   var PR_PILL_STAGES = { qualified: true, customer: true };
+  var PR_QUALIFIED_COL = { key: "qualified_at", label: "Qualified date", kind: "date", tip: "The date the prospect became qualified in HubSpot." };
   var PR_PILL_COLUMNS = [
-    { key: "e_customer_id", label: "Eclipse ID", kind: "pill", tip: "The company's Eclipse customer ID, if it has one." },
-    { key: "kind", label: "AG / LP", kind: "pill", tip: "AG or LP, from the company name in HubSpot." },
-    { key: "billto_shipto_flag", label: "Bill / Ship", kind: "pill", tip: "Bill-to, ship-to, or both, from HubSpot." },
+    { key: "e_customer_id", label: "Eclipse ID", kind: "pill", tip: "The company's Eclipse customer ID." },
+    { key: "kind", label: "AG / LP", kind: "pill", tip: "AG or LP customer." },
+    { key: "billto_shipto_flag", label: "Bill / Ship", kind: "pill", tip: "Bill-to, Ship-to, or both." },
   ];
   function prPillHtml(r, key) {
     var h = key === "e_customer_id" ? cuIdPill(r.e_customer_id) : key === "kind" ? cuKindPill(cuKind(r.name)) : cuFlagPills(r.billto_shipto_flag);
@@ -15105,8 +15134,16 @@
     function pillsInName() { return !!PR_PILL_STAGES[st.stage]; }
     function shownCols() {
       var list = showOwner() ? PR_COLUMNS : PR_COLUMNS.filter(function (c) { return c.key !== "owner_name"; });
-      // "Customer" instead of "Prospect" on the Customer tab (2026-12-09, on request).
-      if (st.stage === "customer") list = list.map(function (c) { return c.key === "name" ? Object.assign({}, c, { label: "Customer" }) : c; });
+      // "Customer" instead of "Prospect" on the Customer tab (2026-12-09, on
+      // request), tooltip "Name of the customer" there (same day, on request).
+      if (st.stage === "customer") list = list.map(function (c) { return c.key === "name" ? Object.assign({}, c, { label: "Customer", tip: "Name of the customer." }) : c; });
+      // Qualified date right of Create date, on the Qualified tab only
+      // (2026-12-09, on request): HubSpot's "Date prospect became qualified".
+      if (st.stage === "qualified") list = list.reduce(function (out, c) {
+        out.push(c);
+        if (c.key === "hs_created_at") out.push(PR_QUALIFIED_COL);
+        return out;
+      }, []);
       return pillsInName() ? list : list.concat(PR_PILL_COLUMNS);
     }
     function fixSort() {
@@ -15199,6 +15236,7 @@
     function cardItem(r, i) {
       var fields = [{ label: "City", text: prValue(r, "place") }, { label: "Email", text: (r.emails || [])[0] || "" },
         { label: "Phone", text: (r.phones || [])[0] || "" }, { label: "Created", text: r.hs_created_at ? cuDate(r.hs_created_at) : "" }];
+      if (st.stage === "qualified") fields.push({ label: "Qualified", text: r.qualified_at ? cuDate(r.qualified_at) : "" });
       if (showOwner()) fields.push({ label: "Owner", text: r.owner_name });
       return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name),
         pills: cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag), fields: fields };
@@ -15230,16 +15268,18 @@
       // drawn as a title over Last month | This month, no gridlines; This year
       // added as the first column, left of Last month, on request), on
       // every tab, with the owner filter. The flow counts every company with
-      // a prospecting stage. data-tip: the styled tooltip (headerTips()).
+      // a prospecting stage. First box changed to Prospects qualified
+      // (2026-12-09, on request): created in that period and has a street
+      // address, an email and a phone. data-tip: the styled tooltip (headerTips()).
       var m = st.metrics || {};
       var boxes = [
-        { title: "Prospects created", year: m.prospects_this_year, last: m.prospects_last_month, now: m.prospects_this_month,
-          tip: "Companies with a prospecting stage, counted by the date they were created in HubSpot (Eastern time)." },
+        { title: "Prospects qualified", year: m.qualified_this_year, last: m.qualified_last_month, now: m.qualified_this_month,
+          tip: "Prospects counted by the date they became qualified in HubSpot." },
         { title: "Customers with first purchase", year: m.first_purchase_this_year, last: m.first_purchase_last_month, now: m.first_purchase_this_month,
-          tip: "Companies with a prospecting stage whose first invoiced Eclipse order falls in that period, by order date. Order history starts Jan 1, 2025, so a customer whose last purchase was before 2025 counts as a first purchase." },
+          tip: "Customers with at least one invoiced order, counted by first order date." },
       ];
       function boxNum(v) { var n = rpNum(v); return esc(n == null ? "--" : n.toLocaleString("en-US")); }
-      root.querySelector('[data-cell="totals"]').innerHTML = rpNum(m.prospects_this_month) == null ? "" : boxes.map(function (b) {
+      root.querySelector('[data-cell="totals"]').innerHTML = rpNum(m.qualified_this_month) == null ? "" : boxes.map(function (b) {
         return '<div class="fpr-box" tabindex="0" data-tip="' + esc(b.tip) + '" aria-description="' + esc(b.tip) + '">' +
           '<div class="fpr-box__t">' + esc(b.title) + "</div>" +
           '<div class="fpr-box__c"><span class="fpr-box__l">This year</span><span class="fpr-box__v">' + boxNum(b.year) + "</span></div>" +

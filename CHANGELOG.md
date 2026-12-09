@@ -2,6 +2,18 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Prospecting: Qualified date** (on request). New HubSpot company property `date_prospect_became_qualified` is read by `hs customers sync` (published `8670e6bf-8d0e-4427-b25c-1c90ff85932f`), shown as a Qualified date column right of Create date on the Qualified tab, and now drives the Prospects qualified box (counted by that date). Flow `e-order-placement: prospecting` published `60e6e23e-d3ff-42e1-a8f0-83108dd64ff3`. No company had a value yet, so the box shows 0. See `handoff/dashboards.md`.
+
+**2026-12-09, Prospecting: company-only Emails and Phones, shorter tooltips** (on request). The Emails and Phones columns show only the company's own, not its linked contacts'. Column tooltips shortened (Prospect / Customer name, City, Emails, Phones, Eclipse ID, AG / LP, Bill / Ship). Flow `e-order-placement: prospecting` published as `fe2e7351-5595-453d-a8da-a6b658fc0a76`. See `handoff/dashboards.md`.
+
+**2026-12-09, Prospecting: one scrollbar on desktop** (on request). Same layout as Project Harvest: the page fits the window and only the table scrolls. CSS only, not checked in the browser. See `handoff/dashboards.md`.
+
+**2026-12-09, Customer panel: Created / Modified at the bottom** (on request). On phones and desktop the footer now sits at the bottom of the panel even when the Customer tab is short. CSS only, not checked in the browser. See `handoff/pages.md`.
+
+**2026-12-09, Prospecting stage: locked stages** (on request). In the Customers panel's stage editor, Qualified and Customer are greyed out, so New, Attempting, Connected, Nurture and Disqualified only move among each other. Qualified can move only to Disqualified or Nurture. Nurture can move back to New, Attempting or Connected only when the company is missing a street address, email or phone, and to Qualified only when it has all three. A company already in Customer has no pencil and cannot be edited. Front end only, not checked in the browser. See `handoff/dashboards.md`.
+
+**2026-12-09, Prospecting: Prospects qualified box** (on request). The first metric box is now Prospects qualified: companies with a prospecting stage created in that period (HubSpot create date) that have a street address, an email and a phone (the company's own or a linked contact's). Tooltips reworded as asked for both boxes. Flow `e-order-placement: prospecting` (`bwYkkgaPficKtkTb`) returns `qualified_*` in place of `prospects_*`; published as `8c0a5e47-160f-465b-b1a9-bf0466f096f6`. Page not checked in the browser. See `handoff/dashboards.md`.
+
 **2026-12-09, Feedback row removed from Settings** (on request: "no one uses it"). The Feedback link (n8n feedback form) is gone from the shared Settings panel (`order-placement/rail.js`) and from the Sales outreach user menu, along with every page's `feedbackUrl()` helper (`order-placement/app.js`, `product-lookup/app.js`, `outlook-integration/index.js`, `sales-outreach/app.js`). The "Got feedback?" note on the order page stays. `node --check` passes on all five; not checked in the browser. See `handoff/order-placement.md` (Feedback link).
 
 **2026-12-09, Phones: execs' bottom bar is Executive, Customers, Search, Settings** (on request). For users with the exec role, Customers opens a sheet with All customers, Prospecting and Project Harvest. Admins who are not execs and other reps keep their bars. `tabLinksHtml()` and `custMenu` in `order-placement/rail.js`, CSS `.fop-tabmenu*` in `order-placement/styles.css`. Syntax check passes; not checked in the browser or on a phone. See `handoff/order-placement.md` (Phone bottom bar for execs).
