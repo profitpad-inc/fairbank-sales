@@ -2,6 +2,12 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Prospecting: sorting keeps the column in view** (on request: sorting Qualified date scrolled it out of sight). Column widths follow the rows shown, so a new sort shifted columns sideways under the same scroll position. After a header click the table now scrolls so the clicked header stays where it was, fully in view and clear of the sticky Name column. Not checked in the browser.
+
+**2026-12-09, Prospecting: Qualified date sorts newest first** (on request). The first click on Qualified date now sorts descending, the next ascending, like Create date. The click looked the column up in `PR_COLUMNS`, which lacks the added column, so it started ascending; it now uses `shownCols()`. Not checked in the browser.
+
+**2026-12-09, Prospecting: Qualified date on the Customer tab too** (on request: "show the qualified date as a column in the customer tab too"). The Qualified date column (right of Create date) and the Qualified line on phone cards now show on the Customer tab as well as the Qualified tab. Page only; the flow already sent the date for every row. Syntax check passes; not checked in the browser. See `handoff/dashboards.md`.
+
 **2026-12-09, Prospecting: Qualified date** (on request). New HubSpot company property `date_prospect_became_qualified` is read by `hs customers sync` (published `8670e6bf-8d0e-4427-b25c-1c90ff85932f`), shown as a Qualified date column right of Create date on the Qualified tab, and now drives the Prospects qualified box (counted by that date). Flow `e-order-placement: prospecting` published `60e6e23e-d3ff-42e1-a8f0-83108dd64ff3`. No company had a value yet, so the box shows 0. See `handoff/dashboards.md`.
 
 **2026-12-09, Prospecting: company-only Emails and Phones, shorter tooltips** (on request). The Emails and Phones columns show only the company's own, not its linked contacts'. Column tooltips shortened (Prospect / Customer name, City, Emails, Phones, Eclipse ID, AG / LP, Bill / Ship). Flow `e-order-placement: prospecting` published as `fe2e7351-5595-453d-a8da-a6b658fc0a76`. See `handoff/dashboards.md`.

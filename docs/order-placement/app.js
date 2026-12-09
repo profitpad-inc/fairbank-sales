@@ -15132,14 +15132,15 @@
 
     function showOwner() { return st.owner === "all" && !st.ownerId; }
     function pillsInName() { return !!PR_PILL_STAGES[st.stage]; }
+    function prShowsQualified() { return st.stage === "qualified" || st.stage === "customer"; }
     function shownCols() {
       var list = showOwner() ? PR_COLUMNS : PR_COLUMNS.filter(function (c) { return c.key !== "owner_name"; });
       // "Customer" instead of "Prospect" on the Customer tab (2026-12-09, on
       // request), tooltip "Name of the customer" there (same day, on request).
       if (st.stage === "customer") list = list.map(function (c) { return c.key === "name" ? Object.assign({}, c, { label: "Customer", tip: "Name of the customer." }) : c; });
-      // Qualified date right of Create date, on the Qualified tab only
+      // Qualified date right of Create date, on the Qualified and Customer tabs
       // (2026-12-09, on request): HubSpot's "Date prospect became qualified".
-      if (st.stage === "qualified") list = list.reduce(function (out, c) {
+      if (prShowsQualified()) list = list.reduce(function (out, c) {
         out.push(c);
         if (c.key === "hs_created_at") out.push(PR_QUALIFIED_COL);
         return out;
@@ -15236,7 +15237,7 @@
     function cardItem(r, i) {
       var fields = [{ label: "City", text: prValue(r, "place") }, { label: "Email", text: (r.emails || [])[0] || "" },
         { label: "Phone", text: (r.phones || [])[0] || "" }, { label: "Created", text: r.hs_created_at ? cuDate(r.hs_created_at) : "" }];
-      if (st.stage === "qualified") fields.push({ label: "Qualified", text: r.qualified_at ? cuDate(r.qualified_at) : "" });
+      if (prShowsQualified()) fields.push({ label: "Qualified", text: r.qualified_at ? cuDate(r.qualified_at) : "" });
       if (showOwner()) fields.push({ label: "Owner", text: r.owner_name });
       return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name),
         pills: cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag), fields: fields };
@@ -15396,10 +15397,28 @@
         load();
       } else if ((b = t.closest("[data-sort]"))) {
         var s = b.getAttribute("data-sort");
-        var col = PR_COLUMNS.filter(function (c) { return c.key === s; })[0] || {};
+        // shownCols(), not PR_COLUMNS, so added columns like Qualified date
+        // also start descending (2026-12-09, on request).
+        var col = shownCols().filter(function (c) { return c.key === s; })[0] || {};
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         else { st.sort = s; st.dir = col.kind === "date" ? "desc" : "asc"; }
+        // Column widths follow the rows shown, so a new sort can shift the
+        // columns sideways under the same scroll position. Keep the clicked
+        // header where it was on screen, and fully in view (2026-12-09, on
+        // request: sorting Qualified date scrolled it out of sight).
+        var wasLeft = frame.contains(b) ? b.getBoundingClientRect().left : null;
         render();
+        var nb = wasLeft == null ? null : frame.querySelector('.fcu-sort[data-sort="' + s + '"]');
+        if (nb) {
+          frame.scrollLeft += nb.getBoundingClientRect().left - wasLeft;
+          var th = nb.closest("th") || nb;
+          // The Name column sticks to the left, so "in view" starts at its right edge.
+          var fr = frame.getBoundingClientRect(), tr = th.getBoundingClientRect();
+          var lead = th.classList.contains("fcu-lead") ? null : frame.querySelector("th.fcu-lead");
+          var minLeft = lead ? lead.getBoundingClientRect().right : fr.left;
+          if (tr.right > fr.right) { frame.scrollLeft += tr.right - fr.right; tr = th.getBoundingClientRect(); }
+          if (tr.left < minLeft) frame.scrollLeft -= minLeft - tr.left;
+        }
       } else if (t.closest('[data-action="create"]')) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
         e.preventDefault();
