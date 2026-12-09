@@ -2008,7 +2008,10 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
 @keyframes fop-sheet-up { from { transform: translateY(100%); } }
 @keyframes fop-fade-in { from { opacity: 0; } }
 @media (max-width: 767px) {
-  body.fop-has-rail { padding-left: 0; padding-bottom: var(--fop-tabbar-h); }  .fop-rail { display: none; }
+  /* border-box (2026-12-09, found on Prospecting): with min-height 100vh the
+     bottom bar's padding sat outside it, so every phone page scrolled 56px
+     past the screen even when its content fit. */
+  body.fop-has-rail { padding-left: 0; padding-bottom: var(--fop-tabbar-h); box-sizing: border-box; }  .fop-rail { display: none; }
   .fop-tabbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 71;
     display: flex; padding-bottom: env(safe-area-inset-bottom);
@@ -3206,12 +3209,28 @@ select.fop-input.frp-contacts[hidden] { display: none; }
 /* The tiles sit between the title and the stage bar (2026-12-09, on request:
    "this spacing looks weird"): 16px above, and the stage bar's own 16px below. */
 .frp-totals.fpr-totals { margin: 16px 0 0; }
-/* The three "Created" tiles share the width on phones instead of scrolling
-   sideways like Harvest's five (two classes, to beat the phone rule below). */
+/* Two boxes (2026-12-09, on request): a title over Last month | This month,
+   no inner lines (This year added first, 2026-12-09); tooltip on hover or focus (headerTips()). */
+.fpr-box { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 18px; row-gap: 2px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); text-align: center; cursor: default; }
+.fpr-box__t { grid-column: 1 / -1; font-size: 13px; font-weight: 600; color: var(--text); }
+.fpr-box__c { display: flex; flex-direction: column; gap: 2px; }
+.fpr-box__l { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.fpr-box__v { font-size: 18px; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+/* Phones: the two boxes stack, each the full width (three columns side by
+   side do not fit two boxes across 320px); two classes, to beat the phone
+   rule below. */
 @media (max-width: 767px) {
-  .frp-totals.fpr-totals { overflow: visible; margin-right: 0; padding-right: 0; }
-  .frp-totals.fpr-totals .frp-tile { flex: 1 1 0; min-width: 0; padding: 6px 8px; }
-  .frp-totals.fpr-totals .frp-tile__l { font-size: 11px; }
+  .frp-totals.fpr-totals { flex-direction: column; flex-wrap: nowrap; overflow: visible; margin-right: 0; padding-right: 0; }
+  .fpr-box { column-gap: 8px; padding: 6px 8px; }
+  .fpr-box__t { font-size: 12px; }
+  .fpr-box__l { font-size: 11px; }
+}
+/* Phones (2026-12-09, on request: "buncha whitespace under here"): Prospecting
+   and Project Harvest have no fixed action bar, so the 96px #app keeps for
+   the order page's (--fop-bar-h fallback) was an empty strip above the
+   bottom bar, which body padding already clears. 16px instead. */
+@media (max-width: 767px) {
+  .fop-app:is([data-page="prospecting"], [data-page="reports"]) { padding-bottom: 16px; }
 }
 .frp-neg { color: var(--err-text) !important; }
 .frp-pos { color: var(--ok-text) !important; }

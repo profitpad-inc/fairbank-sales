@@ -53,6 +53,9 @@ const KEYS = [['new', 'new'], ['attempting', 'attempt'], ['connected', 'connect'
   ['qualified', 'qualif'], ['customer', 'customer'], ['disqualified', 'disqualif']];
 const stageKey = 'CASE ' + KEYS.map(([k, pre]) => "WHEN z.k LIKE '" + pre + "%' THEN '" + k + "'").join(' ') + ' END';
 const ET = "(now() AT TIME ZONE 'America/New_York')";
+const TM = "date_trunc('month', " + ET + ")";
+const LM = "(" + TM + " - interval '1 month')";
+const TY = "date_trunc('year', " + ET + ")";
 const LIMIT = 2000;
 const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(NULLIF(c.state_2char, ''), c.state) AS state, " +
   'c.owner_id, c.billto_shipto_flag, c.hs_created_at, c.phone, c.props->>\'email\' AS company_email, c.prospecting_stage, ' + stageKey + ' AS stage_key ' +
@@ -70,14 +73,25 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   'FROM (SELECT * FROM base ORDER BY hs_created_at DESC NULLS LAST, name LIMIT ' + LIMIT + ') b) x) AS rows,\n' +
   '  (SELECT count(*) FROM base) AS total,\n' +
   "  (SELECT coalesce(json_object_agg(stage_key, n), '{}'::json) FROM (SELECT stage_key, count(*) AS n FROM acc WHERE stage_key IS NOT NULL GROUP BY 1) s) AS counts,\n" +
-  // Prospects created (2026-12-09): companies in stage Prospect or Customer
-  // (user: "the counts at the top should be specifically for customers in stage
-  // prospect or customer"; Prospect is now Qualified), by HubSpot create date, months and year in
-  // US/Eastern, with the owner filter.
-  "  (SELECT json_build_object('last_month', count(*) FILTER (WHERE d >= date_trunc('month', " + ET + ") - interval '1 month' AND d < date_trunc('month', " + ET + ")), " +
-  "'this_month', count(*) FILTER (WHERE d >= date_trunc('month', " + ET + ")), " +
-  "'this_year', count(*) FILTER (WHERE d >= date_trunc('year', " + ET + "))) " +
-  "FROM (SELECT hs_created_at AT TIME ZONE 'America/New_York' AS d FROM acc WHERE stage_key IN ('qualified', 'customer')) a) AS metrics,\n" +
+  // Tiles (2026-12-09, on request: "Prospects created last month / this month,
+  // Customers with first purchase last month / this month", then "also add this
+  // year as a 3rd column"), months and year in
+  // US/Eastern, with the owner filter, over every company with a prospecting stage.
+  //  - prospects_*: by HubSpot create date.
+  //  - first_purchase_*: the company's earliest invoiced order in ph_orders
+  //    (Project Harvest's orders: Eclipse invoices since 2025-01-01, deleted
+  //    generations and the excluded products left out), by order date; a bill-to
+  //    by bill_to_id, otherwise by ship_to_id (Harvest's rule).
+  "  (SELECT json_build_object('prospects_last_month', count(*) FILTER (WHERE d >= " + LM + " AND d < " + TM + "), " +
+  "'prospects_this_month', count(*) FILTER (WHERE d >= " + TM + "), " +
+  "'prospects_this_year', count(*) FILTER (WHERE d >= " + TY + "), " +
+  "'first_purchase_last_month', count(*) FILTER (WHERE f >= " + LM + "::date AND f < " + TM + "::date), " +
+  "'first_purchase_this_month', count(*) FILTER (WHERE f >= " + TM + "::date), " +
+  "'first_purchase_this_year', count(*) FILTER (WHERE f >= " + TY + "::date)) " +
+  "FROM (SELECT a.hs_created_at AT TIME ZONE 'America/New_York' AS d, " +
+  "CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL " +
+  "WHEN coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' THEN (SELECT min(o.order_date) FROM ph_orders o WHERE o.bill_to_id = a.e_customer_id::text) " +
+  "ELSE (SELECT min(o.order_date) FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) END AS f FROM acc a) m) AS metrics,\n" +
   "  (SELECT coalesce(json_agg(DISTINCT prospecting_stage), '[]'::json) FROM acc WHERE stage_key IS NULL) AS unknown_stages,\n" +
   '  ' + LIMIT + ' AS row_limit;';
 return {

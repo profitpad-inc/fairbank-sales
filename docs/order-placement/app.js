@@ -12333,8 +12333,11 @@
         // Editable (2026-11-27, on request): Phones, Industry, Description
         // here and Project Harvest customer type below Price class; see
         // editPropHtml(). A record with no HubSpot id shows them read-only.
-        // Home branch above Phones (2026-11-27, on request).
-        propHtml("Home branch", cuBranch(r.home_branch)) +
+        // Home branch above Phones (2026-11-27, on request). Home branch,
+        // Price class and # Orders only with an Eclipse id (2026-12-09, on
+        // request: "don't show home branch, price class or # orders if
+        // there's no eclipse id").
+        (hasId ? propHtml("Home branch", cuBranch(r.home_branch)) : "") +
         (r.hs_id ? editPropHtml("phones", r) : propHtml("Phones", "", cuPhonesHtml(cuParsePhones(r.all_phones)))) +
         // Emails below Phones (2026-12-01, on request), HubSpot's email.
         (r.hs_id ? editPropHtml("emails", r) : propHtml("Emails", "", cuEmailsHtml(cuParseEmails(r.email)))) +
@@ -12358,7 +12361,7 @@
             '<div class="fcu-prop__val">' + cell(r.price_class) + "</div>" +
             '<div class="fcu-pc__pop" role="tooltip">To change this customer\'s price class, submit the ' +
             '<a class="fcu-link" target="_blank" rel="noopener" href="' + esc(priceClassUrl(r)) + '">Price class change form' + EXT_ICON + "</a>.</div></div>"
-          : propHtml("Price class", r.price_class)) +
+          : "") +
         // Project Harvest customer type (2026-11-27, on request): HubSpot's
         // project_harvest___new_prospect, sent as ph_type by the customers
         // list flow. Editable since 2026-11-27.
@@ -12374,9 +12377,8 @@
         // It opens the orders panel like the Orders button (2026-11-26, on
         // request: "make clicking #orders open the orders thing"); same
         // data-action, so the panel's click handler covers it.
-        propHtml("# Orders", String(r.deals || 0), hasId
-          ? '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs(opBase() + "", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>"
-          : "") +
+        (hasId ? propHtml("# Orders", String(r.deals || 0),
+          '<a class="fcu-link" data-action="orders" title="Orders (' + altKey("O") + ')" href="' + esc(withActAs(opBase() + "", { e_customer_id: r.e_customer_id })) + '">' + esc(String(r.deals || 0)) + "</a>") : "") +
         '<div data-cell="family"></div>' +
         "</div>" +
         // Links (2026-12-02, on request): only Open in HubSpot. The Price
@@ -12756,7 +12758,11 @@
       if (e.key === "Escape" && !ordersBox.hidden && !e.defaultPrevented) { closeOrders(); return; }
       // An email open in the Emails tab: Escape goes back to the list first.
       if (e.key === "Escape" && !panel.hidden && mailReading && !e.defaultPrevented) { mailBack(); return; }
-      if (e.key === "Escape" && !panel.hidden && !e.defaultPrevented && !(hooks.busy && hooks.busy())) closePanel();
+      // hooks.escape() may handle it instead (Create in Eclipse form: back to
+      // the company's panel).
+      if (e.key === "Escape" && !panel.hidden && !e.defaultPrevented && !(hooks.busy && hooks.busy())) {
+        if (!(hooks.escape && hooks.escape())) closePanel();
+      }
       // Customer panel open: Alt+O (Control+O on a Mac) is its Orders button
       // and Alt+N its New ship-to (2026-11-26, on request), each a toggle
       // like a click. A panel without the button (no Eclipse id, not a
@@ -12868,6 +12874,9 @@
       createInEclipse: function (r) { openCreate(r); },
       reset: function () { var was = !!ncForm; ncForm = null; return was; },
       busy: function () { return !!(ncForm && ncForm.dirty()); },
+      // Escape on an untouched Create in Eclipse form: back to the company
+      // (2026-12-09, on request); busy() already kept a typed-in form open.
+      escape: function () { if (!ncForm || !ncPrefill) return false; kit.openPanel(ncPrefill); return true; },
       leave: function () { return leaveCreate(); },
       closed: function (wasCreate, fromForm) {
         if (!wasCreate && !fromForm) return false;
@@ -13083,6 +13092,7 @@
     // ── New customer in the panel ──
     // ncForm: the open form (initNewCustomer's { dirty }), null otherwise.
     var ncForm = null;
+    var ncPrefill = null;   // the company of a Create in Eclipse form
     // Throwing away a half-filled form asks first. true: go ahead.
     function leaveCreate() {
       if (!ncForm || !ncForm.dirty()) return true;
@@ -13101,10 +13111,17 @@
       document.body.classList.add("fcu-panel-open", "fcu-panel-wide");
       kit.navPush("panel");
       kit.syncUrl();
+      ncPrefill = prefill || null;
       var form = ncForm = initNewCustomer(panel.firstChild, user, {
         embedded: true,
         prefill: prefill || null,
-        onClose: function () { if (leaveCreate()) kit.closePanel(true); },
+        // Create in Eclipse: × / Close goes back to that company's panel
+        // (2026-12-09, on request); a plain new record closes the panel.
+        onClose: function () {
+          if (!leaveCreate()) return;
+          if (prefill) kit.openPanel(prefill);
+          else kit.closePanel(true);
+        },
         // The list is reloaded once now (the new record may not show yet),
         // and the new customer's panel opens in place of the done view
         // (2026-12-01, on request). It is looked up by the HubSpot id both
@@ -14210,8 +14227,11 @@
   // it; shows at once (no title delay), just above the hovered header.
   // sel: which elements carry a tip (default th[data-tip]; Prospecting's
   // stage buttons pass "button[data-tip]").
-  function headerTips(el, sel) {
+  // opts.tap (2026-12-09, Prospecting's metric boxes): a click or tap on an
+  // element with a tip shows it instead of hiding it, so phones can read it.
+  function headerTips(el, sel, opts) {
     sel = sel || "th[data-tip]";
+    opts = opts || {};
     var tip = document.createElement("div");
     tip.className = "frp-tip";
     tip.setAttribute("role", "tooltip");
@@ -14234,7 +14254,8 @@
     window.addEventListener("scroll", hideTip, { passive: true });
     el.addEventListener("focusin", function (e) { var th = thOf(e); if (th) showTip(th); });
     el.addEventListener("focusout", hideTip);
-    el.addEventListener("click", hideTip);
+    el.addEventListener("click", function (e) { var th = opts.tap && thOf(e); if (th) showTip(th); else hideTip(); });
+    if (opts.tap) document.addEventListener("click", function (e) { if (!el.contains(e.target)) hideTip(); });
   }
   function rpNum(v) { var n = Number(v); return v == null || v === "" || !isFinite(n) ? null : n; }
   // Whole dollars in the table (the reports are about thousands).
@@ -14363,6 +14384,9 @@
       createInEclipse: function (r) { openCreate(r); },
       reset: function () { var was = !!ncForm; ncForm = null; return was; },
       busy: function () { return !!(ncForm && ncForm.dirty()); },
+      // Escape on an untouched Create in Eclipse form: back to the company
+      // (2026-12-09, on request); busy() already kept a typed-in form open.
+      escape: function () { if (!ncForm || !ncPrefill) return false; kit.openPanel(ncPrefill); return true; },
       leave: function () { return leaveCreate(); },
       closed: function (wasCreate, fromForm) {
         if (!wasCreate && !fromForm) return false;
@@ -14376,6 +14400,7 @@
     // ── Add customer in the panel (the Customers page's openCreate()) ──
     // ncForm: the open form (initNewCustomer's { dirty }), null otherwise.
     var ncForm = null;
+    var ncPrefill = null;   // the company of a Create in Eclipse form
     function leaveCreate() {
       if (!ncForm || !ncForm.dirty()) return true;
       return window.confirm("Discard this new customer? What you typed is not saved.");
@@ -14393,10 +14418,17 @@
       document.body.classList.add("fcu-panel-open", "fcu-panel-wide");
       kit.navPush("panel");
       kit.syncUrl();
+      ncPrefill = prefill || null;
       var form = ncForm = initNewCustomer(panel.firstChild, user, {
         embedded: true,
         prefill: prefill || null,
-        onClose: function () { if (leaveCreate()) kit.closePanel(true); },
+        // Create in Eclipse: × / Close goes back to that company's panel
+        // (2026-12-09, on request); a plain new record closes the panel.
+        onClose: function () {
+          if (!leaveCreate()) return;
+          if (prefill) kit.openPanel(prefill);
+          else kit.closePanel(true);
+        },
         // The new customer's panel opens in place of the done view, looked
         // up by hs_id, else the Eclipse id, up to 6 tries 2 s apart (HubSpot
         // search lags a new company). The reports come from the warehouse,
@@ -14965,6 +14997,7 @@
     var clearBtn = root.querySelector('[data-action="clear"]');
     var frame = root.querySelector('[data-cell="frame"]');
     headerTips(root.querySelector(".frp-reports"), "button[data-tip]");
+    headerTips(root.querySelector('[data-cell="totals"]'), ".fpr-box[data-tip]", { tap: true });
     qBox.value = st.q;
     clearBtn.hidden = !st.q;
     var shown = [];
@@ -14994,6 +15027,9 @@
       createInEclipse: function (r) { openCreate(r); },
       reset: function () { var was = !!ncForm; ncForm = null; return was; },
       busy: function () { return !!(ncForm && ncForm.dirty()); },
+      // Escape on an untouched Create in Eclipse form: back to the company
+      // (2026-12-09, on request); busy() already kept a typed-in form open.
+      escape: function () { if (!ncForm || !ncPrefill) return false; kit.openPanel(ncPrefill); return true; },
       leave: function () { return leaveCreate(); },
       closed: function (wasCreate, fromForm) {
         if (!wasCreate && !fromForm) return false;
@@ -15006,6 +15042,7 @@
 
     // ── Add prospect in the panel (Harvest's openCreate()) ──
     var ncForm = null;
+    var ncPrefill = null;   // the company of a Create in Eclipse form
     function leaveCreate() {
       if (!ncForm || !ncForm.dirty()) return true;
       return window.confirm("Discard this new prospect? What you typed is not saved.");
@@ -15023,13 +15060,20 @@
       document.body.classList.add("fcu-panel-open", "fcu-panel-wide");
       kit.navPush("panel");
       kit.syncUrl();
+      ncPrefill = prefill || null;
       var form = ncForm = initNewCustomer(panel.firstChild, user, {
         embedded: true,
         // Create in Eclipse: the New customer form, filled from the company.
         prefill: prefill || null,
         // Prospect or customer starts on Select… (2026-12-09, on request).
         title: prefill ? "New customer" : "New prospect",
-        onClose: function () { if (leaveCreate()) kit.closePanel(true); },
+        // Create in Eclipse: × / Close goes back to that company's panel
+        // (2026-12-09, on request); a plain new record closes the panel.
+        onClose: function () {
+          if (!leaveCreate()) return;
+          if (prefill) kit.openPanel(prefill);
+          else kit.closePanel(true);
+        },
         // The new company's panel opens in place of the done view (looked up
         // by hs_id, else the Eclipse id, up to 6 tries 2 s apart). The list
         // comes from the warehouse, so it shows there after the next sync.
@@ -15190,16 +15234,26 @@
       root.querySelector('[data-cell="desc"]').textContent = meta.desc;
       var total = rpNum(st.total);
       root.querySelector('[data-cell="count"]').textContent = total == null ? "" : total.toLocaleString("en-US") + (total === 1 ? " prospect" : " prospects");
-      // Prospects created (on request): last month, this month, this year.
-      // Companies in stage Prospect or Customer only (user, 2026-12-09: "the
-      // counts at the top should be specifically for customers in stage
-      // prospect or customer"; the flow counts them), on every tab.
+      // Two boxes (2026-12-09, on request: "Prospects created last month /
+      // this month, Customers with first purchase last month / this month",
+      // drawn as a title over Last month | This month, no gridlines; This year
+      // added as the first column, left of Last month, on request), on
+      // every tab, with the owner filter. The flow counts every company with
+      // a prospecting stage. data-tip: the styled tooltip (headerTips()).
       var m = st.metrics || {};
-      var tiles = [["Created last month", m.last_month], ["Created this month", m.this_month], ["Created this year", m.this_year]];
-      var tileTip = "Companies in stage Qualified or Customer, by the date they were created in HubSpot.";
-      root.querySelector('[data-cell="totals"]').innerHTML = rpNum(m.this_year) == null ? "" : tiles.map(function (t) {
-        var n = rpNum(t[1]);
-        return '<div class="frp-tile" title="' + esc(tileTip) + '"><span class="frp-tile__l">' + esc(t[0]) + '</span><span class="frp-tile__v">' + esc(n == null ? "--" : n.toLocaleString("en-US")) + "</span></div>";
+      var boxes = [
+        { title: "Prospects created", year: m.prospects_this_year, last: m.prospects_last_month, now: m.prospects_this_month,
+          tip: "Companies with a prospecting stage, counted by the date they were created in HubSpot (Eastern time)." },
+        { title: "Customers with first purchase", year: m.first_purchase_this_year, last: m.first_purchase_last_month, now: m.first_purchase_this_month,
+          tip: "Companies with a prospecting stage whose first invoiced Eclipse order falls in that period, by order date. Order history starts Jan 1, 2025, so a customer whose last purchase was before 2025 counts as a first purchase." },
+      ];
+      function boxNum(v) { var n = rpNum(v); return esc(n == null ? "--" : n.toLocaleString("en-US")); }
+      root.querySelector('[data-cell="totals"]').innerHTML = rpNum(m.prospects_this_month) == null ? "" : boxes.map(function (b) {
+        return '<div class="fpr-box" tabindex="0" data-tip="' + esc(b.tip) + '" aria-description="' + esc(b.tip) + '">' +
+          '<div class="fpr-box__t">' + esc(b.title) + "</div>" +
+          '<div class="fpr-box__c"><span class="fpr-box__l">This year</span><span class="fpr-box__v">' + boxNum(b.year) + "</span></div>" +
+          '<div class="fpr-box__c"><span class="fpr-box__l">Last month</span><span class="fpr-box__v">' + boxNum(b.last) + "</span></div>" +
+          '<div class="fpr-box__c"><span class="fpr-box__l">This month</span><span class="fpr-box__v">' + boxNum(b.now) + "</span></div></div>";
       }).join("");
       var warn = root.querySelector('[data-cell="warn"]');
       warn.hidden = !st.warnings.length;

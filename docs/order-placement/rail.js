@@ -37,8 +37,9 @@
      Expand / Collapse (saved per browser, SIDE_KEY) and Settings, whose
      panel opens beside the rail.
    - Phones (<768px, CSS): the rail is hidden and the bottom bar shows
-     Harvest (reports/), Customers, Search and Settings, or for
-     admins Executive, Harvest, Orders and Settings; Settings opens the same panel as a
+     Prospecting, Harvest, Search and Settings for reps; Harvest, Customers,
+     Search and Settings for execs; Executive, Harvest, Search and Settings
+     for admins; Settings opens the same panel as a
      sheet over a dimmed page.
    ============================================================ */
 (function () {
@@ -350,7 +351,8 @@
     tabbar.className = "fop-tabbar";
     tabbar.setAttribute("aria-label", "Main");
     // Phone bottom bar (2026-11-27, on request): Harvest, Customers, Search,
-    // Settings; for admins: Executive, Harvest, Search, Settings
+    // Settings for execs; Prospecting, Harvest, Search, Settings for other
+    // reps (2026-12-09); for admins: Executive, Harvest, Search, Settings
     // (Search replaced Orders on 2026-12-01, on request). Harvest
     // is the Project Harvest reports page. The links are redrawn by build()
     // when the rep acted as is known; Settings stays put (bindMenu()).
@@ -364,7 +366,12 @@
       if (isAdmin(u)) {
         return tab(executive, "trendingUp", "Executive", current === "executive") + harvest + search;
       }
-      return harvest + tab(customers, "building2", "Customers", current === "customers") + search;
+      // Managers (the exec role; there is no manager role) keep Harvest,
+      // Customers, Search. Every other rep gets Prospecting, Harvest, Search
+      // (2026-12-09, on request: "for non-admins/managers on mobile, have the
+      // hotbar be prospecting, harvest, search, settings").
+      if (isExec(u)) return harvest + tab(customers, "building2", "Customers", current === "customers") + search;
+      return tab(prospecting, "cowboyHat", "Prospecting", current === "prospecting") + harvest + search;
     }
     tabbar.innerHTML = tabLinksHtml(user) +
       '<button type="button" class="fop-tabbar__item" data-side="settings" aria-haspopup="true" aria-expanded="false">' +
