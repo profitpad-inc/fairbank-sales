@@ -51,6 +51,9 @@
   var me = document.currentScript && document.currentScript.src;
   if (!me || !document.head) return;
   var base = me.replace(/[^/]*$/, '') + 'shared/';
+  // Installed iPhone app: styles.css gives the bottom bar room above the
+  // home indicator (navigator.standalone exists only on iOS).
+  if (window.navigator.standalone === true) document.documentElement.classList.add('fb-ios-app');
   function add(tag, attrs) {
     var el = document.createElement(tag);
     for (var k in attrs) el.setAttribute(k, attrs[k]);

@@ -656,7 +656,7 @@ html.fop-modal-open, html.fop-modal-open body { overflow: hidden; }
   .fop-legend { display: none; }
   .fop-bar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-    border-radius: 0; border-width: 1px 0 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    border-radius: 0; border-width: 1px 0 0; padding: 10px 16px calc(10px + var(--fop-safe-b));
   }
   .fop-bar__totals { width: 100%; }
   .fop-bar__actions { width: 100%; }
@@ -1344,7 +1344,7 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
      screen, above the list (the page's 96px bottom padding keeps the last
      order clear of it). */
   .fop-fab {
-    position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 40;
+    position: fixed; right: 16px; bottom: calc(16px + var(--fop-safe-b)); z-index: 40;
     padding: 14px 20px; border-radius: 6px; /* same corners as every other button */
     box-shadow: 0 10px 28px var(--shadow), 0 0 0 1px rgba(9, 21, 41, .4);
   }
@@ -1373,7 +1373,7 @@ html[data-theme="light"] .fop-status--partial { color: #a14d00; border-color: rg
      to their own full-width row under it instead of overlapping. */
   .fop-bar {
     flex-wrap: wrap; align-items: flex-end; gap: 8px 10px;
-    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    padding: 8px 12px calc(8px + var(--fop-safe-b));
   }
   .fop-bar__totals { width: auto; flex: none; align-self: center; }
   .fop-bar__totals .fop-muted { display: block; font-size: 12px; }
@@ -2003,7 +2003,13 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
    dimmed page (.fop-sheet-backdrop; a tap on it closes the sheet). The
    order page's action bar and the floating New order / New ship-to buttons
    sit above it. Hidden on desktop. */
-:root { --fop-tabbar-h: calc(56px + env(safe-area-inset-bottom)); }
+/* --fop-safe-b (2026-12-09, on request): room for the iPhone home bar. In
+   Safari it is the safe-area inset (0 here, the page does not use
+   viewport-fit=cover). In the installed iPhone app (html.fb-ios-app, set by
+   auth.js from navigator.standalone) the bar sat on the home indicator, so
+   it gets at least 20px. Android's installed app keeps the plain inset. */
+:root { --fop-safe-b: env(safe-area-inset-bottom, 0px); --fop-tabbar-h: calc(56px + var(--fop-safe-b)); }
+html.fb-ios-app { --fop-safe-b: max(env(safe-area-inset-bottom, 0px), 20px); }
 .fop-tabbar, .fop-sheet-backdrop { display: none; }
 @keyframes fop-sheet-up { from { transform: translateY(100%); } }
 @keyframes fop-fade-in { from { opacity: 0; } }
@@ -2014,7 +2020,7 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
   body.fop-has-rail { padding-left: 0; padding-bottom: var(--fop-tabbar-h); box-sizing: border-box; }  .fop-rail { display: none; }
   .fop-tabbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 71;
-    display: flex; padding-bottom: env(safe-area-inset-bottom);
+    display: flex; padding-bottom: var(--fop-safe-b);
     background: #333333; border-top: 1px solid #444444;
   }
   .fop-tabbar__item {
@@ -2147,7 +2153,7 @@ html[data-theme="light"] .fop-chip { background: #eaf0f6; }
 @media (max-width: 767px) {
   /* 12px of the page shows above and below (so it reads as a dialog over
      the order), 6px at the sides. */
-  .fop-modal.fop-modal--quote { padding: 12px 6px max(12px, env(safe-area-inset-bottom)); }
+  .fop-modal.fop-modal--quote { padding: 12px 6px max(12px, var(--fop-safe-b)); }
   .fop-modal--quote .fop-quote { width: 100%; max-width: none; padding: 8px 2px; gap: 8px; }
   /* Only the quote runs to 2px from the edge; the header and the send row
      keep 8px. */
@@ -4149,7 +4155,7 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 @media (max-width: 767px) {
   html.fop-on-order { --fop-tabbar-h: 0px; }
   html.fop-on-order .fop-tabbar { display: none; }
-  html.fop-on-order body.fop-has-rail .fop-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  html.fop-on-order body.fop-has-rail .fop-bar { padding-bottom: calc(8px + var(--fop-safe-b)); }
 }
 
 /* ── Users page tabs and Dashboard (2026-12-08) ─────────────────────────────

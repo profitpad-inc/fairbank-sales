@@ -2,6 +2,10 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Installed iPhone app: bottom bar clears the home indicator** (on request). 20px minimum bottom gap under the phone tab bar (and the other bottom-pinned bars) only in the installed iPhone app (`html.fb-ios-app` from `navigator.standalone` in `docs/auth.js`, `--fop-safe-b` in `order-placement/styles.css`). `node --check` passes; not checked on a phone. See `handoff/auth.md`.
+
+**2026-12-09, Web app icon on a dark background** (on request). The home screen icons in `docs/shared/icons/` are regenerated with the mark on navy `#091529` instead of white, so the icon is dark in both light and dark mode. See `handoff/auth.md`.
+
 **2026-12-09, Web app name: Fairbank Sales** (on request). Home screen name is now "Fairbank Sales" (manifest `short_name` and `apple-mobile-web-app-title` in `docs/auth.js`), was "Fairbank". See `handoff/auth.md`.
 
 **2026-12-09, Installable web app (iOS and Android)** (on request). Every page now carries a web app manifest, home screen icon and standalone tags, added by a block at the top of `docs/auth.js`. New files: `docs/shared/manifest.webmanifest` and `docs/shared/icons/` (made from `order-placement/fairbank-mark.png`). No service worker. Not tested on a phone yet; HubSpot sign-in inside the installed app is the open question. See `handoff/auth.md`.
