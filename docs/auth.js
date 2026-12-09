@@ -41,6 +41,32 @@
    here). The client secret lives only in n8n. See README.md.
    ============================================================ */
 
+/* Installable web app (2026-12-09, on request): adds the manifest, home
+   screen icon and standalone-mode tags to every page, since every page loads
+   this file in <head>. Paths come from this script's own URL, so they work
+   on sales.fairbankequipment.com and on a github.io sub-path alike.
+   Files: shared/manifest.webmanifest and shared/icons/. No service worker:
+   Chrome installs from its menu without one, and none means no stale cache. */
+(function () {
+  var me = document.currentScript && document.currentScript.src;
+  if (!me || !document.head) return;
+  var base = me.replace(/[^/]*$/, '') + 'shared/';
+  function add(tag, attrs) {
+    var el = document.createElement(tag);
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    document.head.appendChild(el);
+  }
+  if (!document.querySelector('link[rel="manifest"]')) {
+    add('link', { rel: 'manifest', href: base + 'manifest.webmanifest' });
+  }
+  add('link', { rel: 'apple-touch-icon', href: base + 'icons/apple-touch-icon.png' });
+  add('meta', { name: 'theme-color', content: '#0e2245' });
+  add('meta', { name: 'mobile-web-app-capable', content: 'yes' });
+  add('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
+  add('meta', { name: 'apple-mobile-web-app-title', content: 'Fairbank' });
+  add('meta', { name: 'apple-mobile-web-app-status-bar-style', content: 'black' });
+})();
+
 (function () {
   'use strict';
 

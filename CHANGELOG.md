@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Installable web app (iOS and Android)** (on request). Every page now carries a web app manifest, home screen icon and standalone tags, added by a block at the top of `docs/auth.js`. New files: `docs/shared/manifest.webmanifest` and `docs/shared/icons/` (made from `order-placement/fairbank-mark.png`). No service worker. Not tested on a phone yet; HubSpot sign-in inside the installed app is the open question. See `handoff/auth.md`.
+
 **2026-12-09, Create in Eclipse: closing the form goes back to the company** (on request). The × or Close on the New customer form opened from a company's Create in Eclipse now reopens that company's panel (Customer tab) instead of closing the panel, on Customers, Harvest and Prospecting. Escape does the same when nothing was changed in the form (prefilled values do not count); once something is typed, Escape does nothing, as before. A plain New customer / prospect form still closes the panel. `node --check` passes; not checked in the browser. See `handoff/dashboards.md`.
 
 **2026-12-09, Phones: no empty space under Prospecting and Harvest lists** (on request). 16px bottom padding on those two pages instead of the order page's 96px, and on every phone page the bottom bar's padding now sits inside the screen height (`body.fop-has-rail` `box-sizing: border-box`), so short pages no longer scroll 56px. See `handoff/dashboards.md`.

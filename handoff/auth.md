@@ -38,6 +38,17 @@ Checked in the browser pane (2026-10-19, localhost, with hand-made unsigned toke
 7. Deploy the site at the same time as step 5.
 8. After testing, remove the localhost entry (`RETURN_LOCAL`) from the flow's `Validate` config.
 
+## Installable web app (2026-12-09, on request)
+
+The site installs to the home screen as a web app (PWA) on iOS and Android. No app store, no native wrapper.
+
+- **How:** the first block in `docs/auth.js` adds `<link rel="manifest">`, `apple-touch-icon`, `theme-color`, `mobile-web-app-capable`, `apple-mobile-web-app-capable`, `apple-mobile-web-app-title` ("Fairbank") and `apple-mobile-web-app-status-bar-style` ("black") to `<head>`. Every page loads auth.js in `<head>`, so no page HTML changed. Paths come from `document.currentScript.src`, so they work at the domain root or a github.io sub-path.
+- **Manifest:** `docs/shared/manifest.webmanifest`. Name "Fairbank Sales", short name "Fairbank", `start_url` and `id` = `../order-placement/`, `scope` = `../` (the whole site), `display: standalone`, navy `#0e2245` / `#091529`.
+- **Icons:** `docs/shared/icons/` (192, 512, maskable 512, apple-touch 180), white tile with the mark, generated with Pillow from the 112x84 `order-placement/fairbank-mark.png`. They are a little soft at 512; replace them if a larger logo file turns up.
+- **No service worker** on purpose: Chrome offers Install from its menu without one (Chrome 108+ on mobile, per developer.chrome.com/blog/update-install-criteria), iOS never needs one, and a cache would risk reps running stale app.js. Chrome's automatic install banner still wants a fetch handler, so reps install from the menu.
+- **Install:** iPhone: Safari, Share, Add to Home Screen. Android: Chrome menu, Install app (or Add to Home screen).
+- **Not verified, test on a real phone:** HubSpot sign-in inside the installed app. Sign-in leaves the site for app.hubspot.com and n8n, then comes back with `#fb_session=`; the nonce is in `sessionStorage` and the token in `localStorage`. On iOS an installed web app has storage apart from Safari, so if the OAuth round trip ends in an in-app browser sheet or Safari instead of the app, the nonce may not match or the token may land in the wrong place. If that happens, the fix is in auth.js (for example keep the nonce in `localStorage`, or open sign-in differently in standalone mode).
+
 ## Roles in the session token (2026-12-07, consolidation plan step 2)
 
 - **One list:** the `roles` row of `fairbank_sales_settings`: `{ admin: [Eclipse user ids], exec: [login emails], act_as: [login emails], note }`. Seeded 2026-12-07 from `ADMIN_USERS` / `EXEC_EMAILS` (rail.js) and `ACT_AS_EMAILS` (auth.js). Edit it with SQL for now (`UPDATE fairbank_sales_settings SET data = ... WHERE setting_id = 'roles'`); a change reaches a rep at their next token refresh (on page open once the token is 5 minutes old).

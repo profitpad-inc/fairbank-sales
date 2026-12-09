@@ -13,7 +13,7 @@ Project handoff for the Fairbank sales site. This file is the short index: what 
 
 | File | Covers |
 |---|---|
-| [handoff/auth.md](handoff/auth.md) | `docs/auth.js`, HubSpot sign-in, session token, `PROTECTED` prefixes |
+| [handoff/auth.md](handoff/auth.md) | `docs/auth.js`, HubSpot sign-in, session token, `PROTECTED` prefixes, installable web app |
 | [handoff/order-placement.md](handoff/order-placement.md) | Style rules, site-wide front end (landing page, redirects, URL state, dropdowns), the order placement app, v1 archive |
 | [handoff/pages.md](handoff/pages.md) | Product lookup, new customer, Customers, Orders, Users, Contacts, Sales Outreach pages |
 | [handoff/outlook.md](handoff/outlook.md) | Outlook Sync page, `outlook db` flow (`e-order-placement/outlook`), hourly sync, `ms_emails` |
@@ -46,7 +46,8 @@ Some reps use phones that show only **320 CSS px** of width. Dave's Samsung meas
 ```
 docs/
   index.html                      redirect to order-placement (was product-inquiry until 2026-10-19)
-  auth.js                         Sign in with HubSpot gate + session token on webhook calls (all pages)
+  auth.js                         Sign in with HubSpot gate + session token on webhook calls (all pages); also adds the installable web app tags
+  shared/manifest.webmanifest     web app manifest (home screen install, iOS and Android), icons in shared/icons/
   favicon.png
   product-inquiry/                old page (do not edit beyond the auth.js line); its content lives on as product-lookup's Product tab since 2026-12-08, nothing links here
   order-placement/                new keyboard-first order entry (plain page: index.html, styles.css, app.js)
