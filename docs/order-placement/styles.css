@@ -2015,6 +2015,8 @@ html.fb-ios-app { --fop-safe-b: max(env(safe-area-inset-bottom, 0px), 20px); }
    (tapTarget) finds the select under the finger and opens its list. */
 html.fb-ios-app select:not([multiple]):not([size]):not([data-native-select]) { pointer-events: none; }
 .fop-tabbar, .fop-sheet-backdrop { display: none; }
+/* The execs' Customers menu is a phone sheet only: never on desktop. */
+@media (min-width: 768px) { .fop-tabmenu { display: none !important; } }
 @keyframes fop-sheet-up { from { transform: translateY(100%); } }
 @keyframes fop-fade-in { from { opacity: 0; } }
 @media (max-width: 767px) {
@@ -2050,6 +2052,14 @@ html.fb-ios-app select:not([multiple]):not([size]):not([data-native-select]) { p
     box-shadow: 0 -8px 30px rgba(0, 0, 0, .25); animation: fop-sheet-up .18s ease;
   }
   .fop-rail__panel .fop-umenu__row { white-space: normal; }
+  /* The execs' Customers menu (2026-12-09, rail.js custMenu): an icon and a
+     label per row; the page you are on is white on a lighter row. The
+     Customers tab shows as current on any of its pages (data-current). */
+  .fop-tabmenu__link { display: flex; align-items: center; gap: 12px; color: #d9d9d9; }
+  .fop-tabmenu__link:last-child { border-bottom: 0; }
+  .fop-tabmenu__link svg { width: 20px; height: 20px; flex: none; }
+  .fop-tabmenu__link[aria-current="page"] { color: #ffffff; background: rgba(255, 255, 255, .08); }
+  .fop-tabbar__item[data-current="true"] { color: #ffffff; font-weight: 500; }
   /* The order page's fixed action bar and the orders list's floating
      buttons move up to sit on top of the bar. */
   body.fop-has-rail .fop-bar { bottom: var(--fop-tabbar-h); padding-bottom: 8px; }

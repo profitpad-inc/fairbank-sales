@@ -83,15 +83,6 @@
   }
 
 
-  // Feedback form, the Settings panel row above Sign out: like order
-  // placement's feedbackUrl(), with the rep's Eclipse id only.
-  var FEEDBACK_URL = 'https://n8n.profitpad.com/form/fairbank-feedback';
-
-  function feedbackUrl(user) {
-    var userId = (user.acting_for && user.acting_for.e_user_id) || user.e_user_id;
-    return FEEDBACK_URL + (userId ? '?e_user_id=' + encodeURIComponent(userId) : '');
-  }
-
   // ── Left rail (shared with order placement) ──────────────────
   // The same sidebar as order placement (2026-11-26, on request: "make the
   // outlook integration page and the main share the same sidebar"): built
@@ -103,7 +94,6 @@
       user: user,
       current: 'outlook',
       base: '../order-placement/',
-      feedbackUrl: feedbackUrl(user),
     });
   }
 

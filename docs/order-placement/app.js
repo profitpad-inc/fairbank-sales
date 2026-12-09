@@ -808,9 +808,6 @@
       // Phones: no bottom nav bar on a new or existing order (2026-12-08, on
       // request); the action bar takes its place and the back link leads out.
       document.documentElement.classList.toggle("fop-on-order", state.view === "order");
-      // In the Settings panel, which initHeader() moves to <body>.
-      document.querySelector('[data-cell="hdr-feedback"]').href =
-        feedbackUrl(user, pricingCustomerId(), state.existing && state.existing.e_sorder_id);
       // Framed in the Customers orders panel: tell it which view is showing,
       // so an order (new or existing) and its done page get the whole
       // screen right of the sidebar (2026-11-26, on request). fopModal: a
@@ -8317,7 +8314,6 @@
       user: user,
       current: current || "order-placement",
       base: root.getAttribute("data-base") || "",
-      feedbackUrl: feedbackUrl(user),
     }).rail;
     return header;
   }
@@ -8345,21 +8341,9 @@
     };
   }
 
-  // Feedback form (2026-10-23), the user menu row above Sign out. Carries
-  // the rep, plus the open customer and order when there are any; the rep
-  // is the one really signed in when acting as someone (acting_for). Same
-  // helper in ../product-lookup/app.js and ../outlook-integration/index.js.
-  var FEEDBACK_URL = "https://n8n.profitpad.com/form/fairbank-feedback";
-
-  function feedbackUrl(user, customerId, orderId) {
-    var p = new URLSearchParams();
-    var userId = (user.acting_for && user.acting_for.e_user_id) || user.e_user_id;
-    if (userId) p.set("e_user_id", userId);
-    if (customerId) p.set("e_customer_id", customerId);
-    if (orderId) p.set("e_sorder_id", orderId);
-    var q = p.toString();
-    return FEEDBACK_URL + (q ? "?" + q : "");
-  }
+  // The Settings panel's Feedback form link (2026-10-23) was removed on
+  // 2026-12-09 (on request: "no one uses it"); the order page's feedback
+  // note above stays.
 
 
   // ── New customer (2026-10-29) ────────────────────────────────────────────
@@ -10435,6 +10419,10 @@
         : null;
       el.innerHTML = editInner(key, kit.selected);
       var f = (focusSel || keep) && el.querySelector(focusSel || keep.sel);
+      // A select is not focused on a touch screen (2026-12-09, installed
+      // iPhone app: focusing it opened iOS's own picker over the
+      // dropdown.js list that openEditList() opens).
+      if (f && f.tagName === "SELECT" && window.matchMedia && matchMedia("(pointer: coarse)").matches) f = null;
       if (f) {
         f.focus();
         if (keep && keep.start != null && f.setSelectionRange) { try { f.setSelectionRange(keep.start, keep.end); } catch (e) { /* not a text box */ } }

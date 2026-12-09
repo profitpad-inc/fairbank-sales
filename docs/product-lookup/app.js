@@ -1066,17 +1066,7 @@
       user: user,
       current: "product-lookup",
       base: "../order-placement/",
-      feedbackUrl: feedbackUrl(user),
     });
-  }
-
-  // Feedback form, the Settings panel row above Sign out: a copy of order
-  // placement's feedbackUrl() (no customer or order is open here).
-  var FEEDBACK_URL = "https://n8n.profitpad.com/form/fairbank-feedback";
-
-  function feedbackUrl(user) {
-    var userId = (user.acting_for && user.acting_for.e_user_id) || user.e_user_id;
-    return FEEDBACK_URL + (userId ? "?e_user_id=" + encodeURIComponent(userId) : "");
   }
 
   function boot() {

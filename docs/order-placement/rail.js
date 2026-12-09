@@ -9,7 +9,7 @@
    (index.js) and ../product-lookup/ (app.js). Styles are in order-placement/styles.css (.fop-rail*,
    .fop-tabbar*, .fop-sheet-backdrop), which all of those pages load.
 
-   FbRail.build({ user, current, base, feedbackUrl }):
+   FbRail.build({ user, current, base }):
      user         window.FB_USER (auth.js)
      current      the page: "order-placement", "new-customer", "customers",
                   "users", "outlook" or "product-lookup"; marks its item
@@ -17,12 +17,10 @@
      base         the path from this page to order-placement/ ("" there,
                   "../" one folder down, "../order-placement/" from
                   outlook-integration/)
-     feedbackUrl  the Feedback row's link
    Returns { rail, tabbar, panel }. Built once per page: FbRail.mount()
    builds it right after <body> (an inline script on each page, so it is
    there from the first paint), and the page script's build() call then
-   gets the same elements back with the user rows redrawn and the Feedback
-   link set. So rail.js loads without defer. The rail's mark and Search carry
+   gets the same elements back with the user rows redrawn. So rail.js loads without defer. The rail's mark and Search carry
    data-side="home" / "search" so order placement can open
    its customer search in place (initApp()); elsewhere they are plain links.
    The rail's [data-cell="hdr-links"] stays empty: HS Deal / HS Customer /
@@ -37,10 +35,11 @@
      Expand / Collapse (saved per browser, SIDE_KEY) and Settings, whose
      panel opens beside the rail.
    - Phones (<768px, CSS): the rail is hidden and the bottom bar shows
-     Prospecting, Harvest, Search and Settings for reps; Harvest, Customers,
-     Search and Settings for execs; Executive, Harvest, Search and Settings
-     for admins; Settings opens the same panel as a
-     sheet over a dimmed page.
+     Prospecting, Harvest, Search and Settings for reps; Executive,
+     Customers (a menu: All customers, Prospecting, Project Harvest), Search and
+     Settings for execs; Executive, Harvest, Search and Settings for admins
+     who are not execs; Settings and the Customers menu open as a sheet over
+     a dimmed page.
    ============================================================ */
 (function () {
   "use strict";
@@ -210,7 +209,7 @@
   // script right after <body> on every page with the rail, so the rail is
   // there from the first paint instead of only once the page script has
   // loaded (and, acting as a rep, their lookup has answered). The page
-  // script's own build() call then reuses it and sets the Feedback link.
+  // script's own build() call then reuses it.
   // Signed out (auth.js's gate) it does nothing, and the page builds the
   // rail after sign-in as before. opts: { current, base } as for build().
   function mount(opts) {
@@ -224,15 +223,15 @@
   function build(opts) {
     var user = opts.user || {};
     // Already built (mount()): redraw what may have changed since, the
-    // user rows and the Feedback link, and hand back the same elements.
+    // user rows, and hand back the same elements.
     if (built) {
       built.panel.querySelector('[data-cell="user-rows"]').innerHTML = userRowsHtml(user);
       var execItem = built.rail.querySelector('[data-cell="exec-item"]');
       if (execItem) execItem.hidden = !isExec(user);
       var blitzItem = built.rail.querySelector('[data-cell="blitz-item"]');
       if (blitzItem) blitzItem.hidden = !isAdmin(user);
-      if (opts.feedbackUrl) built.panel.querySelector('[data-cell="hdr-feedback"]').href = opts.feedbackUrl;
-      Array.prototype.forEach.call(built.tabbar.querySelectorAll("a.fop-tabbar__item"), function (a) { a.remove(); });
+      Array.prototype.forEach.call(built.tabbar.querySelectorAll('[data-cell="tab"]'), function (a) { a.remove(); });
+      built.closeCustMenu();
       built.tabbar.insertAdjacentHTML("afterbegin", built.tabLinksHtml(user));
       return built;
     }
@@ -329,7 +328,7 @@
     panel.innerHTML =
       '<div data-cell="user-rows">' + userRowsHtml(user) + "</div>" +
       '<button type="button" class="fop-umenu__theme"></button>' +
-      // Admin pages, above Feedback: Users and the Outlook Sync settings
+      // Admin pages, above Sign out: Users and the Outlook Sync settings
       // page (2026-11-26, on request), for admins only.
       // Contacts (2026-12-07, on request: "in settings, add a new link to a
       // contacts table"), for contactsOn(): also while acting as a rep.
@@ -344,33 +343,46 @@
       // Labelled "Sign in as Dave Cox" since 2026-11-30 (on request).
       (realUserId(user) === "BECCHR" && String(user.e_user_id || "").toUpperCase() !== "COXDAV" ?
         '<a class="fop-umenu__link" href="' + esc(actAsUrl("COXDAV")) + '">Sign in as Dave Cox</a>' : "") +
-      '<a class="fop-umenu__link" data-cell="hdr-feedback" target="_blank" rel="noopener" href="' + esc(opts.feedbackUrl || "") + '">Feedback</a>' +
+      // No Feedback row (2026-12-09, on request: "no one uses it").
       '<button type="button" class="fop-umenu__out">Sign out</button>';
 
     var tabbar = document.createElement("nav");
     tabbar.className = "fop-tabbar";
     tabbar.setAttribute("aria-label", "Main");
-    // Phone bottom bar (2026-11-27, on request): Harvest, Customers, Search,
-    // Settings for execs; Prospecting, Harvest, Search, Settings for other
+    // Phone bottom bar (2026-11-27, on request): Executive, Customers (a
+    // menu), Search, Settings for execs (2026-12-09); Prospecting, Harvest, Search, Settings for other
     // reps (2026-12-09); for admins: Executive, Harvest, Search, Settings
     // (Search replaced Orders on 2026-12-01, on request). Harvest
     // is the Project Harvest reports page. The links are redrawn by build()
     // when the rep acted as is known; Settings stays put (bindMenu()).
+    // Every tab but Settings carries data-cell="tab", so build() can redraw them.
     function tab(href, iconName, label, on, extra) {
-      return '<a class="fop-tabbar__item" href="' + esc(href) + '"' + (extra || "") + currentAttr(on) + ">" +
+      return '<a class="fop-tabbar__item" data-cell="tab" href="' + esc(href) + '"' + (extra || "") + currentAttr(on) + ">" +
         icon(iconName) + "<span>" + esc(label) + "</span></a>";
     }
+    // The pages under the execs' Customers tab (its menu, custMenu below).
+    var CUST_PAGES = ["customers", "prospecting", "reports"];
     function tabLinksHtml(u) {
       var harvest = tab(reports, "wheat", "Harvest", current === "reports");
       var search = tab(home, "search", "Search", opPage, ' data-side="search"');
+      // Execs, who see the Executive Dash (2026-12-09, on request: "for execs
+      // who can see the exec dashboard, have the bottom bar be: Executive,
+      // Customers - opens a menu with [All customers, Prospecting, Harvest],
+      // Search, Settings"). Checked before admin, so an admin who is also an
+      // exec gets this bar. Customers is a button that opens custMenu; it
+      // shows as current on any of the three pages in it.
+      if (isExec(u)) {
+        return tab(executive, "trendingUp", "Executive", current === "executive") +
+          '<button type="button" class="fop-tabbar__item" data-cell="tab" data-side="customers" aria-haspopup="true" aria-expanded="false"' +
+          (CUST_PAGES.indexOf(current) !== -1 ? ' data-current="true"' : "") + ">" +
+          icon("building2") + "<span>Customers</span></button>" + search;
+      }
       if (isAdmin(u)) {
         return tab(executive, "trendingUp", "Executive", current === "executive") + harvest + search;
       }
-      // Managers (the exec role; there is no manager role) keep Harvest,
-      // Customers, Search. Every other rep gets Prospecting, Harvest, Search
-      // (2026-12-09, on request: "for non-admins/managers on mobile, have the
-      // hotbar be prospecting, harvest, search, settings").
-      if (isExec(u)) return harvest + tab(customers, "building2", "Customers", current === "customers") + search;
+      // Every other rep gets Prospecting, Harvest, Search (2026-12-09, on
+      // request: "for non-admins/managers on mobile, have the hotbar be
+      // prospecting, harvest, search, settings").
       return tab(prospecting, "cowboyHat", "Prospecting", current === "prospecting") + harvest + search;
     }
     tabbar.innerHTML = tabLinksHtml(user) +
@@ -381,11 +393,58 @@
     backdrop.className = "fop-sheet-backdrop";
     backdrop.hidden = true;
 
+    // The execs' Customers menu (2026-12-09): a sheet like Settings, rising
+    // from behind the bar, with All customers, Prospecting and Harvest. It
+    // has its own backdrop so the Settings sheet's handlers never close it.
+    function custLink(href, iconName, label, page) {
+      return '<a class="fop-umenu__link fop-tabmenu__link" href="' + esc(href) + '"' + currentAttr(current === page) + ">" +
+        icon(iconName) + "<span>" + esc(label) + "</span></a>";
+    }
+    var custMenu = document.createElement("div");
+    custMenu.className = "fop-rail__panel fop-tabmenu";
+    custMenu.setAttribute("aria-label", "Customers");
+    custMenu.hidden = true;
+    custMenu.innerHTML =
+      custLink(customers, "building2", "All customers", "customers") +
+      custLink(prospecting, "cowboyHat", "Prospecting", "prospecting") +
+      custLink(reports, "wheat", "Project Harvest", "reports");
+    var custBackdrop = document.createElement("div");
+    custBackdrop.className = "fop-sheet-backdrop";
+    custBackdrop.hidden = true;
+
     document.body.insertBefore(rail, document.body.firstChild);
     document.body.appendChild(tabbar);
     document.body.appendChild(backdrop);
     document.body.appendChild(panel);
+    document.body.appendChild(custBackdrop);
+    document.body.appendChild(custMenu);
     document.body.classList.add("fop-has-rail");
+
+    // Open / close it. The Customers button is redrawn with the tabs
+    // (build() again), so it is found by delegation on the bar.
+    function custBtn() { return tabbar.querySelector('[data-side="customers"]'); }
+    function setCustOpen(open) {
+      custMenu.hidden = !open;
+      custBackdrop.hidden = !open;
+      var b = custBtn();
+      if (b) b.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    tabbar.addEventListener("click", function (e) {
+      if (e.target.closest('[data-side="customers"]')) setCustOpen(custMenu.hidden);
+    });
+    document.addEventListener("click", function (e) {
+      if (custMenu.hidden || custMenu.contains(e.target)) return;
+      var b = custBtn();
+      if (b && b.contains(e.target)) return;
+      setCustOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !custMenu.hidden) {
+        setCustOpen(false);
+        var b = custBtn();
+        if (b) b.focus();
+      }
+    });
 
     bindThemeBtn(panel.querySelector(".fop-umenu__theme"));
     panel.querySelector(".fop-umenu__out").addEventListener("click", function () {
@@ -433,6 +492,7 @@
     });
 
     built = { rail: rail, tabbar: tabbar, panel: panel, current: current, tabLinksHtml: tabLinksHtml,
+      closeCustMenu: function () { setCustOpen(false); },
       links: { customers: customers, deals: deals, "order-placement": home } };
     focusOnArrival(current);
     return built;

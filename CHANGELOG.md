@@ -2,6 +2,12 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Feedback row removed from Settings** (on request: "no one uses it"). The Feedback link (n8n feedback form) is gone from the shared Settings panel (`order-placement/rail.js`) and from the Sales outreach user menu, along with every page's `feedbackUrl()` helper (`order-placement/app.js`, `product-lookup/app.js`, `outlook-integration/index.js`, `sales-outreach/app.js`). The "Got feedback?" note on the order page stays. `node --check` passes on all five; not checked in the browser. See `handoff/order-placement.md` (Feedback link).
+
+**2026-12-09, Phones: execs' bottom bar is Executive, Customers, Search, Settings** (on request). For users with the exec role, Customers opens a sheet with All customers, Prospecting and Project Harvest. Admins who are not execs and other reps keep their bars. `tabLinksHtml()` and `custMenu` in `order-placement/rail.js`, CSS `.fop-tabmenu*` in `order-placement/styles.css`. Syntax check passes; not checked in the browser or on a phone. See `handoff/order-placement.md` (Phone bottom bar for execs).
+
+**2026-12-09, Installed iPhone app: panel edits no longer open two lists** (on request). The pencil edits for Industry, Project Harvest customer type and Prospecting stage focused the select, which opened iOS's picker too. `paintEdit()` in `order-placement/app.js` no longer focuses a select on touch screens; `dropdown.js` blurs a focused select in the installed iPhone app as a backstop. `node --check` passes; not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
+
 **2026-12-09, Create in Eclipse: no autofocus** (on request). The prefilled New customer form no longer focuses Name (or anything) when it opens; a plain New customer / prospect form still starts in Name. `initNewCustomer()` in `order-placement/app.js`. Also noted: the new-customer flow does not set HubSpot `create_in_eclipse`. See `handoff/dashboards.md`.
 
 **2026-12-09, Phones: every dropdown closes the keyboard** (on request). Lists with a search box now blur the focused text field too; tap the search box to type. `open()` in `order-placement/dropdown.js`. Not checked on a phone. See `handoff/order-placement.md` (Dropdowns).

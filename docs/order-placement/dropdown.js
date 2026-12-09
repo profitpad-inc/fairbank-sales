@@ -298,8 +298,11 @@
   }, { capture: true, passive: false });
   // If the phone focuses the select anyway (its own picker on the way), take
   // the focus back off it while our list is open for it.
+  // Installed iPhone app: any managed select focused from code (an edit
+  // starting, say) brings up iOS's picker, so it never keeps focus there.
   document.addEventListener("focusin", function (e) {
     if (touch && cur && e.target === cur.select) e.target.blur();
+    else if (touch && managed(e.target) && document.documentElement.classList.contains("fb-ios-app")) e.target.blur();
   }, true);
   document.addEventListener("touchstart", function (e) {
     var p = e.touches && e.touches[0];

@@ -567,7 +567,7 @@
   // The same dark bar as order placement (initHeader() in
   // ../order-placement/app.js, styled by its styles.css): the Fairbank mark
   // and Tools menu left, the rep's user menu right (email, Eclipse ID,
-  // theme, Feedback, Sign out). This page is not in the Tools menu yet, so
+  // theme, Sign out). This page is not in the Tools menu yet, so
   // no item is marked current.
   function initHeader(root, user) {
     var name = user.name || user.e_user_id || "";
@@ -594,7 +594,6 @@
       (user.email ? '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Email</span>' + esc(user.email) + "</div>" : "") +
       '<div class="fop-umenu__row"><span class="fop-umenu__lbl">Eclipse ID</span>' + esc(user.e_user_id || "") + "</div>" +
       '<button type="button" class="fop-umenu__theme"></button>' +
-      '<a class="fop-umenu__link" target="_blank" rel="noopener" href="' + esc(feedbackUrl(user)) + '">Feedback</a>' +
       '<button type="button" class="fop-umenu__out">Sign out</button>' +
       "</div></div>" +
       "</div>";
@@ -618,19 +617,6 @@
     return header;
   }
 
-  // Feedback form, the user menu row above Sign out: a copy of order
-  // placement's feedbackUrl() (no customer or order is open here).
-  var FEEDBACK_URL = "https://n8n.profitpad.com/form/fairbank-feedback";
-
-  function feedbackUrl(user, customerId, orderId) {
-    var p = new URLSearchParams();
-    var userId = (user.acting_for && user.acting_for.e_user_id) || user.e_user_id;
-    if (userId) p.set("e_user_id", userId);
-    if (customerId) p.set("e_customer_id", customerId);
-    if (orderId) p.set("e_sorder_id", orderId);
-    var q = p.toString();
-    return FEEDBACK_URL + (q ? "?" + q : "");
-  }
 
   // Tools menu: same list and markup as order placement's (its styles.css).
   // Sales outreach is not listed yet (2026-10-29, on request).
