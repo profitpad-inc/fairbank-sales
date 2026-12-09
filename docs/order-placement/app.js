@@ -15446,7 +15446,7 @@
       var bars = cols.map(function (c, i) {
         var segs = segments(c, slots);
         var stack = segs.map(function (s, k) {
-          return '<span class="fud-seg fud-s' + s.slot + (k === segs.length - 1 ? " is-top" : "") + '" style="height:' + (s.n / top * 100).toFixed(3) + '%"></span>';
+          return '<span class="fud-seg fud-s' + s.slot + (k === segs.length - 1 ? " is-top" : "") + '" style="height:' + (s.n / c.total * 100).toFixed(3) + '%"></span>';
         }).join("");
         return '<div class="fud-col" data-i="' + i + '">' +
           (c.total ? '<span class="fud-total" style="bottom:' + pct(c.total) + '">' + shortNum(c.total) + "</span>" : "") +
@@ -15510,7 +15510,7 @@
         '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reload">' + lucideIcon("refresh") + "<span>Refresh</span></button>" +
         "</div>";
       if (st.loading && !st.data) {
-        box.innerHTML = head + '<div class="fcu-empty-state"><span class="fop-spinner" aria-hidden="true"></span><strong>Loading the dashboard…</strong><span>Counting HubSpot records; this can take about 10 seconds.</span></div>';
+        box.innerHTML = head + '<div class="fcu-empty-state"><span class="fop-spinner" aria-hidden="true"></span><strong>Loading the dashboard…</strong></div>';
         return;
       }
       if (st.error && !st.data) {

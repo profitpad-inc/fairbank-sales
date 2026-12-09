@@ -2545,6 +2545,11 @@ html:not([data-theme="light"]) .fcu-grid tbody tr:hover td.fcu-lead { background
 .fcu-panel__actions { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 16px; border-bottom: 1px solid var(--line); }
 .fcu-panel__actions .fop-btn { width: 100%; justify-content: center; }
 .fcu-panel__actions svg { width: 18px; height: 18px; }
+/* Phones (2026-12-08, on request): Orders and New ship-to side by side. */
+@media (max-width: 767px) {
+  .fcu-panel__actions { flex-direction: row; }
+  .fcu-panel__actions .fop-btn { flex: 1 1 0; min-width: 0; width: auto; }
+}
 .fcu-panel__body { padding: 8px 20px; }
 /* Customer panel: header, buttons and Details / Emails tabs pinned while the rest scrolls (2026-12-03). */
 .fcu-panel__top { position: sticky; top: 0; z-index: 3; flex: none; background: var(--panel); }

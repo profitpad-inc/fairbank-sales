@@ -79,7 +79,7 @@
         "nodeCredentialType": "hubspotApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"e_ship_to_ids\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"latitude\", \"longitude\", \"e_home_branch\", \"e_default_price_class\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"all_phones\", \"industry\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"purchasing_power\", \"scale_of_customer___total\", \"scale_of_customer___equipment\", \"this_year_s_budget\", \"this_year_s_budget_ytd\", \"this_year_s_target___total\", \"this_year_s_target_ytd___total\", \"this_year_s_target___equipment\", \"this_year_s_target_ytd___equipment\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}",
+        "jsonBody": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_customers full load (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"COMPANY\", \"objectProperties\": [\"hs_object_id\", \"name\", \"e_customer_id\", \"e_bill_to_id\", \"e_ship_to_ids\", \"billto_shipto_flag\", \"hubspot_owner_id\", \"address\", \"address2\", \"city\", \"state\", \"zip\", \"state_2_char_drop_down\", \"latitude\", \"longitude\", \"e_home_branch\", \"e_default_price_class\", \"createdate\", \"hs_lastmodifieddate\", \"domain\", \"phone\", \"all_phones\", \"industry\", \"project_harvest\", \"project_harvest___new_prospect\", \"open_to_team_selling\", \"ph_notes\", \"ph_prospect_notes___parts\", \"ph_prospect_notes___equipment\", \"purchasing_power\", \"scale_of_customer___total\", \"scale_of_customer___equipment\", \"this_year_s_budget\", \"this_year_s_budget_ytd\", \"this_year_s_target___total\", \"this_year_s_target_ytd___total\", \"this_year_s_target___equipment\", \"this_year_s_target_ytd___equipment\", \"hs_object_source\", \"hs_object_source_detail_1\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}",
         "options": {
           "response": {
             "response": {
@@ -585,7 +585,9 @@
           "this_year_s_target___total",
           "this_year_s_target_ytd___total",
           "this_year_s_target___equipment",
-          "this_year_s_target_ytd___equipment"
+          "this_year_s_target_ytd___equipment",
+          "hs_object_source",
+          "hs_object_source_detail_1"
         ],
         "returnAll": true,
         "returnAllMode": "eachPage",
@@ -624,6 +626,27 @@
         "operation": "executeQuery",
         "query": "=-- One page of changed companies (dollar-quoted JSON, tag $hsrows$).\nSELECT {{ $json.page }} AS page, hs_customers_upsert($hsrows${{ JSON.stringify($json.results) }}$hsrows$::jsonb) AS rows_written;",
         "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Admin dashboard (2026-12-08, \"add the columns and backfill them\"): how HubSpot got\n-- the company (hs_object_source, hs_object_source_detail_1; detail_1 is \"n8n\" or\n-- \"Eclipse-Celigo-HubSpot\" for companies made by integrations). A trigger fills them\n-- from props, like setup coordinates, so hs_customers_upsert() stays as it is.\n-- hs_created_at already exists (createdate). Safe to re-run.\nALTER TABLE hs_customers\n  ADD COLUMN IF NOT EXISTS hs_source TEXT,\n  ADD COLUMN IF NOT EXISTS hs_source_detail_1 TEXT;\nCREATE OR REPLACE FUNCTION hs_customers_set_source()\nRETURNS TRIGGER AS $$\nBEGIN\n  NEW.hs_source = NULLIF(btrim(NEW.props->>'hs_object_source'), '');\n  NEW.hs_source_detail_1 = NULLIF(btrim(NEW.props->>'hs_object_source_detail_1'), '');\n  RETURN NEW;\nEND;\n$$ LANGUAGE plpgsql;\nDROP TRIGGER IF EXISTS trg_hs_customers_source ON hs_customers;\nCREATE TRIGGER trg_hs_customers_source BEFORE INSERT OR UPDATE ON hs_customers\nFOR EACH ROW EXECUTE FUNCTION hs_customers_set_source();\nCREATE INDEX IF NOT EXISTS hs_customers_created_idx ON hs_customers (hs_created_at);\nSELECT count(*) AS hs_customers, count(hs_source) AS with_source FROM hs_customers;\n",
+        "options": {}
+      },
+      "name": "setup source",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        350,
+        360
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "wiJjdZBJJ71KnbxL",
+          "name": "fairbank warehouse"
+        }
       }
     }
   ],
@@ -895,6 +918,17 @@
       ]
     },
     "setup coordinates": {
+      "main": [
+        [
+          {
+            "node": "setup source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "setup source": {
       "main": [
         [
           {

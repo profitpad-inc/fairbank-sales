@@ -4,20 +4,30 @@
 //
 //   1. Search: the rep types a product name, catalog number or Eclipse id
 //      and picks a product (HubSpot products).
-//   2. Product: every order with a line for that product (HubSpot line
-//      items and deals), laid out like order placement's orders list, or the
-//      customers (ship-tos) on those orders. A box filters either list on
-//      the page, with no request.
+//   2. Product, three tabs:
+//      - Product (the default; the old Product Inquiry page folded in,
+//        2026-12-08, on request): pick a customer, then that customer's
+//        price class, volume pricing and stock by branch from Eclipse, with
+//        unit cost, margin and list price behind a "Cost and margin" switch.
+//      - Orders: every order with a line for that product (HubSpot line
+//        items and deals), laid out like order placement's orders list.
+//      - Customers: the customers (ship-tos) on those orders.
+//      A box filters the Orders and Customers lists on the page, with no
+//      request.
 //
 // An order opens in order placement at the generation that has the product
 // (?e_sorder_id=S2738846.0001); a customer opens its orders list there
 // (?e_customer_id=…). ?e_product_id=106331 opens a product straight away,
-// &view=customers shows the customers, and &include=Bid&exclude=Cancel
-// sets the status filter.
+// &view=orders or &view=customers shows that tab, &include=Bid&exclude=Cancel
+// sets the status filter, and &e_customer_id=60623 is the pricing customer
+// on the Product tab (kept when the product changes).
 //
-// Backend (n8n, HubSpot only, no Eclipse):
-//   e-order-placement/product-lookup?q=…             product search
-//   e-order-placement/product-lookup?e_product_id=…  orders with the product
+// Backend (n8n):
+//   e-order-placement/product-lookup?q=…             product search (HubSpot)
+//   e-order-placement/product-lookup?e_product_id=…  orders with the product (HubSpot)
+//   fairbank-product-inquiry?e_customer_name=…       customer search (HubSpot; .60623 = by id)
+//   fairbank-product-inquiry?e_customer_id=…&e_product_id=…
+//                                                    pricing and stock (Eclipse)
 //
 // The rep comes from window.FB_USER, set by ../auth.js, which also adds the
 // session token to the call.
@@ -27,7 +37,24 @@
   "use strict";
 
   var API = "https://n8n.fairbankequipment.com/webhook/e-order-placement/product-lookup";
+  // The flow the old Product Inquiry page used (and order placement uses
+  // for pricing); auth.js adds the session token (it is in PROTECTED).
+  var INQUIRY = "https://n8n.fairbankequipment.com/webhook/fairbank-product-inquiry";
+  var HS_COMPANY = "https://app.hubspot.com/contacts/43793456/record/0-2/";
   var ORDER_PAGE = "../order-placement/";
+  var COST_KEY = "pl-show-cost"; // the "Cost and margin" switch, remembered
+  var LEVELS_KEY = "pl-level-customers"; // the level customers' records, kept a day
+  var LEVELS_TTL = 24 * 60 * 60 * 1000;
+  var PRICE_TTL = 5 * 60 * 1000;          // a product and customer's pricing, kept 5 minutes
+  // Price level customers (user, 2026-12-08): the Product tab prices the
+  // product for all four as soon as it opens and shows level 4 first; the
+  // selector switches between them or to a customer the rep picks.
+  var LEVELS = [
+    { level: "4", id: "52992" },
+    { level: "3", id: "52991" },
+    { level: "2", id: "52990" },
+    { level: "1", id: "52989" },
+  ];
 
   // Labels for every Eclipse orderStatus (same as order placement).
   var STATUS_LABELS = {
@@ -75,8 +102,25 @@
   // separate lines; show them on one.
   function oneLine(s) { return String(s || "").replace(/\s*\n\s*/g, " ").trim(); }
 
-  function getJson(params) {
-    var u = new URL(API);
+  // Eclipse's error from the inquiry flow (a JSON string holding errors[]),
+  // or null when the answer is good. Same rules as order placement's.
+  function inquiryError(d) {
+    if (!d || (!d.error_message && d.unit_price !== "error" && d.stock_info !== "error")) return null;
+    var msg = "Pricing lookup failed.";
+    if (d.error_message) {
+      try {
+        var parsed = JSON.parse(d.error_message);
+        var first = parsed && parsed.errors && parsed.errors[0];
+        if (first && first.message) msg = (first.code ? "[" + first.code + "] " : "") + first.message;
+      } catch (e) { msg = String(d.error_message); }
+    }
+    return msg;
+  }
+
+  function num(v) { var n = parseFloat(v); return isFinite(n) ? n : null; }
+
+  function getJson(params, base) {
+    var u = new URL(base || API);
     Object.keys(params).forEach(function (k) { u.searchParams.set(k, params[k]); });
     return fetch(u.toString()).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
@@ -118,13 +162,23 @@
     var state = {
       view: "search",       // search | product
       product: null,        // { e_product_id, name, uom }
-      tab: "orders",        // orders | customers
+      tab: "product",       // product | orders | customers
       filter: "",
       statuses: {},         // Eclipse status → "in" | "out" (status filter chips)
       deals: null,          // { loading, error, data } for the open product
+      pick: "4",            // price level shown: "4" | "3" | "2" | "1" | "choose"
+      customer: null,       // the chosen customer (pick "choose") { e_customer_id, name, price_class, hs_customer_id }
+      inqBy: {},            // e_customer_id → { loading, error, data } for the open product
+      showCost: readCost(), // unit cost, margin and list price shown
     };
-    var ac = null;          // open autocomplete: { items, active, q }
+    var ac = null;          // open autocomplete: { kind: "product" | "customer", items, active }
     var dealsSeq = 0;       // ignores answers for a product no longer open
+    var levelCust = {};     // level customer id → its record from the id search (name, price class)
+    var priceCache = {};    // "product|customer" → { at, data }, answers kept PRICE_TTL for this page
+
+    function readCost() {
+      try { return localStorage.getItem(COST_KEY) === "1"; } catch (e) { return false; }
+    }
 
     function titleHtml(kicker, title) {
       return '<div class="fop-kicker">' + esc(kicker) + '</div><h1 class="fop-h1">' + esc(title) + "</h1>";
@@ -133,7 +187,7 @@
     // ── Search view ──
     function viewSearch() {
       return (
-        '<div class="fop-wrap fop-wrap--narrow">' + titleHtml("Product Lookup", "Find orders and customers by product") +
+        '<div class="fop-wrap fop-wrap--narrow">' + titleHtml("Product Lookup", "Pricing, stock and orders by product") +
         '<div class="fop-card">' +
         '<label class="fop-label" for="pl-search">Product name, catalog number or Eclipse ID</label>' +
         '<div class="fop-ac">' +
@@ -148,18 +202,28 @@
       );
     }
 
-    function acRender(items, message, more) {
-      var list = root.querySelector("#pl-search-list");
-      var input = root.querySelector("#pl-search");
+    // Two autocompletes share this: the product search (#pl-search) and the
+    // Product tab's customer search (#pl-cust). Only one is open at a time.
+    var AC_IDS = { product: "pl-search", customer: "pl-cust" };
+
+    function acItemHtml(kind, it) {
+      return kind === "customer"
+        ? '<span class="fop-badge">' + esc(it.e_customer_id) + "</span> " + esc(it.name || "-")
+        : '<span class="fop-badge">' + esc(it.e_product_id) + "</span> " + esc(oneLine(it.name) || "-");
+    }
+
+    function acRender(kind, items, message, more) {
+      var list = root.querySelector("#" + AC_IDS[kind] + "-list");
+      var input = root.querySelector("#" + AC_IDS[kind]);
       if (!list) return;
-      ac = ac || { items: [], active: 0 };
+      if (!ac || ac.kind !== kind) ac = { kind: kind, items: [], active: 0 };
       ac.items = items || [];
       ac.active = 0;
       if (message) list.innerHTML = '<div class="fop-ac__msg">' + esc(message) + "</div>";
       else {
         list.innerHTML = ac.items.map(function (it, i) {
           return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-ac="' + i + '" role="option">' +
-            '<span class="fop-badge">' + esc(it.e_product_id) + "</span> " + esc(oneLine(it.name) || "-") + "</div>";
+            acItemHtml(kind, it) + "</div>";
         }).join("") + (more ? '<div class="fop-ac__msg">' + esc(more) + "</div>" : "");
       }
       list.classList.add("fop-ac__list--open");
@@ -168,34 +232,58 @@
 
     function acClose() {
       ac = null;
-      var list = root.querySelector("#pl-search-list");
-      var input = root.querySelector("#pl-search");
-      if (list) { list.classList.remove("fop-ac__list--open"); list.innerHTML = ""; }
-      if (input) input.setAttribute("aria-expanded", "false");
+      Object.keys(AC_IDS).forEach(function (k) {
+        var list = root.querySelector("#" + AC_IDS[k] + "-list");
+        var input = root.querySelector("#" + AC_IDS[k]);
+        if (list) { list.classList.remove("fop-ac__list--open"); list.innerHTML = ""; }
+        if (input) input.setAttribute("aria-expanded", "false");
+      });
     }
 
     function acMove(delta) {
       if (!ac || !ac.items.length) return;
       ac.active = (ac.active + delta + ac.items.length) % ac.items.length;
-      var els = root.querySelectorAll("#pl-search-list .fop-ac__item");
+      var els = root.querySelectorAll("#" + AC_IDS[ac.kind] + "-list .fop-ac__item");
       for (var i = 0; i < els.length; i++) els[i].classList.toggle("fop-ac__item--active", i === ac.active);
       if (els[ac.active]) els[ac.active].scrollIntoView({ block: "nearest" });
+    }
+
+    function acPick(i) {
+      if (!ac || !ac.items[i]) return;
+      if (ac.kind === "customer") pickCustomer(ac.items[i]);
+      else pickProduct(ac.items[i], true);
     }
 
     var acSearch = debounce(function (input) {
       var q = input.value.trim();
       if (document.activeElement !== input) return;
       if (q.length < 2) { acClose(); return; }
-      acRender([], "Searching…");
+      acRender("product", [], "Searching…");
       getJson({ q: q }).then(function (d) {
         if (document.activeElement !== input || input.value.trim() !== q) return;
         var items = d.products || [];
         var more = d.total > items.length ? "Showing " + items.length + " of " + d.total.toLocaleString("en-US") + ". Keep typing to narrow it down." : null;
-        acRender(items, items.length ? null : "No matches", more);
+        acRender("product", items, items.length ? null : "No matches", more);
       }).catch(function (err) {
-        if (document.activeElement === input) acRender([], "Search failed: " + err.message);
+        if (document.activeElement === input) acRender("product", [], "Search failed: " + err.message);
       });
     }, 250);
+
+    // Customer search, the old Product Inquiry page's (HubSpot companies
+    // with an Eclipse id; a leading dot, .60623, looks up that id).
+    var custSearch = debounce(function (input) {
+      var q = input.value.trim();
+      if (document.activeElement !== input) return;
+      if (q.length < 2) { acClose(); return; }
+      acRender("customer", [], "Searching…");
+      getJson({ e_customer_name: q }, INQUIRY).then(function (d) {
+        if (document.activeElement !== input || input.value.trim() !== q) return;
+        var items = Array.isArray(d.e_customers) ? d.e_customers : [];
+        acRender("customer", items, items.length ? null : "No matches");
+      }).catch(function (err) {
+        if (document.activeElement === input) acRender("customer", [], "Search failed: " + err.message);
+      });
+    }, 300);
 
     // ── Product view ──
     function pickProduct(p, push) {
@@ -206,10 +294,153 @@
       // A product picked from the search starts with no status filter; one
       // opened from the URL keeps the URL's (start()).
       if (push) state.statuses = {};
-      setParams({ e_product_id: p.e_product_id, view: state.tab === "customers" ? "customers" : null }, push);
+      setParams({ e_product_id: p.e_product_id, view: tabParam() }, push);
       if (push) saveStatuses();
       loadDeals();
+      state.inqBy = {};
+      loadAllPricing();
       render();
+    }
+
+    function tabParam() { return state.tab === "product" ? null : state.tab; }
+
+    // ── Product tab: price levels, a chosen customer, pricing and stock ──
+    function levelOf(pick) { return LEVELS.filter(function (l) { return l.level === pick; })[0] || null; }
+
+    // The customer the Product tab shows: a level's customer (with its name
+    // and price class once the id search answers), or the chosen one.
+    function pricingCustomer() {
+      if (state.pick === "choose") return state.customer;
+      var l = levelOf(state.pick);
+      return l ? (levelCust[l.id] || { e_customer_id: l.id, name: "" }) : null;
+    }
+
+    function setPick(p) {
+      acClose();
+      state.pick = p;
+      setParams({ level: p === "4" ? null : p }, false);
+      var c = pricingCustomer();
+      if (c) loadInquiry(c.e_customer_id);
+      render();
+      if (p === "choose" && !state.customer) {
+        var el = root.querySelector("#pl-cust");
+        if (el) el.focus();
+      }
+    }
+
+    function pickCustomer(c) {
+      acClose();
+      state.customer = c;
+      state.pick = "choose";
+      setParams({ e_customer_id: c.e_customer_id, level: "choose" }, false);
+      loadInquiry(c.e_customer_id);
+      render();
+    }
+
+    function clearCustomer() {
+      state.customer = null;
+      setParams({ e_customer_id: null }, false);
+      render();
+      var el = root.querySelector("#pl-cust");
+      if (el) el.focus();
+    }
+
+    // Name, price class and HubSpot id for a customer id (id search, leading
+    // dot); then(hit or undefined).
+    function findCustomer(id) {
+      return getJson({ e_customer_name: "." + id }, INQUIRY).then(function (d) {
+        return (Array.isArray(d.e_customers) ? d.e_customers : []).filter(function (x) { return String(x.e_customer_id) === String(id); })[0];
+      });
+    }
+
+    // &e_customer_id: pricing starts at once; the name and price class come
+    // from the id search.
+    function customerFromUrl(id) {
+      state.customer = { e_customer_id: id, name: "" };
+      findCustomer(id).then(function (hit) {
+        if (hit && state.customer && state.customer.e_customer_id === id) {
+          state.customer = hit;
+          render();
+        }
+      }).catch(function () { /* the card keeps the id */ });
+    }
+
+    // The four level customers' names and price classes: from localStorage
+    // when all four were found in the last day, else one id search each
+    // (once per page), saved for the next page load.
+    function readLevels() {
+      try {
+        var s = JSON.parse(localStorage.getItem(LEVELS_KEY) || "null");
+        if (!s || !s.byId || Date.now() - s.at > LEVELS_TTL) return false;
+        if (!LEVELS.every(function (l) { return s.byId[l.id]; })) return false;
+        LEVELS.forEach(function (l) { levelCust[l.id] = s.byId[l.id]; });
+        return true;
+      } catch (e) { return false; }
+    }
+
+    function saveLevels() {
+      if (!LEVELS.every(function (l) { return levelCust[l.id]; })) return;
+      try { localStorage.setItem(LEVELS_KEY, JSON.stringify({ at: Date.now(), byId: levelCust })); } catch (e) { /* private mode */ }
+    }
+
+    var levelsAsked = readLevels();
+    function resolveLevels() {
+      if (levelsAsked) return;
+      levelsAsked = true;
+      LEVELS.forEach(function (l) {
+        findCustomer(l.id).then(function (hit) {
+          if (!hit) return;
+          levelCust[l.id] = hit;
+          saveLevels();
+          if (state.view === "product" && state.tab === "product" && state.pick === l.level) render();
+        }).catch(function () { levelsAsked = false; /* asked again on the next product */ });
+      });
+    }
+
+    // Prices the open product for the customer on screen first, then the
+    // other level customers and the chosen customer once it answers, so
+    // Eclipse isn't asked five times at once. A level clicked before then
+    // is asked for at once (setPick).
+    function loadAllPricing() {
+      resolveLevels();
+      var map = state.inqBy;
+      var shown = pricingCustomer();
+      (shown ? loadInquiry(shown.e_customer_id) : Promise.resolve()).then(function () {
+        if (state.inqBy !== map) return;
+        LEVELS.forEach(function (l) { loadInquiry(l.id); });
+        if (state.customer) loadInquiry(state.customer.e_customer_id);
+      });
+    }
+
+    // One customer's pricing and stock for the open product, kept in
+    // state.inqBy (emptied when the product changes; an answer for an
+    // older product is dropped). Answers are also kept in priceCache for
+    // PRICE_TTL, so reopening a product just seen asks nothing. force asks
+    // again (Retry). Returns a promise that settles when the answer is in.
+    function loadInquiry(cid, force) {
+      if (!state.product || !cid) return Promise.resolve();
+      var map = state.inqBy;
+      if (map[cid] && !force) return Promise.resolve();
+      var key = state.product.e_product_id + "|" + cid;
+      var hit = priceCache[key];
+      if (hit && !force && Date.now() - hit.at < PRICE_TTL) {
+        map[cid] = { data: hit.data };
+        return Promise.resolve();
+      }
+      map[cid] = { loading: true };
+      return getJson({ e_customer_id: cid, e_product_id: state.product.e_product_id }, INQUIRY).then(function (d) {
+        var one = (Array.isArray(d.products) && d.products[0]) || d;
+        var err = inquiryError(one) || inquiryError(d);
+        if (!err) priceCache[key] = { at: Date.now(), data: one };
+        if (state.inqBy !== map) return;
+        map[cid] = err ? { error: err } : { data: one };
+      }).catch(function (err) {
+        if (state.inqBy !== map) return;
+        map[cid] = { error: err.message };
+      }).then(function () {
+        var c = pricingCustomer();
+        if (state.inqBy === map && c && String(c.e_customer_id) === String(cid)) render();
+      });
     }
 
     function loadDeals() {
@@ -401,34 +632,133 @@
       return state.tab === "customers" ? customersListHtml() : ordersListHtml();
     }
 
+    // Product tab (the old Product Inquiry page): a price level selector
+    // (4, 3, 2, 1, Choose), the customer priced, then price class, volume
+    // pricing and stock by branch for that customer.
+    function customerCardHtml() {
+      var seg = function (p, label, title) {
+        var on = state.pick === p;
+        return '<button type="button" class="pl-seg__btn' + (on ? " pl-seg__btn--on" : "") + '" data-pick="' + p + '" aria-pressed="' + on + '" title="' + esc(title) + '">' + esc(label) + "</button>";
+      };
+      var picker = '<div class="pl-levels"><span class="fop-label pl-levels__lbl" id="pl-levels-lbl">Price level</span>' +
+        '<div class="pl-seg" role="group" aria-labelledby="pl-levels-lbl">' +
+        LEVELS.map(function (l) { return seg(l.level, l.level, "Level " + l.level + " (customer " + l.id + ")"); }).join("") +
+        seg("choose", "Choose", "Price for a customer you pick") + "</div></div>";
+
+      var c = pricingCustomer();
+      var who;
+      if (!c) {
+        who = '<div class="fop-ac pl-cust-search">' +
+          '<input id="pl-cust" class="fop-input" autocomplete="off" spellcheck="false" aria-label="Customer for pricing" ' +
+          'placeholder="Customer name or .60623" role="combobox" aria-expanded="false" aria-controls="pl-cust-list">' +
+          '<div class="fop-ac__list pl-ac__list" id="pl-cust-list" role="listbox"></div>' +
+          "</div>" +
+          '<div class="fop-hint">Prices and stock come from Eclipse for the customer you pick. ↑ ↓ to move, Enter to pick.</div>';
+      } else {
+        who = '<div class="pl-cust-card">' +
+          '<div class="pl-cust-card__main">' +
+          '<div class="pl-cust__top"><span class="fop-badge">' + esc(c.e_customer_id) + "</span><b>" + esc(c.name || "Customer " + c.e_customer_id) + "</b></div>" +
+          "</div>" +
+          '<div class="pl-cust-card__end">' +
+          (c.hs_customer_id ? '<a class="fop-xlink" href="' + esc(HS_COMPANY + c.hs_customer_id) + '" target="_blank" rel="noopener noreferrer">HubSpot</a>' : "") +
+          (state.pick === "choose" ? '<button class="fop-btn fop-btn--ghost fop-btn--sm" data-action="change-customer">Change customer</button>' : "") +
+          "</div></div>";
+      }
+      return '<div class="fop-card pl-pricefor">' + picker + who + "</div>";
+    }
+
+    function pricingHtml() {
+      var c = pricingCustomer();
+      if (!c) return "";
+      var q = state.inqBy[c.e_customer_id];
+      if (!q || q.loading) return '<div class="fop-card"><div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading pricing and stock…</div></div></div>';
+      if (q.error) {
+        return '<div class="fop-alert fop-alert--error">' + esc(q.error) + "</div>" +
+          '<div class="fop-row"><button class="fop-btn" data-action="retry-inquiry">Retry</button></div>';
+      }
+      var d = q.data || {};
+      var price = num(d.unit_price), cost = num(d.unit_cost), list = num(d.list_price);
+      var margin = price != null && cost != null && price > 0 ? (price - cost) / price * 100 : null;
+
+      var stat = function (label, value, extra) {
+        return '<div class="pl-stat' + (extra || "") + '"><div class="pl-stat__lbl">' + esc(label) + '</div><div class="pl-stat__val">' + value + "</div></div>";
+      };
+      var stats = '<div class="pl-stats">' +
+        stat("Unit price", esc(money(price))) +
+        stat("Price class", esc(c.price_class || "-")) +
+        (state.showCost
+          ? stat("Unit cost", esc(money(cost))) +
+            stat("Margin", margin == null ? "-" : esc(margin.toFixed(1) + "%"), margin != null && margin < 0 ? " pl-stat--neg" : "") +
+            stat("List price", list ? esc(money(list)) : "-")
+          : "") +
+        "</div>" +
+        '<label class="fop-toggle pl-cost-toggle"><input type="checkbox" role="switch" data-action="toggle-cost"' + (state.showCost ? " checked" : "") + ">" +
+        '<span class="fop-toggle__track" aria-hidden="true"></span>Cost and margin</label>';
+
+      var breaks = Array.isArray(d.quantity_breaks) && d.quantity_breaks.length ? d.quantity_breaks : [{ startQuantity: 0, unitPrice: price }];
+      var breaksHtml = '<table class="fop-table pl-table"><thead><tr><th>Quantity</th><th class="pl-num">Unit price</th></tr></thead><tbody>' +
+        breaks.map(function (b, i) {
+          var from = Number(b.startQuantity) || 0;
+          return "<tr" + (i === 0 ? ' class="pl-base"' : "") + "><td>" + esc(qtyText(from || 1)) + "+</td>" +
+            '<td class="pl-num">' + esc(money(num(b.unitPrice))) + "</td></tr>";
+        }).join("") + "</tbody></table>";
+
+      var stock = Array.isArray(d.stock_info) ? d.stock_info : [];
+      var total = 0;
+      var stockRows = stock.map(function (s) {
+        var n = parseInt(s.warehouseQty, 10) || 0;
+        total += n;
+        var cls = n > 5 ? "ok" : n > 0 ? "low" : "none";
+        return "<tr><td>" + esc(s.warehouse || "-") + '</td><td class="pl-num"><span class="fop-stock fop-stock--' + cls + '">' + esc(qtyText(n)) + "</span></td></tr>";
+      }).join("");
+      var stockHtml = stock.length
+        ? '<table class="fop-table pl-table"><thead><tr><th>Branch</th><th class="pl-num">Qty</th></tr></thead><tbody>' + stockRows +
+          '</tbody><tfoot><tr><td>Total stock</td><td class="pl-num">' + esc(qtyText(total)) + "</td></tr></tfoot></table>"
+        : '<div class="fop-muted">No stock information available.</div>';
+
+      return '<div class="fop-card">' + stats + "</div>" +
+        '<div class="pl-inq">' +
+        '<div class="fop-card"><h2 class="fop-h2">Volume pricing</h2>' + breaksHtml + "</div>" +
+        '<div class="fop-card"><h2 class="fop-h2">Stock by branch</h2>' + stockHtml + "</div>" +
+        "</div>";
+    }
+
     function viewProduct() {
       var p = state.product;
       var dl = state.deals || {};
       var name = oneLine(p.name);
+      var listTab = state.tab !== "product";
+      var count = function (n) { return dl.data ? n.toLocaleString("en-US") : "…"; };
+      var tab = function (key, label, n) {
+        var on = state.tab === key;
+        return '<button class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on + '" data-tab="' + key + '">' +
+          esc(label) + (n != null ? ' <span class="pl-count">' + n + "</span>" : "") + "</button>";
+      };
+      var bar =
+        '<div class="pl-bar">' +
+        '<div class="fop-tabs" role="tablist" aria-label="Show">' +
+        tab("product", "Product", null) +
+        tab("orders", "Orders", count(dl.data ? orders().length : 0)) +
+        tab("customers", "Customers", count(dl.data ? customers().length : 0)) + "</div>" +
+        (listTab && dl.data
+          ? '<input id="pl-filter" class="fop-input pl-filter" type="search" autocomplete="off" spellcheck="false" value="' + esc(state.filter) + '" ' +
+            'placeholder="' + (state.tab === "customers" ? "Search customers by name or ID" : "Search orders by customer, order or PO") + '" aria-label="Search the list">'
+          : "") +
+        "</div>";
       var body;
-      if (dl.loading) body = '<div class="fop-card"><div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading orders…</div></div></div>';
+      if (!listTab) body = customerCardHtml() + pricingHtml();
+      else if (dl.loading) body = '<div class="fop-card"><div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading orders…</div></div></div>';
       else if (dl.error) {
         body = '<div class="fop-alert fop-alert--error">' + esc(dl.error) + "</div>" +
           '<div class="fop-row"><button class="fop-btn" data-action="retry">Retry</button></div>';
       } else {
-        var nOrders = orders().length;
-        var nCust = customers().length;
-        var tab = function (key, label, n) {
-          var on = state.tab === key;
-          return '<button class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on + '" data-tab="' + key + '">' +
-            esc(label) + ' <span class="pl-count">' + n.toLocaleString("en-US") + "</span></button>";
-        };
         body =
-          '<div class="pl-bar">' +
-          '<div class="fop-tabs" role="tablist" aria-label="Show">' + tab("orders", "Orders", nOrders) + tab("customers", "Customers", nCust) + "</div>" +
-          '<input id="pl-filter" class="fop-input pl-filter" type="search" autocomplete="off" spellcheck="false" value="' + esc(state.filter) + '" ' +
-          'placeholder="' + (state.tab === "customers" ? "Search customers by name or ID" : "Search orders by customer, order or PO") + '" aria-label="Search the list">' +
-          "</div>" +
           statusChipsHtml() +
           '<div class="fop-card"><div data-cell="list">' + listHtml() + "</div>" +
           (dl.data && dl.data.truncated ? '<div class="fop-hint">HubSpot returns at most 10,000 lines, so older orders may be missing.</div>' : "") +
           "</div>";
       }
+      body = bar + body;
       return (
         '<div class="fop-wrap fop-wrap--orders">' +
         '<div class="fop-top"><div>' +
@@ -441,10 +771,24 @@
     }
 
     function render() {
+      // Orders can finish loading while the rep types a customer name (or
+      // pricing while they filter): keep that box's text, caret and focus.
+      var was = document.activeElement;
+      var keep = was && root.contains(was) && (was.id === "pl-cust" || was.id === "pl-filter")
+        ? { id: was.id, value: was.value, start: was.selectionStart, end: was.selectionEnd } : null;
+      if (keep && keep.id === "pl-cust") ac = null;
       root.innerHTML = state.view === "product" ? viewProduct() : viewSearch();
       if (state.view === "search") {
         var s = root.querySelector("#pl-search");
         if (s) s.focus();
+      } else if (keep) {
+        var el = root.querySelector("#" + keep.id);
+        if (el) {
+          el.value = keep.value;
+          el.focus();
+          try { el.setSelectionRange(keep.start, keep.end); } catch (e) { /* search inputs */ }
+          if (keep.id === "pl-cust" && keep.value.trim().length >= 2) custSearch(el);
+        }
       }
     }
 
@@ -454,13 +798,16 @@
       if (cell) cell.innerHTML = listHtml();
     }
 
+    // The price level and chosen customer stay (and stay in the URL) for
+    // the next product.
     function backToSearch() {
       dealsSeq++;
       state.view = "search";
       state.product = null;
       state.deals = null;
+      state.inqBy = {};
       state.filter = "";
-      state.tab = "orders";
+      state.tab = "product";
       state.statuses = {};
       setParams({ e_product_id: null, view: null, include: null, exclude: null }, true);
       render();
@@ -469,16 +816,24 @@
     // ── Events ──
     root.addEventListener("input", function (e) {
       if (e.target.id === "pl-search") acSearch(e.target);
+      else if (e.target.id === "pl-cust") custSearch(e.target);
       else if (e.target.id === "pl-filter") { state.filter = e.target.value; paintList(); }
     });
 
+    root.addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-action") !== "toggle-cost") return;
+      state.showCost = e.target.checked;
+      try { localStorage.setItem(COST_KEY, state.showCost ? "1" : "0"); } catch (err) { /* private mode */ }
+      render();
+    });
+
     root.addEventListener("keydown", function (e) {
-      if (e.target.id === "pl-search") {
+      if (e.target.id === "pl-search" || e.target.id === "pl-cust") {
         if (e.key === "ArrowDown") { e.preventDefault(); acMove(1); }
         else if (e.key === "ArrowUp") { e.preventDefault(); acMove(-1); }
         else if (e.key === "Enter") {
           e.preventDefault();
-          if (ac && ac.items[ac.active]) pickProduct(ac.items[ac.active], true);
+          if (ac) acPick(ac.active);
         } else if (e.key === "Escape") acClose();
       } else if (e.target.id === "pl-filter" && e.key === "Escape" && e.target.value) {
         e.preventDefault();
@@ -490,29 +845,36 @@
     // Press-down picks, so the input's blur never closes the list first.
     root.addEventListener("mousedown", function (e) {
       var item = e.target.closest("[data-ac]");
-      if (item && ac) { e.preventDefault(); pickProduct(ac.items[Number(item.getAttribute("data-ac"))], true); }
+      if (item && ac) { e.preventDefault(); acPick(Number(item.getAttribute("data-ac"))); }
     });
 
     root.addEventListener("click", function (e) {
-      var t = e.target.closest("[data-tab], [data-action], [data-status]");
-      if (!t) return;
-      if (t.hasAttribute("data-status")) cycleStatus(t.getAttribute("data-status"));
+      var t = e.target.closest("[data-tab], [data-action], [data-status], [data-pick]");
+      if (!t || t.getAttribute("data-action") === "toggle-cost") return;
+      if (t.hasAttribute("data-pick")) setPick(t.getAttribute("data-pick"));
+      else if (t.hasAttribute("data-status")) cycleStatus(t.getAttribute("data-status"));
       else if (t.hasAttribute("data-tab")) {
         state.tab = t.getAttribute("data-tab");
-        setParams({ view: state.tab === "customers" ? "customers" : null }, false);
+        setParams({ view: tabParam() }, false);
+        acClose();
         render();
         var f = root.querySelector("#pl-filter");
         if (f && state.filter) f.focus();
       } else {
         var a = t.getAttribute("data-action");
         if (a === "change-product") backToSearch();
+        else if (a === "change-customer") clearCustomer();
         else if (a === "retry") { loadDeals(); render(); }
+        else if (a === "retry-inquiry") {
+          var rc = pricingCustomer();
+          if (rc) { loadInquiry(rc.e_customer_id, true); render(); }
+        }
         else if (a === "clear-statuses") { state.statuses = {}; saveStatuses(); render(); }
       }
     });
 
     root.addEventListener("focusout", function (e) {
-      if (e.target.id === "pl-search") setTimeout(acClose, 150);
+      if (e.target.id === "pl-search" || e.target.id === "pl-cust") setTimeout(acClose, 150);
     });
 
     // "/" jumps to the list search, as on many list pages.
@@ -520,7 +882,7 @@
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
       var tag = (document.activeElement && document.activeElement.tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      var f = root.querySelector("#pl-filter") || root.querySelector("#pl-search");
+      var f = root.querySelector("#pl-filter") || root.querySelector("#pl-cust") || root.querySelector("#pl-search");
       if (f) { e.preventDefault(); f.focus(); }
     });
 
@@ -530,16 +892,29 @@
     function start() {
       var p = new URLSearchParams(window.location.search);
       var id = String(p.get("e_product_id") || "").trim();
-      state.tab = p.get("view") === "customers" ? "customers" : "orders";
+      var v = p.get("view");
+      state.tab = v === "orders" || v === "customers" ? v : "product";
       readStatuses(p);
+      // Price level (&level=3 | 2 | 1 | choose; none = 4) and the chosen
+      // customer (&e_customer_id=60623).
+      var lv = p.get("level");
+      state.pick = lv === "choose" || levelOf(lv) ? lv : "4";
+      var cid = String(p.get("e_customer_id") || "").trim();
+      if (!/^\d+$/.test(cid)) state.customer = null;
+      else if (!state.customer || String(state.customer.e_customer_id) !== cid) customerFromUrl(cid);
       if (/^\d+$/.test(id)) {
-        if (state.product && state.product.e_product_id === id && state.view === "product") { render(); return; }
+        if (state.product && state.product.e_product_id === id && state.view === "product") {
+          loadAllPricing(); // only asks for customers not priced yet
+          render();
+          return;
+        }
         openFromUrl(id);
       } else {
         dealsSeq++;
         state.view = "search";
         state.product = null;
         state.deals = null;
+        state.inqBy = {};
         state.filter = "";
         render();
       }

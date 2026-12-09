@@ -48,14 +48,14 @@ docs/
   index.html                      redirect to order-placement (was product-inquiry until 2026-10-19)
   auth.js                         Sign in with HubSpot gate + session token on webhook calls (all pages)
   favicon.png
-  product-inquiry/                existing page (do not edit beyond the auth.js line)
+  product-inquiry/                old page (do not edit beyond the auth.js line); its content lives on as product-lookup's Product tab since 2026-12-08, nothing links here
   order-placement/                new keyboard-first order entry (plain page: index.html, styles.css, app.js)
                                   dropdown.js = ProfitPad CRM-style list for every <select>, loaded by every order-placement page and outlook-integration
                                   index.html = inline layout (default), strip under the focused line; side.html = same app, side panel;
                                   details.html = same app, a Details dialog per line
   archive/order-placement-v1/     port of the deal-based Branch Fulfillment card
   outlook-integration/            Outlook Sync admin page (plain page: index.html, styles.css, index.js), webhook outlook-dash
-  product-lookup/                 Product Lookup (plain page: index.html, styles.css, app.js; reuses ../order-placement/styles.css), webhook e-order-placement/product-lookup
+  product-lookup/                 Product Lookup (plain page: index.html, styles.css, app.js; reuses ../order-placement/styles.css), webhook e-order-placement/product-lookup; Product tab (default, since 2026-12-08) is the old product inquiry, webhook fairbank-product-inquiry
   order-placement/new-customer/   New customer / new ship-to form (index.html only; same ../app.js and ../styles.css, data-page="new-customer")
   order-placement/customers/      Customers table (index.html only; same ../app.js and ../styles.css, data-page="customers"), webhook e-order-placement/customers
   order-placement/orders/         Orders table, HubSpot deals (index.html only; same ../app.js and ../styles.css, data-page="deals"), webhook e-order-placement/deals

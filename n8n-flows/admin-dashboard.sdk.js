@@ -10,20 +10,19 @@ import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 //            on request: "swap to a postgres table for user activities"),
 //            written by create order, contact create, new prospect and new
 //            customer; counted by the rep in its e_user_id. It also answers
-//            quote and confirmation sends per rep (sends), which the page
-//            does not chart yet.
+//            quote and confirmation sends per rep (sends).
 //   eclipse: deals = Eclipse generations in e_sorders_v2 by writer and order
 //            date, minus the logged webtool orders; contacts and customers =
-//            HubSpot records with source "n8n" or "Eclipse-Celigo-HubSpot",
-//            minus the logged webtool ones, counted by owner. (The warehouse
-//            copies hs_contacts / hs_customers keep no created date or source,
-//            so these two still come from HubSpot.)
+//            warehouse rows of hs_contacts / hs_customers with HubSpot source
+//            (hs_source_detail_1) "n8n" or "Eclipse-Celigo-HubSpot", by
+//            hs_created_at and owner, minus the logged webtool ones. Since
+//            2026-12-08 the syncs keep created date and source, so HubSpot is
+//            no longer searched here (was about 10 s a load).
 // "Outside Sales" (user, 2026-12-08) = HubSpot users with an Eclipse user id
 // (hs_users.e_user_id); anyone else is left out.
 
 const JWT = { jwtAuth: { id: '6sDOPAJdRYI8fpxX', name: 'Fairbank session (JWT)' } };
 const PG = { postgres: { id: 'wiJjdZBJJ71KnbxL', name: 'fairbank warehouse' } };
-const HSW = { hubspotApi: { id: 'sVf2mkwjVlflhBbV', name: 'Fairbank Webtool' } };
 
 const hook = trigger({ type: 'n8n-nodes-base.webhook', version: 2, config: { name: 'Webhook', position: [0, 0], credentials: JWT,
   parameters: { httpMethod: 'GET', path: 'e-order-placement/admin/dashboard', responseMode: 'responseNode', authentication: 'jwtAuth', options: { allowedOrigins: '*' } } } });
@@ -66,26 +65,19 @@ for (let i = months - 1; i >= 0; i--) {
   const d = new Date(y, mo - i, 1);
   list.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
 }
-const since = list[0] + '-01';
-// Midnight US/Eastern as UTC (05:00Z; 04:00Z in summer, so a record made in the
-// first hour of a summer month may be missed; the month itself comes from Shape).
-const sinceMs = String(Date.UTC(+list[0].slice(0, 4), +list[0].slice(5, 7) - 1, 1, 4));
-const SRC = ['n8n', 'Eclipse-Celigo-HubSpot'];
-const recordSearch = { filterGroups: [{ filters: [
-  { propertyName: 'hs_object_source_detail_1', operator: 'IN', values: SRC },
-  { propertyName: 'createdate', operator: 'GTE', value: sinceMs },
-] }] };
-return { "ok": true, "months": list, "since": since, "recordSearch": JSON.stringify(recordSearch) };
+return { "ok": true, "months": list, "since": list[0] + '-01' };
 ` } } });
 
 const okQ = ifElse({ version: 2, config: { name: 'OK?', position: [1100, -100], parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' }, conditions: [{ id: 'd5b1a0e0-0000-4000-8000-000000000002', leftValue: expr('{{ $json.ok }}'), rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} } } });
 
 const pgNode = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { name: 'Postgres: activity, orders and users', position: [1320, -200], credentials: PG,
   onError: 'continueRegularOutput', alwaysOutputData: true, executeOnce: true,
-  parameters: { operation: 'executeQuery', query: `-- e-order-placement/admin/dashboard: outside sales users, the webtool activity log
--- and Eclipse orders per rep and month (months in US/Eastern).
+  parameters: { operation: 'executeQuery', query: `-- e-order-placement/admin/dashboard: outside sales users, the webtool activity log,
+-- Eclipse orders and Eclipse-synced contacts and customers per rep and month
+-- (months in US/Eastern). All from the warehouse; HubSpot is not asked.
 -- $1 first day shown (date).
-WITH p AS (SELECT $1::date AS since, ($1::date::timestamp AT TIME ZONE 'America/New_York') AS since_ts),
+WITH p AS (SELECT $1::date AS since, ($1::date::timestamp AT TIME ZONE 'America/New_York') AS since_ts,
+  ARRAY['n8n', 'Eclipse-Celigo-HubSpot'] AS src),
 u AS (
   SELECT DISTINCT ON (upper(btrim(u.e_user_id))) upper(btrim(u.e_user_id)) AS e_user_id, o.id AS owner_id,
     NULLIF(btrim(concat_ws(' ', o.first_name, o.last_name)), '') AS name
@@ -108,92 +100,56 @@ d AS (
   WHERE s.order_date >= p.since AND upper(btrim(s.writer)) IN (SELECT e_user_id FROM u)
     AND NOT EXISTS (SELECT 1 FROM fairbank_sales_activity a WHERE a.activity = 'order_created' AND a.ref_id = s.e_sorder_id)
   GROUP BY 1, 2
+),
+-- Eclipse-synced contacts (HubSpot source "n8n" / "Eclipse-Celigo-HubSpot"), by
+-- HubSpot created date and owner, minus the ones the webtool logged.
+ec AS (
+  SELECT to_char(k.hs_created_at AT TIME ZONE 'America/New_York', 'YYYY-MM') AS m, u.e_user_id AS who, count(*) AS n
+  FROM hs_contacts k JOIN u ON u.owner_id::text = k.owner_id, p
+  WHERE NOT k.archived AND k.hs_created_at >= p.since_ts AND k.hs_source_detail_1 = ANY (p.src)
+    AND NOT EXISTS (SELECT 1 FROM fairbank_sales_activity a WHERE a.activity = 'contact_created' AND a.hs_object_id = k.hs_id)
+  GROUP BY 1, 2
+),
+eu AS (
+  SELECT to_char(c.hs_created_at AT TIME ZONE 'America/New_York', 'YYYY-MM') AS m, u.e_user_id AS who, count(*) AS n
+  FROM hs_customers c JOIN u ON u.owner_id::text = c.owner_id, p
+  WHERE NOT c.archived AND c.hs_created_at >= p.since_ts AND c.hs_source_detail_1 = ANY (p.src)
+    AND NOT EXISTS (SELECT 1 FROM fairbank_sales_activity a WHERE a.activity IN ('prospect_created', 'customer_created') AND a.hs_object_id = c.hs_id)
+    AND NOT EXISTS (SELECT 1 FROM fairbank_sales_activity a WHERE a.activity = 'customer_created' AND a.e_customer_id = c.e_customer_id)
+  GROUP BY 1, 2
 )
 SELECT json_build_object(
   'users', (SELECT coalesce(json_agg(json_build_object('e_user_id', e_user_id, 'owner_id', owner_id, 'name', name)), '[]'::json) FROM u),
   'orders', (SELECT coalesce(json_agg(json_build_array(m, who, n) ORDER BY m, who), '[]'::json) FROM d),
+  'contacts', (SELECT coalesce(json_agg(json_build_array(m, who, n) ORDER BY m, who), '[]'::json) FROM ec),
+  'customers', (SELECT coalesce(json_agg(json_build_array(m, who, n) ORDER BY m, who), '[]'::json) FROM eu),
   'webtool', (SELECT coalesce(json_object_agg(k, rows), '{}'::json) FROM (
     SELECT k, json_agg(json_build_array(m, who, n) ORDER BY m, who) AS rows FROM w WHERE k IS NOT NULL GROUP BY k) x),
-  'skip_contacts', (SELECT coalesce(json_agg(DISTINCT hs_object_id), '[]'::json) FROM fairbank_sales_activity
-    WHERE activity = 'contact_created' AND hs_object_id IS NOT NULL),
-  'skip_companies', (SELECT coalesce(json_agg(DISTINCT hs_object_id), '[]'::json) FROM fairbank_sales_activity
-    WHERE activity IN ('prospect_created', 'customer_created') AND hs_object_id IS NOT NULL),
-  'skip_customers', (SELECT coalesce(json_agg(DISTINCT e_customer_id), '[]'::json) FROM fairbank_sales_activity
-    WHERE activity = 'customer_created' AND e_customer_id IS NOT NULL),
-  'first_activity', (SELECT min(logged_at) FROM fairbank_sales_activity)
+  'first_activity', (SELECT min(logged_at) FROM fairbank_sales_activity),
+  -- Guard: contacts / customers the syncs have not yet given a created date.
+  'contacts_dated', (SELECT count(hs_created_at) FROM hs_contacts WHERE NOT archived),
+  'customers_sourced', (SELECT count(hs_source) FROM hs_customers WHERE NOT archived)
 ) AS r;
 `, options: { queryReplacement: expr("{{ [$('Check').first().json.since] }}") } } } });
 
-const hsContacts = node({ type: 'CUSTOM.hubspotApi', version: 1, config: { name: 'HubSpot: contacts', position: [1540, -200], credentials: HSW,
-  onError: 'continueRegularOutput', alwaysOutputData: true, executeOnce: true,
-  parameters: { resource: 'objects', objectType: '0-1', operation: 'search', searchInputMode: 'json',
-    filterJson: expr("{{ $('Check').first().json.recordSearch }}"),
-    returnAll: true, returnAllMode: 'allInOne', maxPages: 50, properties: ['createdate', 'hubspot_owner_id'] } } });
-
-const hsCompanies = node({ type: 'CUSTOM.hubspotApi', version: 1, config: { name: 'HubSpot: customers', position: [1760, -200], credentials: HSW,
-  onError: 'continueRegularOutput', alwaysOutputData: true, executeOnce: true,
-  parameters: { resource: 'objects', objectType: '0-2', operation: 'search', searchInputMode: 'json',
-    filterJson: expr("{{ $('Check').first().json.recordSearch }}"),
-    returnAll: true, returnAllMode: 'allInOne', maxPages: 50, properties: ['createdate', 'hubspot_owner_id', 'e_customer_id'] } } });
-
-const shape = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Shape', position: [1980, -200],
-  parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Rows are [month "YYYY-MM", Eclipse user id, count].
+const shape = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Shape', position: [1540, -200],
+  parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Rows are [month "YYYY-MM", Eclipse user id, count]. Everything comes from the
+// warehouse (2026-12-08): hs_contacts / hs_customers keep HubSpot's created date
+// and source, so HubSpot is no longer searched here.
 const chk = $('Check').first().json;
 const warnings = [];
 const pg = ($('Postgres: activity, orders and users').first().json || {}).r;
-if (!pg) warnings.push('The warehouse did not answer, so the webtool counts, Eclipse orders and rep names are missing.');
+if (!pg) warnings.push('The warehouse did not answer, so the counts and rep names are missing.');
+else {
+  if (!Number(pg.contacts_dated)) warnings.push('The warehouse contacts have no created dates yet, so Eclipse contacts show 0.');
+  if (!Number(pg.customers_sourced)) warnings.push('The warehouse customers have no source yet, so Eclipse customers show 0.');
+}
 const users = (pg && pg.users) || [];
-const byOwner = {};
-users.forEach((u) => { if (u.owner_id) byOwner[String(u.owner_id)] = u.e_user_id; });
-const inRange = {};
-chk.months.forEach((m) => { inRange[m] = true; });
-// Month in US/Eastern without toLocaleString (slow in the code sandbox): DST
-// runs from the second Sunday of March 2:00 to the first Sunday of November 2:00.
-const dst = {};
-const dstOf = (y) => {
-  if (!dst[y]) {
-    const mar = (7 - new Date(Date.UTC(y, 2, 1)).getUTCDay()) % 7;
-    const nov = (7 - new Date(Date.UTC(y, 10, 1)).getUTCDay()) % 7;
-    dst[y] = [Date.UTC(y, 2, 8 + mar, 7), Date.UTC(y, 10, 1 + nov, 6)];
-  }
-  return dst[y];
-};
-const monthOf = (v) => {
-  const ms = /^\\d+$/.test(String(v)) ? Number(v) : Date.parse(v);
-  if (!isFinite(ms)) return '';
-  const r = dstOf(new Date(ms).getUTCFullYear());
-  return new Date(ms - (ms >= r[0] && ms < r[1] ? 4 : 5) * 3600000).toISOString().slice(0, 7);
-};
-const recs = (name) => {
-  const all = $(name).all();
-  const err = all.find((i) => i.json && i.json.error);
-  if (err) warnings.push(name.replace('HubSpot: ', 'HubSpot ') + ' could not be read: ' + String(err.json.error.message || err.json.error).slice(0, 200));
-  return all.flatMap((i) => Array.isArray(i.json.results) ? i.json.results : (i.json.id ? [i.json] : []));
-};
-const setOf = (a) => { const o = {}; (a || []).forEach((x) => { o[String(x)] = true; }); return o; };
-const skipContacts = setOf(pg && pg.skip_contacts);
-const skipCompanies = setOf(pg && pg.skip_companies);
-const skipCustomers = setOf(pg && pg.skip_customers);
-const tally = (list, skip) => {
-  const t = {};
-  list.forEach((r) => {
-    const p = r.properties || {};
-    if (skip(r, p)) return;
-    const m = monthOf(p.createdate);
-    const who = byOwner[String(p.hubspot_owner_id || '')] || '';
-    if (!m || !inRange[m] || !who) return;
-    const k = m + '|' + who;
-    t[k] = (t[k] || 0) + 1;
-  });
-  return Object.keys(t).sort().map((k) => { const [m, who] = k.split('|'); return [m, who, t[k]]; });
-};
-const contacts = recs('HubSpot: contacts');
-const companies = recs('HubSpot: customers');
 const wt = (pg && pg.webtool) || {};
 const reports = {
   deals: { webtool: wt.deals || [], eclipse: (pg && pg.orders) || [] },
-  contacts: { webtool: wt.contacts || [], eclipse: tally(contacts, (r) => skipContacts[String(r.id)]) },
-  customers: { webtool: wt.customers || [], eclipse: tally(companies, (r, p) => skipCompanies[String(r.id)] || skipCustomers[String(p.e_customer_id || '').trim()]) },
+  contacts: { webtool: wt.contacts || [], eclipse: (pg && pg.contacts) || [] },
+  customers: { webtool: wt.customers || [], eclipse: (pg && pg.customers) || [] },
 };
 const since = pg && pg.first_activity ? String(pg.first_activity).slice(0, 10) : null;
 return { "statusCode": 200, "body": { "success": true, "months": chk.months, "users": users, "reports": reports,
@@ -209,6 +165,6 @@ const respond = node({ type: 'n8n-nodes-base.respondToWebhook', version: 1.1, co
 export default workflow('admin-dashboard', 'e-order-placement: admin dashboard')
   .add(hook).to(readToken).to(hasToken
     .onTrue(verify.to(check).to(okQ
-      .onTrue(pgNode.to(hsContacts).to(hsCompanies).to(shape).to(respond))
+      .onTrue(pgNode.to(shape).to(respond))
       .onFalse(respond)))
     .onFalse(respond));
