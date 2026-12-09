@@ -160,10 +160,11 @@
     var pop = document.createElement("div");
     pop.className = "fdd-pop";
     var searchable = select.options.length >= SEARCH_FROM;
-    // A list with no search box closes the phone keyboard (2026-12-09, on
-    // request): blur the text field that has it, so the list isn't half
-    // covered by a keyboard nothing will type into.
-    if (touch && !searchable) {
+    // Opening a list closes the phone keyboard (2026-12-09, on request; at
+    // first only lists without a search box, then all): blur the text field
+    // that has it, so the list isn't half covered. The search box is never
+    // focused from code on a touch screen (focusSel), so a rep taps it to type.
+    if (touch) {
       var ae = document.activeElement;
       if (ae && ae !== select && (ae.isContentEditable || ae.tagName === "TEXTAREA" ||
           (ae.tagName === "INPUT" && !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(ae.type)))) ae.blur();

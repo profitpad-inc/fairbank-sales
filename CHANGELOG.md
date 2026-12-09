@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Phones: every dropdown closes the keyboard** (on request). Lists with a search box now blur the focused text field too; tap the search box to type. `open()` in `order-placement/dropdown.js`. Not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
+
 **2026-12-09, Phones: a dropdown without a search box closes the keyboard** (on request). Opening such a list blurs the text field that had the keyboard (`open()` in `order-placement/dropdown.js`, touch screens only). `node --check` passes; not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
 
 **2026-12-09, Installed iPhone app: dropdowns no longer open twice** (on request). iOS showed its own picker on top of our list in the home screen app only. Selects ignore taps there (`pointer-events: none` under `html.fb-ios-app` in `order-placement/styles.css`) and `tapTarget()` in `order-placement/dropdown.js` opens the list for the select under the finger. `node --check` passes; not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
