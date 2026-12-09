@@ -2010,6 +2010,10 @@ html:not(.fop-rail-x) .fop-rail__label { display: none; }
    it gets at least 20px. Android's installed app keeps the plain inset. */
 :root { --fop-safe-b: env(safe-area-inset-bottom, 0px); --fop-tabbar-h: calc(56px + var(--fop-safe-b)); }
 html.fb-ios-app { --fop-safe-b: max(env(safe-area-inset-bottom, 0px), 20px); }
+/* Installed iPhone app (2026-12-09, on request): iOS opened its own picker
+   on top of the dropdown.js list. Selects ignore taps there; dropdown.js
+   (tapTarget) finds the select under the finger and opens its list. */
+html.fb-ios-app select:not([multiple]):not([size]):not([data-native-select]) { pointer-events: none; }
 .fop-tabbar, .fop-sheet-backdrop { display: none; }
 @keyframes fop-sheet-up { from { transform: translateY(100%); } }
 @keyframes fop-fade-in { from { opacity: 0; } }

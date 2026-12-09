@@ -160,6 +160,14 @@
     var pop = document.createElement("div");
     pop.className = "fdd-pop";
     var searchable = select.options.length >= SEARCH_FROM;
+    // A list with no search box closes the phone keyboard (2026-12-09, on
+    // request): blur the text field that has it, so the list isn't half
+    // covered by a keyboard nothing will type into.
+    if (touch && !searchable) {
+      var ae = document.activeElement;
+      if (ae && ae !== select && (ae.isContentEditable || ae.tagName === "TEXTAREA" ||
+          (ae.tagName === "INPUT" && !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(ae.type)))) ae.blur();
+    }
     var label = select.getAttribute("aria-label") || (select.labels && select.labels[0] ? select.labels[0].textContent.trim() : "");
     pop.innerHTML = (searchable ? '<input class="fdd-search" type="text" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false">' : "") +
       '<div class="fdd-options" role="listbox" id="' + id + '"' + (label ? ' aria-label="' + esc(label) + '"' : "") + "></div>";
@@ -251,11 +259,31 @@
     open(t);
   }, true);
 
+  // Installed iPhone app (html.fb-ios-app, set by auth.js; 2026-12-09):
+  // there iOS opened its own picker as well as ours, preventDefault on
+  // touchend did not stop it. styles.css makes managed selects ignore taps
+  // in that mode (pointer-events: none), so a tap lands on an ancestor; this
+  // finds the managed select under the finger inside that ancestor.
+  function tapTarget(t, p) {
+    if (managed(t) || !p || !t || !t.querySelectorAll) return t;
+    if (!document.documentElement.classList.contains("fb-ios-app")) return t;
+    if (cur && cur.pop.contains(t)) return t;
+    var all = t.querySelectorAll("select");
+    for (var i = 0; i < all.length; i++) {
+      var s = all[i];
+      if (!managed(s)) continue;
+      var r = s.getBoundingClientRect();
+      if (r.width && p.clientX >= r.left && p.clientX <= r.right && p.clientY >= r.top && p.clientY <= r.bottom) return s;
+    }
+    return t;
+  }
+
   // ... or a tap (a phone opens its own picker on touchend)
   // (not after a drag that started on it: that was the page scrolling)
   var touchFrom = null;
   document.addEventListener("touchend", function (e) {
-    var t = e.target;
+    var p0 = e.changedTouches && e.changedTouches[0];
+    var t = tapTarget(e.target, p0);
     if (!managed(t) || t.disabled) return;
     var p = e.changedTouches && e.changedTouches[0];
     if (p && touchFrom && Math.abs(p.clientX - touchFrom.x) + Math.abs(p.clientY - touchFrom.y) > 10) return;
@@ -275,7 +303,8 @@
   document.addEventListener("touchstart", function (e) {
     var p = e.touches && e.touches[0];
     touchFrom = p ? { x: p.clientX, y: p.clientY } : null;
-    if (cur && !cur.pop.contains(e.target) && e.target !== cur.select) close(false);
+    var t = tapTarget(e.target, p);
+    if (cur && !cur.pop.contains(t) && t !== cur.select) close(false);
   }, { capture: true, passive: true });
 
   // ... or a key on a focused select the page did not use itself (window,

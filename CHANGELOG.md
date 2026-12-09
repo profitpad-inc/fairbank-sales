@@ -2,6 +2,10 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-09, Phones: a dropdown without a search box closes the keyboard** (on request). Opening such a list blurs the text field that had the keyboard (`open()` in `order-placement/dropdown.js`, touch screens only). `node --check` passes; not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
+
+**2026-12-09, Installed iPhone app: dropdowns no longer open twice** (on request). iOS showed its own picker on top of our list in the home screen app only. Selects ignore taps there (`pointer-events: none` under `html.fb-ios-app` in `order-placement/styles.css`) and `tapTarget()` in `order-placement/dropdown.js` opens the list for the select under the finger. `node --check` passes; not checked on a phone. See `handoff/order-placement.md` (Dropdowns).
+
 **2026-12-09, Installed iPhone app: bottom bar clears the home indicator** (on request). 20px minimum bottom gap under the phone tab bar (and the other bottom-pinned bars) only in the installed iPhone app (`html.fb-ios-app` from `navigator.standalone` in `docs/auth.js`, `--fop-safe-b` in `order-placement/styles.css`). `node --check` passes; not checked on a phone. See `handoff/auth.md`.
 
 **2026-12-09, Web app icon on a dark background** (on request). The home screen icons in `docs/shared/icons/` are regenerated with the mark on navy `#091529` instead of white, so the icon is dark in both light and dark mode. See `handoff/auth.md`.
