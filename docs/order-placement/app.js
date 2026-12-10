@@ -11590,6 +11590,10 @@
       return !!(r && r.hs_id && r.e_customer_id && pu.id === String(r.e_customer_id) && pu.data && Number(pu.data.orders) > 0);
     }
     // GL codes outside the switch (non-revenue numbers, no GL) group as Other.
+    // By GL type order (2026-12-10, on request: "FTHE, FTPT, LPHE, LPPT, TRLR,
+    // OTHE, OTPT, Other"). FTTK was not named: it goes after TRLR.
+    var PU_GL_ORDER = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR", "FTTK", "OTHE", "OTPT", "OTHER"];
+    function puGlRank(k) { var i = PU_GL_ORDER.indexOf(k); return i < 0 ? PU_GL_ORDER.length : i; }
     function puKey(gl) { gl = String(gl || ""); return PU_MAIN.indexOf(gl) >= 0 || PU_EXTRA.indexOf(gl) >= 0 ? gl : "OTHER"; }
     function puDate(ymd) {
       var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
@@ -11673,7 +11677,7 @@
         byGl.forEach(function (g) { var k = puKey(g.gl); sums[k] = (sums[k] || 0) + (Number(g.amount) || 0); });
         var total = Number(d.total) || 0;
         html += '<h3 class="fpu-h">By GL type</h3><ul class="fpu-gl-list">' +
-          Object.keys(sums).sort(function (a, b) { return sums[b] - sums[a]; }).map(function (k) {
+          Object.keys(sums).sort(function (a, b) { return puGlRank(a) - puGlRank(b); }).map(function (k) {
             var pct = total > 0 ? Math.round(sums[k] / total * 100) : 0;
             // Rows with no switch button (Other, OTHE, OTPT) are plain.
             var plain = keys.indexOf(k) < 0;
@@ -11723,8 +11727,16 @@
           var c = pu.sort === "amount" ? (aa - ab) || (da < db ? -1 : da > db ? 1 : 0) : (da < db ? -1 : da > db ? 1 : 0) || (aa - ab);
           return c ? c * sgn : a.i - b.i;
         }).map(function (o) { return o.x; });
-        // The first PU_TOP in the chosen order until "Show all" (2026-12-10, on request).
-        var shown = pu.allLn ? lines : lines.slice(0, PU_TOP);
+        // Until "Show all": the PU_TOP highest amounts, listed in the chosen
+        // order (2026-12-10, on request: "always show the top 5 by amount, even
+        // if its sorted by date"). Newest first on an amount tie.
+        var shown = lines;
+        if (!pu.allLn) {
+          var top = lines.slice().sort(function (a, b) {
+            return ((Number(b.amount) || 0) - (Number(a.amount) || 0)) || (String(a.date || "") < String(b.date || "") ? 1 : String(a.date || "") > String(b.date || "") ? -1 : 0);
+          }).slice(0, PU_TOP);
+          shown = lines.filter(function (x) { return top.indexOf(x) >= 0; });
+        }
         function sortBtn(k, label) {
           var on = pu.sort === k;
           return '<button type="button" data-action="mail-pu-sort" data-pu-sort="' + k + '" aria-pressed="' + (on ? "true" : "false") + '" title="' +
@@ -12325,6 +12337,10 @@
         var sk = b.getAttribute("data-pu-sort") === "amount" ? "amount" : "date";
         if (pu.sort === sk) pu.dir = pu.dir === "desc" ? "asc" : "desc";
         else { pu.sort = sk; pu.dir = "desc"; }
+        // Amount, lowest first opens the whole list, as if "Show all" were
+        // clicked: it stays open when the sort changes again (2026-12-10, on
+        // request; the top 5 by amount would hide the lowest ones).
+        if (pu.sort === "amount" && pu.dir === "asc") pu.allLn = true;
         puPaint();
       }
       else if (act === "mail-pu-all-eq" || act === "mail-pu-all-ln") {
