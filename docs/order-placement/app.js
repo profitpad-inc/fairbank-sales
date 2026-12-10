@@ -8678,6 +8678,10 @@
       outsideSales: String(user.default_territory || "").trim() || outsideOptions[0],
       address: "", address2: "", city: "", state: "", zip: "",
       propane: "", industry: "", description: "",
+      // Prospecting stage for a prospect (2026-12-10, on request: "this
+      // flow should also set the prospecting stage to either new or
+      // qualified or customer"): HubSpot prospecting_stage, New by default.
+      stage: "New",
       // Contacts (2026-12-09, on request: "the contact section should have
       // firstname, lastname, title, emails, phones ... also allow adding more
       // than one contact", plus "a lookup for existing contacts"): each one
@@ -8730,6 +8734,7 @@
     var bt = { items: [], active: 0, open: false, msg: "" };   // bill-to search list
 
     function prospect() { return f.kind === "prospect"; }
+    var NP_STAGES = ["New", "Qualified", "Customer"];
     function shipOnly() { return !prospect() && f.flags.indexOf("ship_to") >= 0 && f.flags.indexOf("bill_to") < 0; }
     function trim(v) { return String(v == null ? "" : v).trim(); }
     // A prospect's address is optional; the check (Eclipse / Google and the
@@ -8743,6 +8748,7 @@
       if (prospect()) {
         if (!f.industry) e.industry = "Pick an industry.";
         if (!f.outsideSales) e.outsideSales = "Pick one.";
+        if (NP_STAGES.indexOf(f.stage) < 0) e.stage = "Pick a stage.";
         if (trim(f.zip) && !/^\d{5}(\d{4})?$/.test(trim(f.zip).replace(/[\s-]/g, ""))) e.zip = "5 or 9 digits.";
         contactErrors(e);
         return e;
@@ -9032,6 +9038,7 @@
         ["Type", "Prospect (HubSpot only)"],
         ["Industry", indLabel ? indLabel.label : f.industry],
         ["Outside sales", f.outsideSales],
+        ["Prospecting stage", f.stage],
         f.propane ? ["Propane", f.propane === "yes" ? "Propane" : "Not Propane"] : null,
         addr.length ? ["Address", addr.join(", ")] : null,
         f.domain ? ["Domain", f.domain] : null,
@@ -9133,6 +9140,8 @@
     function prospectFieldsHtml(er, opts, dis) {
       return field("fop-nc__f3", "Industry" + req(), selectHtml("industry", opts.industries, er, "Select…") + errHtml(er, "industry")) +
         outsideSalesHtml(er, dis) +
+        field("fop-nc__f6", "Prospecting stage" + req(), '<div class="fop-row">' +
+          NP_STAGES.map(function (v) { return toggle("stage", v, v, f.stage === v); }).join("") + "</div>" + errHtml(er, "stage")) +
         field("fop-nc__f6", "Propane customer", '<div class="fop-row">' +
           toggle("propane", "yes", "Propane", f.propane === "yes") + toggle("propane", "no", "Not Propane", f.propane === "no") + "</div>") +
         descriptionHtml(dis);
@@ -9519,7 +9528,7 @@
     function createProspect(loc) {
       postJson(API.newProspect, {
         name: trim(f.name), domain: trim(f.domain), industry: f.industry, outside_salesperson: f.outsideSales,
-        e_propane_customer: f.propane, description: trim(f.description),
+        e_propane_customer: f.propane, description: trim(f.description), prospecting_stage: f.stage,
         address: trim(f.address), address2: trim(f.address2), city: trim(f.city), state: f.state, zip: trim(f.zip).replace(/[\s-]/g, ""),
         latitude: loc ? loc.lat : "", longitude: loc ? loc.lng : "",
         emails: cleanEmails(), phones: cleanPhones(), contacts: contactsPayload(),
@@ -9873,6 +9882,8 @@
           f.flags.sort();   // bill_to before ship_to
           // The duplicate list depends on the kind, so check again on Create.
           if (st.check) resetCheck();
+        } else if (group === "stage") {
+          f.stage = v;   // always one picked
         } else {
           // Optional for a prospect: clicking the picked one clears it.
           f.propane = prospect() && f.propane === v ? "" : v;
@@ -12371,6 +12382,7 @@
       else if (act === "mail-ct-pick") ctLink(r, b.getAttribute("data-contact"));
       else if (act === "mail-ct-edit") ctEditOpen(b.getAttribute("data-contact"));
       else if (act === "mail-ct-edit-cancel") ctEditOpen("");
+      else if (act === "mail-ct-email-add" || act === "mail-ct-email-del") ctEmailsAction(act, +b.getAttribute("data-i"));
       return true;
     }
     // Emails for one contact (id) or the whole customer (""): the Emails tab
@@ -12810,33 +12822,112 @@
     // may edit only contacts they own, the flow decides), then repaints the
     // card from the answer (reloads the tab when the answer has no row;
     // 2026-12-10).
+    // Every email (2026-12-10, on request: "need to be able to edit multiple
+    // emails"): the edit form lists all of the contact's emails, the first is
+    // the primary (HubSpot email), the others hs_additional_emails. Save sends
+    // the whole list as fields.emails when anything in it changed (the
+    // contact update flow replaces both properties). Rows in st.emails, their
+    // messages in st.$emErr.
     function ctEditVals(c) {
+      var emails = (c.emails || []).map(function (x) { return String(x || ""); }).filter(Boolean);
       return { firstname: c.firstname || "", lastname: c.lastname || "", title: c.title || "",
-        email: (c.emails && c.emails[0]) || "",
+        emails: emails.length ? emails : [""],
         phones: ctPhoneList(c).map(function (p) {
           return { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0, region: "" };
         }) };
+    }
+    // The email list as compared and sent: trimmed, lower case, no blanks or repeats.
+    function ctEmailsList(list) {
+      var out = [];
+      (list || []).forEach(function (x) {
+        var v = String(x || "").trim().toLowerCase();
+        if (v && out.indexOf(v) < 0) out.push(v);
+      });
+      return out;
     }
     function ctEditDirty() {
       var e = ct.edit;
       return !!e && CT_FIELDS.some(function (f) {
         if (f.key === "phone") return ctPhonesSig(e.form.phones) !== ctPhonesSig(e.orig.phones);
-        var a = String(e.form[f.key] || "").trim(), b = String(e.orig[f.key] || "").trim();
-        if (f.key === "email") return a.toLowerCase() !== b.toLowerCase();
-        return a !== b;
+        if (f.key === "email") return ctEmailsList(e.form.emails).join("\n") !== ctEmailsList(e.orig.emails).join("\n");
+        return String(e.form[f.key] || "").trim() !== String(e.orig[f.key] || "").trim();
       });
+    }
+    function ctEmailsInner(st) {
+      st.$emErr = st.$emErr || {};
+      var n = st.emails.length;
+      return st.emails.map(function (v, i) {
+        var err = st.$emErr[i] || "";
+        return '<div class="fct-em">' +
+          '<input class="fop-input' + (err ? " fop-input--err" : "") + '" name="email" data-ei="' + i + '" type="email" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"' +
+          ' aria-label="' + (i === 0 ? "Primary email" : "Email " + (i + 1)) + '" value="' + esc(v) + '">' +
+          (i === 0 && n > 1 ? '<span class="fcu-mv__primary">Primary</span>' : "") +
+          (n > 1 ? '<button type="button" class="fop-icon-btn fct-em__del" data-action="mail-ct-email-del" data-i="' + i + '" aria-label="Remove this email">×</button>' : "") +
+          "</div>" +
+          '<span class="fcu-ed__err" data-ct-eerr="' + i + '" role="alert"' + (err ? "" : " hidden") + ">" + esc(err) + "</span>";
+      }).join("") +
+        (n < 10 ? '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="mail-ct-email-add">+ Add email</button>' : "");
+    }
+    function ctEmailsPaint(st, focusIndex) {
+      var form = ctFormOf(st);
+      var box = form && form.querySelector("[data-ct-emails]");
+      if (!box) return;
+      box.innerHTML = ctEmailsInner(st);
+      var el = focusIndex != null && box.querySelector('input[data-ei="' + focusIndex + '"]');
+      if (el) el.focus();
+    }
+    // + Add email and × on the edit form's email rows.
+    function ctEmailsAction(act, i) {
+      var st = ct.edit && ct.edit.form;
+      if (!st || ct.edit.busy) return;
+      st.$emErr = {};
+      if (act === "mail-ct-email-add") {
+        if (st.emails.length >= 10) return;
+        st.emails.push("");
+        ctEmailsPaint(st, st.emails.length - 1);
+        return;
+      }
+      if (st.emails.length <= 1 || !(i >= 0 && i < st.emails.length)) return;
+      st.emails.splice(i, 1);
+      ctEmailsPaint(st, Math.min(i, st.emails.length - 1));
+    }
+    // Checks one email row (on blur) and shows its message; true when valid.
+    function ctCheckEmailRow(st, i) {
+      var r = ctCheckEmail(st.emails[i]);
+      st.$emErr = st.$emErr || {};
+      st.$emErr[i] = r.msg;
+      var form = ctFormOf(st);
+      var input = form && form.querySelector('input[data-ei="' + i + '"]');
+      var el = form && form.querySelector('[data-ct-eerr="' + i + '"]');
+      if (input) input.classList.toggle("fop-input--err", !!r.msg);
+      if (el) { el.textContent = r.msg; el.hidden = !r.msg; }
+      if (r.msg) return false;
+      st.emails[i] = r.value;
+      if (input && input.value !== r.value) input.value = r.value;
+      return true;
+    }
+    // Typing in a row clears its message; it is checked again on blur.
+    function ctCheckEmailRowClear(st, i) {
+      st.$emErr[i] = "";
+      var form = ctFormOf(st);
+      var input = form && form.querySelector('input[data-ei="' + i + '"]');
+      var el = form && form.querySelector('[data-ct-eerr="' + i + '"]');
+      if (input) input.classList.remove("fop-input--err");
+      if (el) { el.textContent = ""; el.hidden = true; }
     }
     function ctEditHtml(c) {
       var e = ct.edit;
-      var more = [];
-      if (c.emails && c.emails.length > 1) more.push("the other " + (c.emails.length - 1 === 1 ? "email" : (c.emails.length - 1) + " emails"));
       return '<form class="fct-form" data-ct-edit-form data-contact="' + esc(c.id) + '" novalidate>' +
         '<div class="fct-form__wide fct-card__name">Edit ' + esc(ctName(c)) + "</div>" +
-        CT_FIELDS.map(function (f) { return ctFieldHtml(f, e.form, "off"); }).join("") +
+        CT_FIELDS.map(function (f) {
+          if (f.key === "email") {
+            return '<div class="fct-form__wide fct-form__field"><span>Emails</span><div class="fct-ems" data-ct-emails>' + ctEmailsInner(e.form) + "</div></div>";
+          }
+          return ctFieldHtml(f, e.form, "off");
+        }).join("") +
         '<div class="fct-tool__err" data-ct-edit-err>' + esc(e.err) + "</div>" +
         '<div class="fct-form__acts"><button type="submit" class="fop-btn fop-btn--sm" data-ct-edit-save' + (e.busy ? " disabled" : "") + ">" + (e.busy ? "Saving…" : "Save") + "</button>" +
         '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="mail-ct-edit-cancel">Cancel</button>' +
-        (more.length ? '<span class="fop-muted">Changes the first email; ' + more.join(" and ") + " stay.</span>" : "") +
         "</div></form>";
     }
     function ctRepaint() {
@@ -12924,15 +13015,20 @@
         if (key === "phone") return a === b || (!!a && !!b && cuPhoneKey(a) === cuPhoneKey(b));
         return a === b;
       };
-      var okEmail = same("email", e.form.email, e.orig.email) || ctApplyCheck(e.form, "email");
+      // Emails: every row is checked and the whole list goes when anything in
+      // it changed (addresses or order); blank rows are dropped.
+      var emailsChanged = ctEmailsList(e.form.emails).join("\n") !== ctEmailsList(e.orig.emails).join("\n");
+      var okEmail = true;
+      if (emailsChanged) e.form.emails.forEach(function (x, i) { if (!ctCheckEmailRow(e.form, i)) okEmail = false; });
       // Phones: the whole list goes when anything in it changed (numbers,
       // labels, order); it replaces all_phones (contact update).
       var phonesChanged = ctPhonesSig(e.form.phones) !== ctPhonesSig(e.orig.phones);
       var phones = phonesChanged ? ctPhonesOut(e.form) : [];
       var f = {};
-      CT_FIELDS.forEach(function (x) { if (x.key !== "phone") f[x.key] = String(e.form[x.key] || "").trim(); });
+      CT_FIELDS.forEach(function (x) { if (x.key !== "phone" && x.key !== "email") f[x.key] = String(e.form[x.key] || "").trim(); });
       var changed = {};
-      CT_FIELDS.forEach(function (x) { if (x.key !== "phone" && !same(x.key, f[x.key], e.orig[x.key])) changed[x.key] = f[x.key]; });
+      CT_FIELDS.forEach(function (x) { if (x.key !== "phone" && x.key !== "email" && !same(x.key, f[x.key], e.orig[x.key])) changed[x.key] = f[x.key]; });
+      if (emailsChanged && okEmail) changed.emails = ctEmailsList(e.form.emails);
       if (phonesChanged && phones) { changed.phones = phones; changed.phone = phones.length ? phones[0].number : ""; }
       if (!okEmail || !phones) { e.err = ""; ctEditPaint(); return; }
       if (!Object.keys(changed).length) { ctEditOpen(""); return; }
@@ -12984,6 +13080,13 @@
       if (t.name && t.closest && (t.closest("[data-ct-edit-form]") || t.closest("[data-ct-form]"))) {
         var st = ctStateOf(t);
         if (!st) return;
+        // An edit form email row (2026-12-10): its place in st.emails.
+        if (t.name === "email" && t.hasAttribute("data-ei")) {
+          var ei = +t.getAttribute("data-ei");
+          st.emails[ei] = t.value;
+          if (st.$emErr && st.$emErr[ei]) ctCheckEmailRowClear(st, ei);
+          return;
+        }
         st[t.name] = t.value;
         // Typing clears the field's message; it is checked again on blur.
         if ((t.name === "email" || t.name === "phone") && st.$err && st.$err[t.name]) ctSetFieldErr(st, t.name, "");
@@ -12999,6 +13102,12 @@
       if (!t.name || (t.name !== "email" && t.name !== "phone") || !t.closest) return;
       var st = ctStateOf(t);
       if (!st) return;
+      if (t.name === "email" && t.hasAttribute("data-ei")) {
+        // Not when focus moves to this row's × (the click removes the row).
+        if (e.relatedTarget && e.relatedTarget.getAttribute && e.relatedTarget.getAttribute("data-action") === "mail-ct-email-del") return;
+        ctCheckEmailRow(st, +t.getAttribute("data-ei"));
+        return;
+      }
       if (t.name === "phone") {
         var g = t.closest("[data-ct-phone]");
         if (g && e.relatedTarget && g.contains(e.relatedTarget)) return;

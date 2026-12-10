@@ -68,7 +68,7 @@
             "conditions": [
               {
                 "id": "d4b2e1f0-0000-4000-8000-000000000005",
-                "leftValue": "={{ Object.prototype.hasOwnProperty.call($json.props || {}, 'phone') }}",
+                "leftValue": "={{ ($json.props || {}).phone !== undefined }}",
                 "rightValue": "",
                 "operator": {
                   "type": "boolean",

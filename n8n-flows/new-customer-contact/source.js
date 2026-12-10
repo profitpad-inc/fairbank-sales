@@ -158,8 +158,11 @@ const save = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { nam
   parameters: { operation: 'executeQuery', query: `-- new customer contact: the contact and its company link in the warehouse copy,
 -- so the tool shows them before the next hs contacts sync (which rewrites them
 -- from HubSpot). A picked contact only gets the company link.
--- $1 contact id, $2 firstname, $3 lastname, $4 title, $5 emails JSON, $6 phones JSON,
--- $7 owner id (new contacts), $8 company id, $9 search text, $10 mode, $11 all_phones (2026-12-09).
+-- Parameters 1 to 11: contact id, firstname, lastname, title, emails JSON, phones JSON,
+-- owner id (new contacts), company id, search text, mode, all_phones.
+-- Never write a dollar-number in these comments: n8n fills it in here too, and a
+-- value with a line break (all_phones) ends the comment and breaks the query
+-- (2026-12-10, run 473284: "Syntax error near +").
 WITH p AS (SELECT $1::text AS id, NULLIF(btrim($2::text), '') AS firstname, NULLIF(btrim($3::text), '') AS lastname,
   NULLIF(btrim($4::text), '') AS title,
   ARRAY(SELECT json_array_elements_text(coalesce(NULLIF($5::text, ''), '[]')::json)) AS emails,
@@ -218,9 +221,38 @@ const env = $input.first().json || {};
 const k = (Array.isArray(env.results) ? env.results[0] : env) || {};
 const cust = $('Plan').first().json.eCustomerId;
 if (env.error || !k.id) return { update: false, warning: 'Eclipse contact ' + $('Contact').first().json.eId + ' could not be read, so it was not linked to the customer.' };
+// The rep's values go to Eclipse too (2026-12-10, user report: the contact's
+// phones vanished from HubSpot): E Contacts → HS copies Eclipse back over
+// HubSpot every few minutes, so anything typed here but missing in Eclipse
+// was blanked (phones, last name). Name and title are sent when typed and
+// different; phones and emails are merged (the rep's first, so the first
+// phone stays HubSpot's phone; Eclipse's other ones kept). Nothing is sent
+// when nothing changed.
+const want = $('Contact').first().json.eBody || {};
+const body = {};
 const ids = (k.entities || []).map((e) => String(e && e.entityId)).filter((x) => /^\\d+$/.test(x));
-if (ids.includes(cust)) return { update: false };
-return { update: true, body: { entities: ids.concat([cust]).map((x) => ({ entityId: Number(x) })) } };
+if (!ids.includes(cust)) body.entities = ids.concat([cust]).map((x) => ({ entityId: Number(x) }));
+const t = (v) => String(v == null ? '' : v).trim();
+[['firstName', 'firstName'], ['lastName', 'lastName'], ['title', 'title']].forEach(([a, b]) => {
+  if (t(want[a]) && t(want[a]) !== t(k[b])) body[b] = t(want[a]);
+});
+const digits = (v) => t(v).replace(/\\D/g, '').replace(/^1(?=\\d{10})/, '');
+const oldPhones = (Array.isArray(k.phones) ? k.phones : []).filter((p) => p && t(p.number));
+const newPhones = (Array.isArray(want.phones) ? want.phones : []).filter((p) => p && t(p.number));
+if (newPhones.length) {
+  const merged = newPhones.map((p) => {
+    const o = oldPhones.find((x) => digits(x.number) === digits(p.number));
+    return Object.assign({}, o || {}, { number: t(p.number), description: t(p.description) || t(o && o.description) });
+  }).concat(oldPhones.filter((o) => !newPhones.some((p) => digits(p.number) === digits(o.number))));
+  const sig = (l) => l.map((p) => digits(p.number) + '|' + t(p.description)).join(';');
+  if (sig(merged) !== sig(oldPhones)) body.phones = merged;
+}
+const oldEmails = (Array.isArray(k.emails) ? k.emails : []).filter((e) => e && t(e.address));
+const addEmails = (Array.isArray(want.emails) ? want.emails : []).map((e) => t(e && e.address))
+  .filter((a) => a && !oldEmails.some((o) => t(o.address).toLowerCase() === a.toLowerCase()));
+if (addEmails.length) body.emails = oldEmails.concat(addEmails.map((a) => ({ address: a })));
+if (!Object.keys(body).length) return { update: false };
+return { update: true, body };
 ` } } });
 
 const needsLink = ifElse({ version: 2, config: { name: 'Needs link?', position: [3300, -300], parameters: cond('s-nl', '{{ $json.update }}') } });
