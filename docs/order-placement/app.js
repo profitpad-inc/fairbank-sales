@@ -10186,6 +10186,42 @@
     sel.value = ownerId || "";
     sel.classList.toggle("fcu-owner--on", !!ownerId);
   }
+  // One owner dropdown like Sales Blitz's (2026-12-10, on request), for
+  // Customers and Orders: All owners, My <mineLabel>, No owner, then every
+  // owner A to Z, the picked owner on top. who: "" = All owners, "mine",
+  // "none" or an owner id. One pick only (the list flows take one
+  // owner_id). Gold border once anything but All owners is picked.
+  function cuWhoSelectHtml(title) {
+    return '<select class="fop-input fcu-owner fbz-who" data-cell="owner" aria-label="Owner" title="' + esc(title) + '"></select>';
+  }
+  function cuPaintWho(root, owners, who, mineLabel) {
+    var sel = root.querySelector('[data-cell="owner"]');
+    if (!sel || (window.FbDropdown && FbDropdown.isOpen(sel))) return;
+    var list = (owners || []).filter(function (o) { return !CU_OWNER_HIDDEN.hasOwnProperty(o.id); })
+      .slice().sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" }); });
+    // An ?owner_id= from the URL before the list arrives still shows as picked.
+    if (who && who !== "mine" && who !== "none" && !list.some(function (o) { return o.id === who; })) list.unshift({ id: who, name: "Owner " + who });
+    list = list.filter(function (o) { return o.id === who; }).concat(list.filter(function (o) { return o.id !== who; }));
+    var html = '<option value="all">All owners</option><option value="mine">' + esc(mineLabel) + '</option><option value="none">No owner</option>' +
+      list.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name) + "</option>"; }).join("");
+    if (sel.getAttribute("data-html") !== html) { sel.innerHTML = html; sel.setAttribute("data-html", html); }
+    sel.value = who || "all";
+    sel.classList.toggle("fcu-owner--on", !!who);
+  }
+  // who from the URL: ?owner_id=<id>|none, else ?owner=mine, else All owners.
+  function cuWhoFromParams(params) {
+    var id = params.get("owner_id") || "";
+    return /^(\d{1,15}|none)$/.test(id) ? id : params.get("owner") === "mine" ? "mine" : "";
+  }
+  // Keeps the URL in step: ?owner=mine or ?owner_id=; All owners drops both.
+  function cuWhoToUrl(who) {
+    setUrlParam("owner", who === "mine" ? "mine" : null);
+    setUrlParam("owner_id", who && who !== "mine" ? who : null);
+  }
+  // The list flows' params: owner=mine|all and owner_id.
+  function cuWhoAsk(who) {
+    return { owner: who === "mine" ? "mine" : "all", owner_id: who === "mine" ? "" : who };
+  }
   function cuDirWords(kind, dir) {
     if (kind === "date") return dir === "asc" ? "Oldest first" : "Newest first";
     if (kind === "num") return dir === "asc" ? "Fewest first" : "Most first";
@@ -13981,7 +14017,7 @@
     // flow takes a single owner_id.
     var st = {
       q: params.get("q") || "",
-      who: /^(\d{1,15}|none)$/.test(params.get("owner_id") || "") ? params.get("owner_id") : params.get("owner") === "mine" ? "mine" : "",
+      who: cuWhoFromParams(params),
       owners: [],
       sort: "modified", dir: "desc",
       rows: [], total: null, next: null, capped: false, warnings: [],
@@ -14004,7 +14040,7 @@
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear search" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
       // One owner dropdown, as on Sales Blitz (2026-12-10, on request); see paintWho().
-      '<select class="fop-input fcu-owner fbz-who" data-cell="owner" aria-label="Owner" title="Whose customers to list"></select>' +
+      cuWhoSelectHtml("Whose customers to list") +
       "</div>" +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
       '<div class="fcu-frame" data-cell="frame"></div>' +
@@ -14035,30 +14071,12 @@
     qBox.value = st.q;
     clearBtn.hidden = !st.q;
 
-    // Same list as Sales Blitz's owner dropdown: All owners, My customers,
-    // No owner, then every owner A to Z, the picked owner on top. Gold
-    // border once anything but All owners is picked.
-    function paintWho() {
-      var sel = root.querySelector('[data-cell="owner"]');
-      if (window.FbDropdown && FbDropdown.isOpen(sel)) return;
-      var list = (st.owners || []).filter(function (o) { return !CU_OWNER_HIDDEN.hasOwnProperty(o.id); })
-        .slice().sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" }); });
-      var w = st.who;
-      // An ?owner_id= from the URL before the list arrives still shows as picked.
-      if (w && w !== "mine" && w !== "none" && !list.some(function (o) { return o.id === w; })) list.unshift({ id: w, name: "Owner " + w });
-      list = list.filter(function (o) { return o.id === w; }).concat(list.filter(function (o) { return o.id !== w; }));
-      var html = '<option value="all">All owners</option><option value="mine">My customers</option><option value="none">No owner</option>' +
-        list.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name) + "</option>"; }).join("");
-      if (sel.getAttribute("data-html") !== html) { sel.innerHTML = html; sel.setAttribute("data-html", html); }
-      sel.value = w || "all";
-      sel.classList.toggle("fcu-owner--on", !!w);
-    }
+    function paintWho() { cuPaintWho(root, st.owners, st.who, "My customers"); }
     root.querySelector('[data-cell="owner"]').addEventListener("change", function (e) {
       var v = e.target.value === "all" ? "" : e.target.value;
       if (v === st.who) return;
       st.who = v;
-      setUrlParam("owner", v === "mine" ? "mine" : null);
-      setUrlParam("owner_id", v && v !== "mine" ? v : null);
+      cuWhoToUrl(v);
       load(false);
     });
 
@@ -14163,7 +14181,7 @@
       if (!more) { st.rows = []; st.next = null; st.capped = false; st.total = null; frame.scrollTop = 0; }
       render();
       getJson(CUSTOMERS_API, {
-        q: st.q, owner: st.who === "mine" ? "mine" : "all", owner_id: st.who === "mine" ? "" : st.who, e_user_id: user.e_user_id || "",
+        q: st.q, owner: cuWhoAsk(st.who).owner, owner_id: cuWhoAsk(st.who).owner_id, e_user_id: user.e_user_id || "",
         sort: st.sort, dir: st.dir, after: more ? st.next : "",
       }, LOAD_TIMEOUT_MS).then(function (d) {
         if (id !== st.req) return;
@@ -14830,12 +14848,12 @@
       var s = p.toString();
       return path + (s ? "?" + s : "");
     }
-    // Opens on My deals, like Customers; not remembered.
+    // One owner dropdown like Sales Blitz's, opening on All owners
+    // (2026-12-10, on request; was a My / All switch opening on My orders).
+    // who: "" = All owners, "mine", "none" or an owner id (cuPaintWho()).
     var st = {
       q: params.get("q") || "",
-      owner: params.get("owner") === "all" ? "all" : "mine",
-      // One owner from the picker (an owner id, or "none"); kept in the URL.
-      ownerId: params.get("owner_id") || "", owners: [],
+      who: cuWhoFromParams(params), owners: [],
       stage: params.get("stage") || "",
       stages: [],
       sort: "modified", dir: "desc",
@@ -14859,10 +14877,7 @@
       ' title="Searches the order name; S1234567 or S1234567.0001 finds an Eclipse order">' +
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear search" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
-      '<div class="fcu-toggle" role="group" aria-label="Whose orders">' +
-      '<button type="button" data-owner="mine">My orders</button>' +
-      '<button type="button" data-owner="all">All orders</button></div>' +
-      cuOwnerSelectHtml() +
+      cuWhoSelectHtml("Whose orders to list") +
       // Stage switch (2026-11-26, on request: "rather than a dropdown, just
       // show these options with a slider: all, bid, open, invoiced,
       // delivered, lost"); DL_STAGES has the Eclipse - New stage ids.
@@ -14886,19 +14901,12 @@
     qBox.value = st.q;
     clearBtn.hidden = !st.q;
 
-    // My / All are both unpressed while one owner is picked.
-    function paintToggle() {
-      root.querySelectorAll("[data-owner]").forEach(function (b) {
-        b.setAttribute("aria-pressed", !st.ownerId && b.getAttribute("data-owner") === st.owner ? "true" : "false");
-      });
-      cuPaintOwners(root, st.owners, st.ownerId);
-    }
-    // Picking "Pick an owner" again goes back to the My / All choice.
+    function paintWho() { cuPaintWho(root, st.owners, st.who, "My orders"); }
     root.querySelector('[data-cell="owner"]').addEventListener("change", function (e) {
-      var v = e.target.value;
-      if (v === st.ownerId) return;
-      st.ownerId = v;
-      setUrlParam("owner_id", v || null);
+      var v = e.target.value === "all" ? "" : e.target.value;
+      if (v === st.who) return;
+      st.who = v;
+      cuWhoToUrl(v);
       load(false);
     });
     // The pressed stage button (All when the stage is "").
@@ -14969,7 +14977,7 @@
       var warn = root.querySelector('[data-cell="warn"]');
       warn.hidden = !st.warnings.length;
       warn.textContent = st.warnings.join(" ");
-      paintToggle();
+      paintWho();
       var html = "";
       if (st.rows.length) {
         html = cuIsPhone() ? cuCardsHtml(st.rows.map(cardItem))
@@ -14981,9 +14989,9 @@
       } else if (st.loading && !st.rows.length) {
         html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading orders…</div></div>';
       } else if (!st.rows.length) {
-        var filtered = st.q || st.stage || st.ownerId;
+        var filtered = st.q || st.stage || st.who;
         html += '<div class="fcu-empty-state"><strong>' +
-          (st.q ? "No orders match “" + esc(st.q) + "”" : st.stage ? "No orders in this stage" : st.ownerId ? "No orders for this owner" : st.owner === "mine" ? "You have no orders yet" : "No orders") +
+          (st.q ? "No orders match “" + esc(st.q) + "”" : st.stage ? "No orders in this stage" : st.who === "mine" ? "You have no orders yet" : st.who === "none" ? "No orders without an owner" : st.who ? "No orders for this owner" : "No orders") +
           "</strong>" + (st.q ? '<span class="fop-muted">The search looks at the order name. Type S1234567 for an Eclipse order.</span>' : "") +
           (filtered ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
       }
@@ -15004,7 +15012,7 @@
       if (!more) { st.rows = []; st.next = null; st.capped = false; st.total = null; frame.scrollTop = 0; }
       render();
       getJson(DEALS_API, {
-        q: st.q, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "", stage: st.stage,
+        q: st.q, owner: cuWhoAsk(st.who).owner, owner_id: cuWhoAsk(st.who).owner_id, e_user_id: user.e_user_id || "", stage: st.stage,
         sort: st.sort, dir: st.dir, after: more ? st.next : "",
       }, LOAD_TIMEOUT_MS).then(function (d) {
         if (id !== st.req) return;
@@ -15054,15 +15062,7 @@
     root.addEventListener("click", function (e) {
       var t = e.target;
       var b;
-      if ((b = t.closest("[data-owner]"))) {
-        var o = b.getAttribute("data-owner");
-        if (o === st.owner && !st.ownerId) return;
-        st.owner = o;
-        st.ownerId = "";
-        setUrlParam("owner", null);
-        setUrlParam("owner_id", null);
-        load(false);
-      } else if ((b = t.closest("[data-stage]"))) {
+      if ((b = t.closest("[data-stage]"))) {
         var sg = b.getAttribute("data-stage");
         if (sg === st.stage) return;
         st.stage = sg;
@@ -15083,8 +15083,8 @@
       } else if (t.closest('[data-action="reset"]')) {
         qBox.value = "";
         clearBtn.hidden = true;
-        st.q = ""; st.stage = ""; st.ownerId = "";
-        setUrlParam("q", null); setUrlParam("stage", null); setUrlParam("owner_id", null);
+        st.q = ""; st.stage = ""; st.who = "";
+        setUrlParam("q", null); setUrlParam("stage", null); cuWhoToUrl("");
         paintStages();
         load(false);
       } else if (t.closest('[data-action="drawer-close"]')) {

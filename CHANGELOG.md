@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-10, Orders: same owner dropdown, All owners by default** (on request). The My orders / All orders switch and "Pick an owner" are replaced by the Customers-style dropdown (All owners, My orders, No owner, owners A to Z), opening on All owners; Customers and Orders now share `cuPaintWho()`. Not checked in a browser. Details in `handoff/pages.md`.
+
 **2026-12-10, picked GL tab with no purchases looks picked** (on request). The faded style for a GL tab with no purchases (`.fpu-gl--none` in `docs/order-placement/styles.css`) no longer applies while that tab is the picked one, so it looks the same as a picked tab that has purchases. Not checked in a browser.
 
 **2026-12-10, serial chip uses the hand cursor** (user: "the pointer over copy serial is weird"). `button.fpu-serial` in `docs/order-placement/styles.css` now uses `cursor: pointer` instead of `cursor: copy`, matching the other clickable chips. Not checked in a browser.
