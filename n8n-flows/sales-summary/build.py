@@ -28,7 +28,7 @@ CONFIG_CODE = """// Sales summary (2026-12-09): the HubSpot company property sal
 //   DRY_RUN true: read and count only, nothing is written anywhere.
 //   LIMIT: at most this many companies this run (0 = all).
 //   HS_ID: one company only ('all' = every company).
-const DRY_RUN = true;
+const DRY_RUN = false;
 const LIMIT = 0;
 const HS_ID = 'all';
 return {
@@ -101,7 +101,7 @@ const HS = { hubspotApi: { id: 'sVf2mkwjVlflhBbV', name: 'Fairbank Webtool' } };
 const daily = trigger({ type: 'n8n-nodes-base.scheduleTrigger', version: 1.3, config: { name: 'Daily 5:30 AM', position: [0, 0],
   parameters: { rule: { interval: [{ field: 'days', daysInterval: 1, triggerAtHour: 5, triggerAtMinute: 30 }] } } }, output: [{}] });
 const config = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Config', position: [220, 0],
-  parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: %(config)s } }, output: [{ dry_run: true, limit: 0, hs_id: 'all' }] });
+  parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: %(config)s } }, output: [{ dry_run: false, limit: 0, hs_id: 'all' }] });
 const setup = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { name: 'Postgres: setup', position: [440, 0], credentials: PG,
   parameters: { operation: 'executeQuery', query: %(setup)s, options: {} } }, output: [{ success: true }] });
 const changed = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { name: 'Postgres: changed summaries', position: [660, 0], credentials: PG,

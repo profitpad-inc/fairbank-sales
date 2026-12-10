@@ -746,6 +746,51 @@
     return fl[key].then(function (s) { return JSON.parse(s); });
   }
 
+  // # HubSpot dropdown lists, 1 hour (2026-12-10, on request: "the browser
+  // can lazy load and cache the industries dropdown as soon as they load any
+  // page. it can be cached for like an hour, that property hasn't changed in
+  // months. don't reload unless the cache expires"). new-customer/options
+  // answers the company "industry" and "state" lists together, so both are
+  // kept. localStorage, so every page and tab shares one copy; the lists are
+  // the same for every rep, so the key has no e_user_id. Nothing clears it
+  // early: only the hour does. prefetchHsOptions() (from boot()) fills it in
+  // the background on any page; loadHsOptions() answers from it, else asks
+  // n8n once (a request already on its way is shared).
+  var HS_OPTS_KEY = "fb-hs-options";
+  var HS_OPTS_MS = 60 * 60 * 1000;
+  var hsOptsWait = null;
+  function hsOptionsCached() {
+    try {
+      var o = JSON.parse(window.localStorage.getItem(HS_OPTS_KEY) || "null");
+      if (o && o.d && Date.now() - o.t < HS_OPTS_MS) return o.d;
+    } catch (e) { /* private mode or bad JSON: no cache */ }
+    return null;
+  }
+  // Keeps only the two lists (not the bill-to a ?e_customer_id call adds).
+  function hsOptionsStore(d) {
+    var lists = { states: (d && d.states) || [], industries: (d && d.industries) || [] };
+    if (!lists.industries.length && !lists.states.length) return lists;
+    try { window.localStorage.setItem(HS_OPTS_KEY, JSON.stringify({ t: Date.now(), d: lists })); } catch (e) { /* not saved */ }
+    return lists;
+  }
+  function loadHsOptions() {
+    var hit = hsOptionsCached();
+    if (hit) return Promise.resolve(hit);
+    if (!hsOptsWait) {
+      hsOptsWait = getJson(API.newCustomerOptions, {}).then(hsOptionsStore)
+        .finally(function () { hsOptsWait = null; });
+    }
+    return hsOptsWait;
+  }
+  // Signed-in pages only (boot() runs once FB_USER is set); failures are
+  // quiet, the dropdown that needs the list asks again and shows the error.
+  function prefetchHsOptions() {
+    if (hsOptionsCached()) return;
+    var start = function () { loadHsOptions().catch(function () { /* retried on use */ }); };
+    if (window.requestIdleCallback) window.requestIdleCallback(start, { timeout: 3000 });
+    else setTimeout(start, 1500);
+  }
+
   // Order and customer loads behind the "Loading…" spinner (3 seconds more
   // than the flows' own 12 second timeout).
   var LOAD_TIMEOUT_MS = 15000;
@@ -9235,13 +9280,26 @@
     }
 
     // ── Data ──
+    // The state and industry lists come from the 1 hour HubSpot list cache
+    // (loadHsOptions(), 2026-12-10). A new ship-to (lockedBillTo) still asks
+    // n8n for its bill-to's defaults, but shows the cached lists meanwhile.
+    function setLists(d) {
+      // Eclipse takes 2-letter codes only; HubSpot's list also has
+      // "International" (value "international").
+      var states = (d.states || []).filter(function (o) { return /^[A-Z]{2}$/.test(o.value); });
+      st.options = { states: states, industries: d.industries || [] };
+    }
     function loadOptions() {
       st.optionsError = "";
-      getJson(API.newCustomerOptions, { e_customer_id: lockedBillTo }).then(function (d) {
-        // Eclipse takes 2-letter codes only; HubSpot's list also has
-        // "International" (value "international").
-        var states = (d.states || []).filter(function (o) { return /^[A-Z]{2}$/.test(o.value); });
-        st.options = { states: states, industries: d.industries || [] };
+      var cached = hsOptionsCached();
+      if (cached) setLists(cached);
+      var req = !lockedBillTo ? loadHsOptions()
+        : getJson(API.newCustomerOptions, { e_customer_id: lockedBillTo }).then(function (d) {
+          if (!cached) hsOptionsStore(d);
+          return d;
+        });
+      req.then(function (d) {
+        if (!cached) setLists(d);
         // A new ship-to starts with its bill-to's domain, industry and
         // propane flag (HubSpot), unless the rep already set them.
         var b = d.bill_to;
@@ -9252,6 +9310,8 @@
         }
         render();
       }).catch(function (err) {
+        // With cached lists only the bill-to's defaults are missing: no error.
+        if (cached) return;
         st.optionsError = err.message;
         render();
       });
@@ -10771,21 +10831,15 @@
     }
     return null;
   }
-  // Industry options (value → label) from new-customer/options, loaded once
-  // on the first panel open; until then the value shows as is.
-  var cuIndustries = null;
-  var cuIndustriesWait = null;
+  // Industry options (value → label) from new-customer/options, through the
+  // 1 hour HubSpot list cache (loadHsOptions(), 2026-12-10): ready at once
+  // when any page already filled it; until then the value shows as is.
+  var cuIndustries = (hsOptionsCached() || {}).industries || null;
   function cuLoadIndustries() {
-    if (!cuIndustriesWait) {
-      cuIndustriesWait = getJson(API.newCustomerOptions, {}).then(function (d) {
-        cuIndustries = d.industries || [];
-        return cuIndustries;
-      }).catch(function (err) {
-        cuIndustriesWait = null;
-        throw err;
-      });
-    }
-    return cuIndustriesWait;
+    return loadHsOptions().then(function (d) {
+      cuIndustries = d.industries || [];
+      return cuIndustries;
+    });
   }
   function cuOptionLabel(opts, v) {
     var o = (opts || []).filter(function (x) { return x.value === v; })[0];
@@ -11519,10 +11573,18 @@
     var PU_NAMES = { FTHE: "Fertilizer equipment", FTPT: "Fertilizer parts", LPHE: "Propane equipment", LPPT: "Propane parts", TRLR: "Trailers" };
     // want: the customer a ?tab=purchases link is waiting on (kit.restore()).
     // sort / dir: the lines list's order (2026-12-10, on request: date or
-    // amount, either way; default date, newest first). all: show lines under
-    // PU_MIN too (hidden by default; resets with the GL or the customer).
-    var pu = { id: "", data: null, gl: "ALL", seq: 0, want: null, sort: "date", dir: "desc", all: false };
-    var PU_MIN = 100;
+    // amount, either way; default date, newest first). allEq / allLn: show the
+    // whole Equipment / lines list; each shows its first PU_TOP rows until its
+    // "Show all" button (2026-12-10, on request: "rather than capping at $100,
+    // just show the top 5"; both reset with the GL or the customer).
+    var pu = { id: "", data: null, gl: "ALL", seq: 0, want: null, sort: "date", dir: "desc", allEq: false, allLn: false };
+    var PU_TOP = 5;
+    // capped: the answer holds only the newest n of more lines, so the
+    // button says "Show newest n" rather than "Show all (n)".
+    function puMore(n, all, act, capped) {
+      return n > PU_TOP ? '<button type="button" class="fpu-all" data-action="' + act + '">' +
+        (all ? "Show top " + PU_TOP : capped ? "Show newest " + esc(n.toLocaleString("en-US")) : "Show all (" + esc(n.toLocaleString("en-US")) + ")") + "</button>" : "";
+    }
     function puBox() { return panel.querySelector('[data-pane="purchases"]'); }
     function puHas(r) {
       return !!(r && r.hs_id && r.e_customer_id && pu.id === String(r.e_customer_id) && pu.data && Number(pu.data.orders) > 0);
@@ -11584,6 +11646,14 @@
         return '<a class="fcu-link" data-action="pu-order" data-order="' + esc(x.e_sorder_id) + '" title="Open this order" href="' +
           esc(withActAs(opBase() + "", { e_sorder_id: x.e_sorder_id })) + '">' + esc(x.order) + "</a>";
       }
+      // A line billed to this customer but shipped to another (2026-12-10, on
+      // request: bill-tos count their billed orders): "to <ship-to>" in its sub line.
+      function shipTo(x) {
+        if (!x.ship_to_id) return "";
+        // The id, not the name: ship-tos often share the bill-to's name (196's two
+        // ship-tos are both "Consumer Oil & Propane Inc").
+        return ' &middot; <span class="fpu-shipto" title="Shipped to ' + esc((x.ship_to_name ? x.ship_to_name + " " : "") + x.ship_to_id) + '">ship-to ' + esc(x.ship_to_id) + "</span>";
+      }
       function qtyPrice(x) {
         var q = Number(x.qty) || 0;
         return esc(String(+q.toFixed(4))) + " &times; " + esc(money(Number(x.price) || 0));
@@ -11625,17 +11695,21 @@
         // Nothing: the sentence alone, no heading (2026-12-10, on request).
         if (!eq.length) html += '<div class="fop-muted fpu-empty fpu-empty--lone">' + (gl === "ALL" ? "No equipment purchases." : "No purchases.") + "</div>";
         else {
-          html += '<h3 class="fpu-h">' + esc(PU_NAMES[gl] || "Equipment") + ' <span class="fop-muted">(' + esc(String(eq.length)) + ")</span></h3>";
-          html += '<ul class="fpu-list">' + eq.map(function (x) {
+          // Each list is a section whose heading sticks under the panel's
+          // pinned top while it scrolls; the next section's heading pushes it
+          // out (2026-12-10, on request).
+          html += '<section class="fpu-sec"><div class="fpu-stick"><h3 class="fpu-h">' + esc(PU_NAMES[gl] || "Equipment") + ' <span class="fop-muted">(' + esc(String(eq.length)) + ")</span></h3></div>";
+          html += '<ul class="fpu-list">' + (pu.allEq ? eq : eq.slice(0, PU_TOP)).map(function (x) {
             return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' +
               // The serial chip copies the serial on click (2026-12-10, on request).
               (x.serial ? '<button type="button" class="fpu-serial" data-action="pu-serial" data-copy="' + esc(x.serial) + '" title="Copy serial">' + esc(x.serial) + "</button>" : '<span class="fpu-serial fpu-serial--none">No serial</span>') +
               esc(x.name || "") + '</span><span class="fpu-row__amt">' + esc(money(Number(x.amount) || 0)) + "</span></div>" +
-              '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + "</div></li>";
-          }).join("") + "</ul>";
+              '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + shipTo(x) + "</div></li>";
+          }).join("") + "</ul>" + puMore(eq.length, pu.allEq, "mail-pu-all-eq", gl === "ALL" && Number(d.equipment_count) > (d.equipment || []).length);
           if (gl === "ALL" && Number(d.equipment_count) > (d.equipment || []).length) {
             html += '<div class="fop-muted fpu-more">Newest ' + esc(String((d.equipment || []).length)) + " of " + esc(String(d.equipment_count)) + " equipment lines.</div>";
           }
+          html += "</section>";
         }
       }
       // Every line for the GL, newest first (equipment GLs show only the list above).
@@ -11649,40 +11723,51 @@
           var c = pu.sort === "amount" ? (aa - ab) || (da < db ? -1 : da > db ? 1 : 0) : (da < db ? -1 : da > db ? 1 : 0) || (aa - ab);
           return c ? c * sgn : a.i - b.i;
         }).map(function (o) { return o.x; });
-        // Lines under $100 hidden until "Show all" (2026-12-10, on request).
-        var small = lines.filter(function (x) { return (Number(x.amount) || 0) < PU_MIN; }).length;
-        var shown = pu.all ? lines : lines.filter(function (x) { return (Number(x.amount) || 0) >= PU_MIN; });
+        // The first PU_TOP in the chosen order until "Show all" (2026-12-10, on request).
+        var shown = pu.allLn ? lines : lines.slice(0, PU_TOP);
         function sortBtn(k, label) {
           var on = pu.sort === k;
           return '<button type="button" data-action="mail-pu-sort" data-pu-sort="' + k + '" aria-pressed="' + (on ? "true" : "false") + '" title="' +
             (on ? "Sorted " + (k === "date" ? (pu.dir === "desc" ? "newest first" : "oldest first") : (pu.dir === "desc" ? "highest first" : "lowest first")) + ". Click to reverse." : "Sort by " + label.toLowerCase()) + '">' +
             label + (on ? (pu.dir === "desc" ? " &darr;" : " &uarr;") : "") + "</button>";
         }
-        html += '<div class="fpu-h-row"><h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : PU_NAMES[gl] ? esc(PU_NAMES[gl]) : esc(gl === "OTHER" ? "Other" : gl) + " lines") +
+        html += '<section class="fpu-sec"><div class="fpu-h-row fpu-stick"><h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : PU_NAMES[gl] ? esc(PU_NAMES[gl]) : esc(gl === "OTHER" ? "Other" : gl) + " lines") +
           // Line count beside the heading, like Equipment (2026-12-10, on request; was a Lines tile).
           (lineCount ? ' <span class="fop-muted">(' + esc(String(lineCount)) + ")</span>" : "") + "</h3>" +
           (lines.length > 1 ? '<div class="fcu-toggle fpu-sort" role="group" aria-label="Sort lines">' + sortBtn("date", "Date") + sortBtn("amount", "Amount") + "</div>" : "") + "</div>";
         if (!lines.length) html += '<div class="fop-muted fpu-empty">' + (gl === "ALL" ? "No lines." : "No purchases.") + "</div>";
         else {
-          if (!shown.length) html += '<div class="fop-muted fpu-empty">No lines of ' + "$" + PU_MIN + " or more.</div>";
           html += '<ul class="fpu-list">' + shown.map(function (x) {
             return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' + esc(x.name || "") + "</span>" +
               '<span class="fpu-row__amt">' + esc(money(Number(x.amount) || 0)) + "</span></div>" +
               '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) +
-              (x.serial ? " &middot; " + esc(x.serial) : "") + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + "</div></li>";
+              (x.serial ? " &middot; " + esc(x.serial) : "") + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + shipTo(x) + "</div></li>";
           }).join("") + "</ul>";
-          if (small) {
-            html += '<button type="button" class="fpu-all" data-action="mail-pu-all">' +
-              (pu.all ? "Hide lines under " + "$" + PU_MIN : "Show all (" + esc(String(small)) + " under " + "$" + PU_MIN + ")") + "</button>";
-          }
+          html += puMore(lines.length, pu.allLn, "mail-pu-all-ln", Number(d.line_count) > (d.lines || []).length);
           if (Number(d.line_count) > (d.lines || []).length) {
             html += '<div class="fop-muted fpu-more">Newest ' + esc(String((d.lines || []).length)) + " of " + esc(String(d.line_count)) + " lines" +
               (gl === "ALL" ? "" : " (filtered from those)") + ".</div>";
           }
         }
+        html += "</section>";
       }
-      html += '<div class="fop-muted fpu-note">This customer\'s own booked orders (no bids or cancels). Amounts are line totals before tax and freight.</div>';
+      html += '<div class="fop-muted fpu-note">Booked orders shipped to or billed to this customer (no bids or cancels). Amounts are line totals before tax and freight.</div>';
       box.innerHTML = html;
+      puStickTop();
+    }
+    // The sticky headings sit just under the panel's pinned top (header,
+    // buttons, tabs), whose height varies: kept in --fpu-top on the panel.
+    var puTopObs = null;
+    function puStickTop() {
+      var top = panel.querySelector(".fcu-panel__top");
+      if (!top) return;
+      panel.style.setProperty("--fpu-top", top.offsetHeight + "px");
+      if (window.ResizeObserver && (!puTopObs || puTopObs.el !== top)) {
+        if (puTopObs) puTopObs.disconnect();
+        puTopObs = new ResizeObserver(function () { panel.style.setProperty("--fpu-top", top.offsetHeight + "px"); });
+        puTopObs.el = top;
+        puTopObs.observe(top);
+      }
     }
     function mailBox() { return panel.querySelector('[data-pane="emails"]'); }
     function mailReset() { mailReading = ""; mailLoadingFor = ""; mailSeq++; mailReadSeq++; clearTimeout(preloadTimer); }
@@ -12232,7 +12317,7 @@
       var act = b.getAttribute("data-action");
       if (!r) return true;
       if (act === "mail-tab") mailSetTab(b.getAttribute("data-tab"));
-      else if (act === "mail-pu-gl") { pu.gl = b.getAttribute("data-gl") || "ALL"; pu.all = false; puPaint(); }
+      else if (act === "mail-pu-gl") { pu.gl = b.getAttribute("data-gl") || "ALL"; pu.allEq = pu.allLn = false; puPaint(); }
       else if (act === "mail-pu-sort") {
         // The active key flips direction; a new key starts descending.
         // data-pu-sort, not data-sort: the host tables' click handlers sort on
@@ -12242,7 +12327,20 @@
         else { pu.sort = sk; pu.dir = "desc"; }
         puPaint();
       }
-      else if (act === "mail-pu-all") { pu.all = !pu.all; puPaint(); }
+      else if (act === "mail-pu-all-eq" || act === "mail-pu-all-ln") {
+        var k = act === "mail-pu-all-eq" ? "allEq" : "allLn";
+        pu[k] = !pu[k];
+        // Collapsing a long list: bring its heading back under the pinned top.
+        var secs = puBox().querySelectorAll(".fpu-sec");
+        var at = [].indexOf.call(secs, b.closest(".fpu-sec"));
+        puPaint();
+        var sec = at >= 0 ? puBox().querySelectorAll(".fpu-sec")[at] : null;
+        var top = panel.querySelector(".fcu-panel__top");
+        if (!pu[k] && sec && top) {
+          var gap = sec.getBoundingClientRect().top - top.getBoundingClientRect().bottom;
+          if (gap < 0) panel.scrollTop += gap;
+        }
+      }
       else if (act === "mail-open") mailOpen(r, b.getAttribute("data-email"));
       else if (mailThreadClick(b)) { /* a thread card, caret, ••• or older */ }
       else if (act === "mail-back") mailBack();
@@ -13480,7 +13578,7 @@
         (r.hs_id ? '<div class="fcu-pane fcu-mail" data-pane="emails"' + (mailTab === "emails" ? "" : " hidden") + "></div>" : "") +
         // Purchases (2026-12-09): its tab shows once puLoad() finds orders.
         (r.hs_id && hasId ? '<div class="fcu-pane fpu-pane" data-pane="purchases" hidden></div>' : "");
-      if (!pu.data || pu.id !== String(r.e_customer_id || "")) { pu.gl = "ALL"; pu.all = false; }
+      if (!pu.data || pu.id !== String(r.e_customer_id || "")) { pu.gl = "ALL"; pu.allEq = pu.allLn = false; }
       mailReset();
       showPanel();
       markPicked(r);
@@ -20766,6 +20864,8 @@
   // Loaded with defer, so the DOM is ready. Wait for the password gate so
   // FB_USER (writer, branch) is known.
   // Acting as another rep (?e_user_id=, auth.js): wait for their user.
-  if (window.FB_USER) (window.FB_USER_READY || Promise.resolve()).then(boot);
+  // The HubSpot list prefetch runs on every signed-in page that loads this
+  // file, also those boot() leaves early (Product Lookup, sidebar-only).
+  if (window.FB_USER) (window.FB_USER_READY || Promise.resolve()).then(function () { boot(); prefetchHsOptions(); });
   else window.addEventListener("fb:auth", boot, { once: true });
 })();

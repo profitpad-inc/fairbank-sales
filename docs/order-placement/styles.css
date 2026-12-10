@@ -3626,9 +3626,23 @@ button.fpu-serial:hover { background: var(--row-hover); }
 }
 .fpu-all:hover { background: var(--row-hover); color: var(--white); }
 .fpu-note { margin-top: 14px; font-size: 12px; }
+/* Equipment / All lines headings stick under the panel's pinned top while
+   their section scrolls; the next section's heading pushes the last one out
+   (2026-12-10, on request). --fpu-top = that top's height (puStickTop()).
+   The negative side margins and padding let rows scroll under a solid band. */
+.fpu-stick {
+  position: sticky; top: var(--fpu-top, 0px); z-index: 2;
+  margin-left: -20px; margin-right: -20px; padding: 6px 20px; background: var(--panel);
+}
+.fpu-stick > .fpu-h { margin: 0; }
+.fpu-sec > .fpu-stick:first-child { margin-top: 10px; }
+.fpu-h-row.fpu-stick { margin-top: 10px; margin-bottom: 0; }
+/* "to <ship-to>" on a billed line shipped elsewhere (2026-12-10). */
+.fpu-shipto { color: var(--text); }
 @media (max-width: 767px) {
   .fcu-summary { margin: 0 16px 10px; }
   .fpu-pane { padding: 0 16px 24px; }
+  .fpu-stick { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
   /* Customer / Contacts / Emails / Purchases on one line (2026-12-10, on
      request, 393px phones): tighter padding, the tabs share the row. */
   .fcu-tabs { flex-wrap: nowrap; gap: 2px; }
