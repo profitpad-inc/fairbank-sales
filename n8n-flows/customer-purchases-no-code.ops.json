@@ -1,0 +1,156 @@
+{
+  "workflowId": "5LB8EA4InYMEUnJE",
+  "versionName": "No Code nodes: IF check, text answer, Deny",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "Check"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Shape"
+    },
+    {
+      "type": "updateNodeParameters",
+      "nodeName": "OK?",
+      "replace": true,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b8e2d3f0-0000-4000-8000-000000000011",
+              "leftValue": "={{ String($json.jwtPayload?.hub_id ?? '') }}",
+              "rightValue": "43793456",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "b8e2d3f0-0000-4000-8000-000000000012",
+              "leftValue": "={{ $json.jwtPayload?.iss ?? '' }}",
+              "rightValue": "fairbank-sales",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "b8e2d3f0-0000-4000-8000-000000000013",
+              "leftValue": "={{ String($json.query?.e_customer_id ?? '').trim() }}",
+              "rightValue": "^\\d{1,12}$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "OK?",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "type": "addConnection",
+      "source": "Webhook",
+      "target": "OK?"
+    },
+    {
+      "type": "removeConnection",
+      "source": "OK?",
+      "sourceIndex": 1,
+      "target": "Respond"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Deny",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          440,
+          100
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ error: (String($json.jwtPayload?.hub_id ?? '') === '43793456' && $json.jwtPayload?.iss === 'fairbank-sales') ? 'Bad e_customer_id' : 'Session is not valid. Sign in again.' }) }}",
+          "options": {
+            "responseCode": "={{ (String($json.jwtPayload?.hub_id ?? '') === '43793456' && $json.jwtPayload?.iss === 'fairbank-sales') ? 400 : 401 }}"
+          }
+        }
+      }
+    },
+    {
+      "type": "addConnection",
+      "source": "OK?",
+      "sourceIndex": 1,
+      "target": "Deny"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Postgres: purchases",
+      "path": "/query",
+      "value": "-- e-order-placement/customer-purchases (2026-12-09): the customer panel's Purchases tab.\n-- Read-only, warehouse only. $1 = the customer's Eclipse id.\n-- Rules (user, 2026-12-09): booked generations (open, invoiced, delivered; no Bid, no\n-- Cancel), the company's OWN orders only (ship_to_id = $1, the same rule as the sales\n-- summary), every line. GL type = e_products.gl_type (FTHE, FTPT, LPHE, LPPT, TRLR, ...).\n-- Serial = the description's first word when it holds a digit (sales_serial(), setup.sql).\n-- Equipment = FTHE, LPHE, OTHE, FTTK, TRLR (Project Harvest's split).\n-- Amounts are line ext_price (no tax, no freight header charges).\n-- $1 comes from the Webhook's query (e_customer_id), already checked as 1 to 12 digits by OK?.\nWITH o AS MATERIALIZED (\n  SELECT o.e_sorder_id, split_part(o.e_sorder_id, '.', 1) AS order_no, o.order_date, o.status\n  FROM e_sorders_v2 o\n  WHERE o.ship_to_id = $1::text  -- plain column, so e_sorders_v2_ship_to_idx is used\n    AND lower(o.status) IN ('invoice', 'payment', 'delivered', 'callwhenavailable', 'callwhencomplete',\n      'callwhenspecified', 'shipitemcomplete', 'shipwhenavailable', 'shipwhencomplete', 'shipwhenspecified',\n      'pickupnow', 'direct')\n    AND NOT EXISTS (SELECT 1 FROM e_sorders_deleted x WHERE x.e_sorder_id = o.e_sorder_id)\n),\nln AS MATERIALIZED (\n  SELECT o.e_sorder_id, o.order_no, o.order_date, o.status, l.line_id, l.product_id,\n    sales_summary_name(n.txt) AS name, sales_serial(n.txt) AS serial,\n    coalesce(NULLIF(upper(btrim(p.gl_type)), ''), '?') AS gl,\n    coalesce(NULLIF(coalesce(l.stock_qty, 0) + coalesce(l.nonstock_qty, 0), 0), l.order_qty, 0) AS qty,\n    coalesce(l.price, 0) AS price, coalesce(l.ext_price, 0) AS amount\n  FROM o\n  JOIN e_sorder_lines l ON l.e_sorder_id = o.e_sorder_id\n  LEFT JOIN e_products p ON p.product_id = l.product_id\n  CROSS JOIN LATERAL (SELECT btrim(coalesce(NULLIF(btrim(l.description), ''), p.description, '')) AS txt) n\n),\nby_gl AS (\n  SELECT gl, round(sum(amount), 2) AS amount, count(*) AS lines, count(DISTINCT order_no) AS orders\n  FROM ln GROUP BY gl\n),\nrow_json AS (\n  SELECT ln.*, json_build_object('order', order_no, 'e_sorder_id', e_sorder_id, 'date', order_date, 'status', status,\n    'line_id', line_id, 'product_id', product_id, 'name', name, 'serial', serial, 'gl', gl,\n    'qty', qty, 'price', price, 'amount', amount) AS j\n  FROM ln\n)\nSELECT json_build_object(\n  'e_customer_id', $1::text,\n  'orders', (SELECT count(DISTINCT order_no) FROM o),\n  'first_order', (SELECT min(order_date) FROM o),\n  'last_order', (SELECT max(order_date) FROM o),\n  'total', (SELECT coalesce(round(sum(amount), 2), 0) FROM ln),\n  'by_gl', coalesce((SELECT json_agg(json_build_object('gl', gl, 'amount', amount, 'lines', lines, 'orders', orders)\n    ORDER BY amount DESC) FROM by_gl), '[]'::json),\n  'equipment', coalesce((SELECT json_agg(j ORDER BY order_date DESC, price DESC, line_id) FROM (\n    SELECT * FROM row_json WHERE gl IN ('FTHE', 'LPHE', 'OTHE', 'FTTK', 'TRLR')\n    ORDER BY order_date DESC, price DESC, line_id LIMIT 500) e), '[]'::json),\n  'equipment_count', (SELECT count(*) FROM ln WHERE gl IN ('FTHE', 'LPHE', 'OTHE', 'FTTK', 'TRLR')),\n  'lines', coalesce((SELECT json_agg(j ORDER BY order_date DESC, price DESC, line_id) FROM (\n    SELECT * FROM row_json ORDER BY order_date DESC, price DESC, line_id LIMIT 1000) a), '[]'::json),\n  'line_count', (SELECT count(*) FROM ln)\n)::text AS body;  -- text, not json (2026-12-10): n8n passes one string to Respond instead of a parsed object"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Postgres: purchases",
+      "path": "/options/queryReplacement",
+      "value": "={{ [String($json.query.e_customer_id).trim()] }}"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Postgres: purchases",
+      "position": [
+        440,
+        -100
+      ]
+    },
+    {
+      "type": "addConnection",
+      "source": "Postgres: purchases",
+      "target": "Respond"
+    },
+    {
+      "type": "updateNodeParameters",
+      "nodeName": "Respond",
+      "replace": true,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.body ?? JSON.stringify({ error: 'Purchases could not be read: ' + String(($json.error && ($json.error.message || $json.error)) || 'no answer from the warehouse').slice(0, 300) }) }}",
+        "options": {
+          "responseCode": "={{ $json.body ? 200 : 502 }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json; charset=utf-8"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Respond",
+      "position": [
+        660,
+        -100
+      ]
+    }
+  ]
+}

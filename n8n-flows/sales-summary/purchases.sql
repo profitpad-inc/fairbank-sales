@@ -6,6 +6,7 @@
 -- Serial = the description's first word when it holds a digit (sales_serial(), setup.sql).
 -- Equipment = FTHE, LPHE, OTHE, FTTK, TRLR (Project Harvest's split).
 -- Amounts are line ext_price (no tax, no freight header charges).
+-- $1 comes from the Webhook's query (e_customer_id), already checked as 1 to 12 digits by OK?.
 WITH o AS MATERIALIZED (
   SELECT o.e_sorder_id, split_part(o.e_sorder_id, '.', 1) AS order_no, o.order_date, o.status
   FROM e_sorders_v2 o
@@ -51,4 +52,4 @@ SELECT json_build_object(
   'lines', coalesce((SELECT json_agg(j ORDER BY order_date DESC, price DESC, line_id) FROM (
     SELECT * FROM row_json ORDER BY order_date DESC, price DESC, line_id LIMIT 1000) a), '[]'::json),
   'line_count', (SELECT count(*) FROM ln)
-) AS body;
+)::text AS body;  -- text, not json (2026-12-10): n8n passes one string to Respond instead of a parsed object

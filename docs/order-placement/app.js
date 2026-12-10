@@ -11325,6 +11325,11 @@
       markPicked(indexRow || r);
       panel.querySelector('[data-action="close"]').focus({ preventScroll: true });
       if (!ordersBox.hidden) closeOrders();
+      // Purchases at the click (2026-12-10, on request: Project Harvest still
+      // asked for it only after the customer lookup, about half a second
+      // later): it needs only the Eclipse id, so it starts now; puLoad() in
+      // openPanel() then joins this request (cachedGetJson shares in-flight GETs).
+      if (r && r.e_customer_id) cachedGetJson(PURCHASES_API, { e_customer_id: String(r.e_customer_id) }, LOAD_TIMEOUT_MS).catch(function () {});
       syncUrl();
     };
     // The fetch for openPending() failed or found nothing.
@@ -13969,13 +13974,15 @@
       var s = p.toString();
       return path + (s ? "?" + s : "");
     }
-    // Always opens on My customers (2026-11-26, on request); the switch is
-    // not remembered.
+    // One owner dropdown like Sales Blitz's, opening on All owners
+    // (2026-12-10, on request; was a My / All switch opening on My
+    // customers). who: "" = All owners, "mine", "none" or an owner id; kept
+    // in the URL as ?owner=mine or ?owner_id=. One pick only: the customers
+    // flow takes a single owner_id.
     var st = {
       q: params.get("q") || "",
-      owner: params.get("owner") === "mine" || params.get("owner") === "all" ? params.get("owner") : "mine",
-      // One owner from the picker (an owner id, or "none"); kept in the URL.
-      ownerId: params.get("owner_id") || "", owners: [],
+      who: /^(\d{1,15}|none)$/.test(params.get("owner_id") || "") ? params.get("owner_id") : params.get("owner") === "mine" ? "mine" : "",
+      owners: [],
       sort: "modified", dir: "desc",
       rows: [], total: null, next: null, capped: false, warnings: [],
       loading: false, error: "", req: 0,
@@ -13996,8 +14003,8 @@
       ' title="Searches name, domain and phone; .12345 finds an Eclipse customer id">' +
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear search" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
-      // My customers first (2026-11-26, on request); see cuWhoHtml().
-      cuWhoHtml() +
+      // One owner dropdown, as on Sales Blitz (2026-12-10, on request); see paintWho().
+      '<select class="fop-input fcu-owner fbz-who" data-cell="owner" aria-label="Owner" title="Whose customers to list"></select>' +
       "</div>" +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
       '<div class="fcu-frame" data-cell="frame"></div>' +
@@ -14028,19 +14035,30 @@
     qBox.value = st.q;
     clearBtn.hidden = !st.q;
 
-    // My / All are both unpressed while one owner is picked.
-    function paintToggle() {
-      root.querySelectorAll("[data-owner]").forEach(function (b) {
-        b.setAttribute("aria-pressed", !st.ownerId && b.getAttribute("data-owner") === st.owner ? "true" : "false");
-      });
-      cuPaintOwners(root, st.owners, st.ownerId);
+    // Same list as Sales Blitz's owner dropdown: All owners, My customers,
+    // No owner, then every owner A to Z, the picked owner on top. Gold
+    // border once anything but All owners is picked.
+    function paintWho() {
+      var sel = root.querySelector('[data-cell="owner"]');
+      if (window.FbDropdown && FbDropdown.isOpen(sel)) return;
+      var list = (st.owners || []).filter(function (o) { return !CU_OWNER_HIDDEN.hasOwnProperty(o.id); })
+        .slice().sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" }); });
+      var w = st.who;
+      // An ?owner_id= from the URL before the list arrives still shows as picked.
+      if (w && w !== "mine" && w !== "none" && !list.some(function (o) { return o.id === w; })) list.unshift({ id: w, name: "Owner " + w });
+      list = list.filter(function (o) { return o.id === w; }).concat(list.filter(function (o) { return o.id !== w; }));
+      var html = '<option value="all">All owners</option><option value="mine">My customers</option><option value="none">No owner</option>' +
+        list.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name) + "</option>"; }).join("");
+      if (sel.getAttribute("data-html") !== html) { sel.innerHTML = html; sel.setAttribute("data-html", html); }
+      sel.value = w || "all";
+      sel.classList.toggle("fcu-owner--on", !!w);
     }
-    // Picking "Pick an owner" again goes back to the My / All choice.
     root.querySelector('[data-cell="owner"]').addEventListener("change", function (e) {
-      var v = e.target.value;
-      if (v === st.ownerId) return;
-      st.ownerId = v;
-      setUrlParam("owner_id", v || null);
+      var v = e.target.value === "all" ? "" : e.target.value;
+      if (v === st.who) return;
+      st.who = v;
+      setUrlParam("owner", v === "mine" ? "mine" : null);
+      setUrlParam("owner_id", v && v !== "mine" ? v : null);
       load(false);
     });
 
@@ -14109,7 +14127,7 @@
       var warn = root.querySelector('[data-cell="warn"]');
       warn.hidden = !st.warnings.length;
       warn.textContent = st.warnings.join(" ");
-      paintToggle();
+      paintWho();
       var html = "";
       if (st.rows.length) {
         html = cuIsPhone() ? cuCardsHtml(st.rows.map(cardItem))
@@ -14122,7 +14140,7 @@
         html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading customers…</div></div>';
       } else if (!st.rows.length) {
         html += '<div class="fcu-empty-state"><strong>' +
-          (st.q ? "No customers match “" + esc(st.q) + "”" : st.ownerId ? "No customers for this owner" : st.owner === "mine" ? "You have no customers yet" : "No customers") +
+          (st.q ? "No customers match “" + esc(st.q) + "”" : st.who === "mine" ? "You have no customers yet" : st.who === "none" ? "No customers without an owner" : st.who ? "No customers for this owner" : "No customers") +
           "</strong>" + (st.q ? '<span class="fop-muted">The search looks at name, domain and phone. Type .12345 for an Eclipse customer id.</span>' +
             '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="clear">Clear search</button>' : "") + "</div>";
       }
@@ -14145,7 +14163,7 @@
       if (!more) { st.rows = []; st.next = null; st.capped = false; st.total = null; frame.scrollTop = 0; }
       render();
       getJson(CUSTOMERS_API, {
-        q: st.q, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "",
+        q: st.q, owner: st.who === "mine" ? "mine" : "all", owner_id: st.who === "mine" ? "" : st.who, e_user_id: user.e_user_id || "",
         sort: st.sort, dir: st.dir, after: more ? st.next : "",
       }, LOAD_TIMEOUT_MS).then(function (d) {
         if (id !== st.req) return;
@@ -14195,15 +14213,7 @@
     root.addEventListener("click", function (e) {
       var t = e.target;
       var b;
-      if ((b = t.closest("[data-owner]"))) {
-        var o = b.getAttribute("data-owner");
-        if (o === st.owner && !st.ownerId) return;
-        st.owner = o;
-        st.ownerId = "";
-        setUrlParam("owner", null);
-        setUrlParam("owner_id", null);
-        load(false);
-      } else if ((b = t.closest("[data-sort]"))) {
+      if ((b = t.closest("[data-sort]"))) {
         var s = b.getAttribute("data-sort");
         // Same column: flip. New column: names and the flag A to Z, numbers
         // and dates biggest / newest first.
@@ -14307,7 +14317,7 @@
     // ?open=<E customer id> (order placement's customer search, 2026-11-26):
     // that customer's panel and its orders panel, both open. The customer is
     // fetched on its own (.<id> over all customers), so it opens even when it
-    // is not in the My customers list. The param is dropped from the URL
+    // is not in the list shown. The param is dropped from the URL
     // first, so a reload shows the plain list.
     var openId = String(params.get("open") || "").trim();
     if (/^\d+$/.test(openId)) {

@@ -3571,7 +3571,7 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
 /* Full width switch (2026-12-10, on request): buttons share the row. */
 .fpu-gls .fcu-toggle { display: flex; width: 100%; flex-wrap: wrap; }
 .fpu-gls .fcu-toggle button { flex: 1 1 0; padding: 0 8px; }
-.fpu-gls .fcu-toggle button.fpu-gl--none { opacity: .5; }
+.fpu-gls .fcu-toggle button.fpu-gl--none:not([aria-pressed="true"]) { opacity: .5; }
 /* Tiles size to their content and share one row (2026-12-10, on request: all
    four on one line at 393px); they wrap only when the row is too narrow. */
 .fpu-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
@@ -3608,7 +3608,7 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
   display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 4px;
   font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--white); background: var(--chip-bg); border: 1px solid var(--steel);
 }
-button.fpu-serial { cursor: copy; line-height: inherit; }
+button.fpu-serial { cursor: pointer; line-height: inherit; }
 button.fpu-serial:hover { background: var(--row-hover); }
 /* "Copied" keeps the chip's look, in the body font. */
 .fpu-serial--done { font-family: inherit; color: var(--muted); }

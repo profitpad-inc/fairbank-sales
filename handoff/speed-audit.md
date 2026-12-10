@@ -235,6 +235,8 @@ Before this, the full sweep paged the contacts list endpoint (the old flow's met
 | contact-link | 9N2n8dnnJvNaI9PV | 06742d8b | 2c8237a6 | lib session check |
 | contacts | 6HHrcRukUoNyMkT0 | d962f66a | 6f9ecfa1 | lib session check |
 | customer purchases | 5LB8EA4InYMEUnJE | 658f699a | c60cadce | lib session check |
+
+**customer purchases, later the same day (2026-12-10, on request):** no Code nodes at all, active `0379af0a` (rollback `658f699a`). See `handoff/flows-crm.md`. The same pattern (IF node on `jwtPayload` instead of a session Code node, the query answering text, Respond sending it as is) would help other read-only GET flows whose answers are large.
 | admin users list | o3Bs8lVlNzV65Jk6 | 4edf8359 | 8eb01850 | lib session check |
 | admin user update | Sy6ilKGU1dxjIQ6r | feb2bde9 | 2f55d14d | lib session check |
 | admin dashboard | xh5BU4ksQ85m8Ed2 | fa282c6c | 83243f93 | lib session check |
