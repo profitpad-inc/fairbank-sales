@@ -11543,8 +11543,36 @@
       }
       // Purchases (2026-12-09, on request: "only show the tab when they have
       // at least 1 order"): added once puLoad() has an answer with orders.
-      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Customer") + tab("contacts", "Contacts") + tab("emails", "Emails") +
-        (puHas(r) ? tab("purchases", "Purchases") : "") + "</div>";
+      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Customer") +
+        tab("contacts", "Contacts" + tabCountHtml("contacts", tabCount(r, "contacts"))) + tab("emails", "Emails" + tabCountHtml("emails", tabCount(r, "emails"))) +
+        (puHas(r) ? tab("purchases", "Purchases" + tabCountHtml("orders", Number(pu.data.orders) || 0)) : "") + "</div>";
+    }
+    // Counts on the Contacts and Emails tabs (2026-12-10, on request: "say the
+    // # contacts and # emails in the tabs", hidden at 360px and narrower in
+    // styles.css). Purchases shows its # orders too (same day, on request:
+    // "also show the number of orders for the purchases tab"): pu.data.orders,
+    // the Orders tile's number; the tab only appears once that answer is in. Contacts: the linked contacts list (ctLoad, pre-loaded);
+    // Emails: the whole customer's email total from the first page (mailLoad,
+    // pre-loaded after the orders), not a one-contact filter. Nothing shows
+    // until each answer is in.
+    function tabCount(r, key) {
+      if (!r || !r.hs_id) return null;
+      if (key === "contacts") return ct.last && ct.hs === String(r.hs_id) ? ct.last.list.length : null;
+      var c = mailCache[String(r.hs_id)];
+      return c ? (Number(c.total) || c.emails.length || 0) : null;
+    }
+    function tabCountHtml(key, n) {
+      return '<span class="fcu-tab-n" data-tab-n="' + key + '"' + (n == null ? " hidden" : "") + ">" + (n == null ? "" : esc(n.toLocaleString("en-US"))) + "</span>";
+    }
+    function paintTabCounts(r) {
+      if (!r || kit.selected !== r) return;
+      ["contacts", "emails"].forEach(function (key) {
+        var el = panel.querySelector('[data-tab-n="' + key + '"]');
+        if (!el) return;
+        var n = tabCount(r, key);
+        el.hidden = n == null;
+        el.textContent = n == null ? "" : n.toLocaleString("en-US");
+      });
     }
 
     // ── Sales summary (2026-12-09, on request) ──
@@ -12176,6 +12204,7 @@
         } else {
           mailCache[key] = { at: Date.now(), emails: d.emails || [], next: d.next || null, total: d.total || 0, contacts: d.contacts || 0, warnings: d.warnings || [] };
         }
+        paintTabCounts(r);
         // painted into the hidden tab too (a pre-load), ready when it opens
         if (!mailReading) mailPaintList(r);
       }).catch(function (err) {
@@ -12428,6 +12457,7 @@
       ct.ids = {};
       ct.byId = {};
       ct.last = { list: list, syncedAt: syncedAt };
+      paintTabCounts(kit.selected);
       list.forEach(function (c) { ct.ids[String(c.id)] = true; ct.byId[String(c.id)] = c; });
       if (ct.edit && !ct.byId[ct.edit.id]) ct.edit = null;
       if (!list.length) {
@@ -15656,7 +15686,7 @@
       var b = e.target.closest("[data-tip-pick]");
       if (!b || !opts.pick) return;
       var key = liveKey;
-      opts.pick(b.getAttribute("data-tip-pick"));
+      opts.pick(b.getAttribute("data-tip-pick"), key);
       var th = key && el.querySelector('[data-tip-filter="' + key + '"]');
       if (th) showTip(th); else hideTip();
     });
@@ -15668,6 +15698,16 @@
     el.addEventListener("click", function (e) { var th = opts.tap && thOf(e); if (th) showTip(th); else hideTip(); });
     if (opts.tap) document.addEventListener("click", function (e) { if (!el.contains(e.target)) hideTip(); });
   }
+  // A header tip's filter buttons: title, then [value, label] pairs; the one
+  // matching cur ("" for the first, All / Any) is lit.
+  function tipFilterHtml(title, pairs, cur) {
+    var btn = function (p) {
+      var on = p[0] === (cur || "");
+      return '<button type="button" class="frp-tip__opt' + (on ? " is-on" : "") + '" data-tip-pick="' + esc(p[0]) + '" aria-pressed="' + on + '">' + esc(p[1]) + "</button>";
+    };
+    return '<div class="frp-tip__filter" role="group" aria-label="' + esc(title) + '"><div class="frp-tip__lbl">' + esc(title) + '</div><div class="frp-tip__opts">' +
+      pairs.map(btn).join("") + "</div></div>";
+  }
   // The City tip's state buttons: All, then each state (cur stays listed
   // even when no row has it, so it can be turned off).
   function stateFilterHtml(states, cur) {
@@ -15675,12 +15715,13 @@
     if (cur && list.indexOf(cur) === -1) list.push(cur);
     if (!list.length) return "";
     list.sort(function (a, b) { return a.localeCompare(b); });
-    var btn = function (v, label) {
-      var on = v === (cur || "");
-      return '<button type="button" class="frp-tip__opt' + (on ? " is-on" : "") + '" data-tip-pick="' + esc(v) + '" aria-pressed="' + on + '">' + esc(label) + "</button>";
-    };
-    return '<div class="frp-tip__filter" role="group" aria-label="Filter by state"><div class="frp-tip__lbl">Filter by state</div><div class="frp-tip__opts">' +
-      btn("", "All") + list.map(function (v) { return btn(v, v); }).join("") + "</div></div>";
+    return tipFilterHtml("Filter by state", [["", "All"]].concat(list.map(function (v) { return [v, v]; })), cur);
+  }
+  // The # contacts tip's buttons (Project Harvest Top and All, 2026-12-10, on
+  // request: moved here from a select beside the owner picker, "like how
+  // city works"); values are the reports flow's contacts=none|some.
+  function contactsFilterHtml(cur) {
+    return tipFilterHtml("Filter by # contacts", [["", "Any"], ["none", "0"], ["some", "1+"]], cur);
   }
   // Distinct states in rows, for when the flow sends no list.
   function rowStates(rows) {
@@ -15691,9 +15732,11 @@
   // th attributes for a column's tip, plus the state filter on City; the
   // picked state shows beside the label.
   function tipAttrs(c) {
-    return (c.tip ? ' data-tip="' + esc(c.tip) + '"' : "") + (c.key === "place" ? ' data-tip-filter="state"' : "");
+    return (c.tip ? ' data-tip="' + esc(c.tip) + '"' : "") + (c.key === "place" ? ' data-tip-filter="state"' : c.kind === "contacts" ? ' data-tip-filter="contacts"' : "");
   }
   function stateTag(c, cur) { return c.key === "place" && cur ? '<span class="frp-th-tag">' + esc(cur) + "</span>" : ""; }
+  // The picked # contacts filter beside its label (0 or 1+).
+  function contactsTag(c, cur) { return c.kind === "contacts" && cur ? '<span class="frp-th-tag">' + (cur === "none" ? "0" : "1+") + "</span>" : ""; }
   function rpNum(v) { var n = Number(v); return v == null || v === "" || !isFinite(n) ? null : n; }
   // Whole dollars in the table (the reports are about thousands).
   function rpMoney(v) {
@@ -15781,10 +15824,8 @@
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
       cuWhoHtml() +
-      // Right of the owner picker (2026-12-08, on request); "Any # contacts" is
-      // the default (the user did not want "All customers" here).
-      '<select class="fop-input frp-contacts" data-cell="contacts" aria-label="Contacts">' +
-      '<option value="">Any # contacts</option><option value="none">With 0 contacts</option><option value="some">With 1+ contacts</option></select>' +
+      // The # contacts filter was a select here (2026-12-08); it moved to the
+      // # contacts header's tooltip, like City's state filter (2026-12-10).
       "</div>" +
       '<p class="frp-desc" data-cell="desc"></p>' +
       '<div class="frp-totals" data-cell="totals"></div>' +
@@ -15947,23 +15988,12 @@
         b.setAttribute("aria-pressed", !st.ownerId && b.getAttribute("data-owner") === st.owner ? "true" : "false");
       });
       cuPaintOwners(root, st.owners, st.ownerId);
-      ctSel.hidden = !hasContacts();
-      ctSel.value = st.contacts;
     }
     root.querySelector('[data-cell="owner"]').addEventListener("change", function (e) {
       var v = e.target.value;
       if (v === st.ownerId) return;
       st.ownerId = v;
       setUrlParam("owner_id", v || null);
-      load();
-    });
-    var ctSel = root.querySelector('[data-cell="contacts"]');
-    ctSel.value = st.contacts;
-    ctSel.addEventListener("change", function () {
-      var v = ctSel.value;
-      if (v === st.contacts) return;
-      st.contacts = v;
-      setUrlParam("contacts", v || null);
       load();
     });
 
@@ -16003,15 +16033,27 @@
         var on = st.sort === c.key;
         var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
         return '<th class="' + cls + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + tipAttrs(c) + ">" +
-          '<button type="button" class="fcu-sort" data-sort="' + c.key + '"' + (c.tip ? ' aria-description="' + esc(c.tip) + '"' : "") + ">" + esc(c.label) + stateTag(c, st.state) + icon + "</button></th>";
+          '<button type="button" class="fcu-sort" data-sort="' + c.key + '"' + (c.tip ? ' aria-description="' + esc(c.tip) + '"' : "") + ">" + esc(c.label) + stateTag(c, st.state) + contactsTag(c, st.contacts) + icon + "</button></th>";
       }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     }
     headerTips(frame, null, {
-      extra: function (th) { return th.getAttribute("data-tip-filter") === "state" ? stateFilterHtml(st.states || rowStates(st.rows), st.state) : ""; },
-      pick: function (v) {
-        if (v === st.state) return;
-        st.state = v;
-        setUrlParam("state", v || null);
+      extra: function (th) {
+        var f = th.getAttribute("data-tip-filter");
+        if (f === "state") return stateFilterHtml(st.states || rowStates(st.rows), st.state);
+        if (f === "contacts" && hasContacts()) return contactsFilterHtml(st.contacts);
+        return "";
+      },
+      // key: which header's filter (data-tip-filter) the button was in.
+      pick: function (v, key) {
+        if (key === "contacts") {
+          if (v === st.contacts) return;
+          st.contacts = v;
+          setUrlParam("contacts", v || null);
+        } else {
+          if (v === st.state) return;
+          st.state = v;
+          setUrlParam("state", v || null);
+        }
         load();
       },
     });
@@ -16367,6 +16409,9 @@
     { key: "name", label: "Prospect", kind: "text", tip: "Name of the prospect." },
     { key: "owner_name", label: "Owner", kind: "text", tip: "The company's HubSpot owner." },
     { key: "place", label: "City", kind: "text", tip: CITY_TIP },
+    // # contacts right of City on every tab (2026-12-10, on request), as on
+    // Harvest's Top and All Customers: a click opens the Contacts tab.
+    { key: "contacts_count", label: "# contacts", kind: "contacts", tip: "Contacts linked to this company in HubSpot (copied every 15 minutes). Click to open the company's Contacts tab." },
     { key: "emails", label: "Emails", kind: "list", tip: "Email addresses on the company in HubSpot." },
     { key: "phones", label: "Phones", kind: "list", tip: "Phone numbers on the company in HubSpot." },
     { key: "hs_created_at", label: "Create date", kind: "date", tip: "The date the company was created in HubSpot." },
@@ -16593,12 +16638,13 @@
         },
       });
     }
-    function openCustomer(r) {
+    // tab: a panel tab to open on ("contacts" from the # contacts column).
+    function openCustomer(r, tab) {
       kit.openPending(r);
       getJson(CUSTOMERS_API, { hs_id: r.hs_id, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
         if (!kit.isPending(r)) return;
         var c = (d.customers || []).filter(function (x) { return String(x.hs_id) === String(r.hs_id); })[0];
-        if (c) kit.openPanel(c);
+        if (c) { kit.openPanel(c); if (tab) kit.setTab(tab); }
         else kit.failPending(r, "This company was not found in HubSpot.");
       }).catch(function (err) {
         kit.failPending(r, (err && err.message) || "Could not load the company.");
@@ -16696,6 +16742,13 @@
       // Dates are ISO strings, so text order is date order.
       var dir = st.dir === "asc" ? 1 : -1;
       function bySort(a, b) {
+        // # contacts sorts as a number; a row without the value (an older
+        // flow) goes last.
+        if (st.sort === "contacts_count") {
+          var na = rpNum(a.contacts_count), nb = rpNum(b.contacts_count);
+          if (na == null || nb == null) return na == null ? (nb == null ? 0 : 1) : -1;
+          return (na - nb) * dir;
+        }
         var va = String(prValue(a, st.sort) || ""), vb = String(prValue(b, st.sort) || "");
         if (!va && vb) return 1;
         if (va && !vb) return -1;
@@ -16740,7 +16793,7 @@
       return "<tr>" + cols.map(function (c) {
         var on = st.sort === c.key;
         var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
-        return '<th class="' + (c.key === "name" ? "fcu-lead" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + tipAttrs(c) + ">" +
+        return '<th class="' + (c.key === "name" ? "fcu-lead" : c.kind === "contacts" ? "fop-num" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '"' + tipAttrs(c) + ">" +
           '<button type="button" class="fcu-sort" data-sort="' + c.key + '" aria-description="' + esc(c.tip) + '">' + esc(c.label) + stateTag(c, st.state) + icon + "</button></th>";
       }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     }
@@ -16754,7 +16807,13 @@
       },
     });
     function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
-    function cellHtml(r, c) {
+    // i: the row's index in the shown list (for the # contacts button).
+    function cellHtml(r, c, i) {
+      if (c.kind === "contacts") {
+        var nc = rpNum(r.contacts_count);
+        if (nc == null || !r.hs_id) return '<td class="fop-num">' + (nc == null ? '<span class="fcu-empty">--</span>' : esc(String(nc))) + "</td>";
+        return '<td class="fop-num"><button type="button" class="fcu-link frp-ct" data-contacts="' + i + '" title="Open this company\'s contacts">' + esc(nc.toLocaleString("en-US")) + "</button></td>";
+      }
       if (c.kind === "list") return '<td class="fpr-list">' + prListHtml(r[c.key]) + "</td>";
       if (c.kind === "pill") return '<td class="fpr-pill">' + prPillHtml(r, c.key) + "</td>";
       var v = prValue(r, c.key);
@@ -16772,7 +16831,7 @@
           '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" +
           '<span class="fcu-slot fcu-slot--flag">' + cuFlagPills(r.billto_shipto_flag) + "</span>" : "") +
         '<button type="button" class="fcu-name" data-open="' + i + '" title="' + esc(r.name) + '"><span class="fcu-name__t">' + esc(cuShortName(r.name) || "--") + "</span></button></div></td>" +
-        cols.slice(1).map(function (c) { return cellHtml(r, c); }).join("") +
+        cols.slice(1).map(function (c) { return cellHtml(r, c, i); }).join("") +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
     }
     function cardItem(r, i) {
@@ -17025,6 +17084,17 @@
         setUrlParam("q", null);
         if (st.state) { st.state = ""; setUrlParam("state", null); }
         if (st.ownerId) { st.ownerId = ""; setUrlParam("owner_id", null); load(); } else render();
+      } else if ((b = t.closest("[data-contacts]"))) {
+        // # contacts: the company's panel on its Contacts tab; Cmd / Ctrl /
+        // Shift click opens it on the Customers page, as on Harvest.
+        var rc = shown[Number(b.getAttribute("data-contacts"))];
+        if (!rc || !rc.hs_id) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) {
+          window.open(withActAs(opBase() + "customers/", { hs_customer_id: rc.hs_id, tab: "contacts" }), "_blank", "noopener");
+          return;
+        }
+        if (!leaveCreate()) return;
+        openCustomer(rc, "contacts");
       } else if ((b = t.closest("[data-row]"))) {
         var r = shown[Number(b.getAttribute("data-row"))];
         if (!r || !r.hs_id) return;

@@ -97,8 +97,14 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   // Emails and phones are the company's own only (2026-12-09, on request: "it
   // should just be emails on the customer, not its contacts. same for
   // phones"); the linked contacts' are no longer read.
-  'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.phone, b.all_phones, b.company_email, b.qualified_on, b.disqualified_reason, b.bill_to_id ' +
-  'FROM sel b) x) AS rows,\n' +
+  // # contacts (2026-12-10, on request: a column on every tab, right of City):
+  // contacts linked to the company in the warehouse copy (hs_contact_companies,
+  // filled every 15 minutes by `hs contacts sync`), archived contacts left out,
+  // as on Project Harvest's Top and All Customers. Counted for the sent rows only.
+  'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.phone, b.all_phones, b.company_email, b.qualified_on, b.disqualified_reason, b.bill_to_id, ' +
+  'coalesce(ct.n, 0) AS contacts_count ' +
+  'FROM sel b LEFT JOIN (SELECT cc.company_id, count(*) AS n FROM hs_contact_companies cc JOIN hs_contacts k ON k.hs_id = cc.contact_id AND NOT k.archived ' +
+  'WHERE cc.company_id IN (SELECT hs_id::text FROM sel) GROUP BY cc.company_id) ct ON ct.company_id = b.hs_id::text) x) AS rows,\n' +
   '  (SELECT count(*) FROM base) AS total,\n' +
   "  (SELECT coalesce(json_object_agg(stage_key, n), '{}'::json) FROM (SELECT stage_key, count(*) AS n FROM acc WHERE stage_key IS NOT NULL GROUP BY 1) s) AS counts,\n" +
   // Tiles (2026-12-09, on request: "Prospects created last month / this month,
@@ -134,7 +140,7 @@ return {
 };
 """
 
-SHAPE = r"""// { success, stage, rows: [...], total, counts, metrics, row_limit, owners, my_owner_id, warnings }
+SHAPE = r"""// { success, stage, rows: [...] (each with contacts_count since 2026-12-10), total, counts, metrics, row_limit, owners, my_owner_id, warnings }
 const r = $input.first().json || {};
 if (r.error) return {
   "statusCode": 502,
@@ -201,6 +207,8 @@ const rows = arr(r.rows).map((x) => {
     disqualified_reason: x.disqualified_reason || '',
     // A ship-to's bill-to Eclipse id ('' for bill-tos), for the Customer tab's grouped rows (2026-12-09).
     bill_to_id: x.bill_to_id == null ? '' : String(x.bill_to_id).trim(),
+    // Linked contacts (2026-12-10), for the # contacts column.
+    contacts_count: Number(x.contacts_count) || 0,
   };
 });
 const total = Number(r.total) || 0;

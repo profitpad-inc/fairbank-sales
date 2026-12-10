@@ -2,6 +2,10 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-10, # contacts column on Prospecting; counts on the panel's Contacts and Emails tabs** (on request). Prospecting has a sortable # contacts column right of City on every tab; a count opens the company's Contacts tab. The flow change (`n8n-flows/prospecting/build-flow.py`, regenerated `prospecting.json`) is published (`bwYkkgaPficKtkTb` version `5836ad57`, rollback `77715fce`), tested with manual runs. The customer panel (every page) shows the number of contacts, emails and orders beside the Contacts, Emails and Purchases tab names, hidden at 360px and narrower. Not checked in a browser. Details in `handoff/dashboards.md` and `handoff/pages.md`.
+
+**2026-12-10, Project Harvest # contacts filter moved into the table header** (on request: "like how city works"). The Any / 0 / 1+ buttons are now in the `# contacts` header tooltip, as City's state buttons are; the dropdown beside the owner picker is gone. Phone cards have no way to reach it now. Not checked in a browser. Details in `handoff/dashboards.md`.
+
 **2026-12-10, contact edits show right away for contacts with several phones** (user: new email saved in HubSpot but not shown). The webtool's copy of a contact with two or more phones failed to save after an edit (a SQL comment placeholder took the multi-line phone list); fixed in `e-order-placement: contact update` and published, and the warning no longer says "[object Object]". Details in `handoff/flows-crm.md`.
 
 **2026-12-10, contact edits save again; every email editable** (on request). Contact saves had failed since the morning's update (n8n refused one check in `e-order-placement: contact update`); fixed and published. The edit form now lists every email with add and remove, the first is the primary, and the flow writes `email` plus `hs_additional_emails` (published). Email edits not tested yet; nothing checked in a browser. Details in `handoff/flows-crm.md` and `handoff/pages.md`.
