@@ -2,6 +2,10 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-10, sales summary written to every company and published** (on request: "run the full purchase history"). After the backfill, run 471799 wrote `sales_summary` to all 50,337 HubSpot companies (no failed batches) and the flow `sales summary: daily` was published; from now on it sends only changed summaries at 5:30 AM Eastern. Details in `handoff/flows-crm.md`.
+
+**2026-12-10, order history back to Jan 2020 loaded** (on request). `e_sorders_v2` now has 579,142 order generations dated 2020 to 2024 (runs 470295, 470303, 470430); the parent workflow's draft has no run time limit so the long run could finish. Live order sync checked after the trigger change: 113 of 113 live orders current. Details in `handoff/flows-crm.md` and `handoff/database.md`.
+
 **2026-12-10, Orders: same owner dropdown, All owners by default** (on request). The My orders / All orders switch and "Pick an owner" are replaced by the Customers-style dropdown (All owners, My orders, No owner, owners A to Z), opening on All owners; Customers and Orders now share `cuPaintWho()`. Not checked in a browser. Details in `handoff/pages.md`.
 
 **2026-12-10, picked GL tab with no purchases looks picked** (on request). The faded style for a GL tab with no purchases (`.fpu-gl--none` in `docs/order-placement/styles.css`) no longer applies while that tab is the picked one, so it looks the same as a picked tab that has purchases. Not checked in a browser.
