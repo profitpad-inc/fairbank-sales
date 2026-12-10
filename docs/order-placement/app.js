@@ -11372,8 +11372,6 @@
         if (kit.selected !== r) return;
         // Contacts first (one fast warehouse query), then the orders.
         if (r.hs_id) ctLoad(r);
-        // Purchases (2026-12-09): one warehouse query; its tab appears when it has orders.
-        puLoad(r);
         var orders = r.e_customer_id
           ? loadCustomerData(r.e_customer_id).then(function (d) {
               var bt = d && d.bill_to && d.bill_to.e_customer_id;
@@ -13378,6 +13376,11 @@
       markPicked(r);
       if (r.hs_id && mailTab === "emails") mailShow(r);
       else if (r.hs_id && mailFresh(r)) mailPaintList(r);
+      // Purchases (2026-12-10, on request: "can't we just load that at the
+      // same time as the rest of the customer?"): one cached warehouse query,
+      // so it starts now instead of behind preload()'s 250 ms wait; its tab
+      // appears when it has orders.
+      puLoad(r);
       // Orders, then emails, in the background (2026-11-30).
       preload(r);
       loadAcctForms(r);
