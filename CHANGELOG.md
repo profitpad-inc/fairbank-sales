@@ -20,7 +20,7 @@ Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-
 
 **2026-12-10, Purchases lines: top 5 by amount whatever the sort** (user: "always show the top 5 by amount, even if its sorted by date"). The folded list holds the 5 highest amounts, shown in the chosen order; Show all lists every line. Amount, lowest first opens the whole list as if Show all were clicked, and it stays open after another sort.
 
-**2026-12-10, Purchases By GL type in a fixed order** (user: "FTHE, FTPT, LPHE, LPPT, TRLR, OTHE, OTPT, Other"), not by amount; FTTK, not named, goes after TRLR. `PU_GL_ORDER` in `app.js`.
+**2026-12-10, Purchases By GL type in a fixed order** (user: "FTHE, FTPT, LPHE, LPPT, TRLR, OTHE, OTPT, Other"), not by amount; FTTK after OTPT (user: "put FTTK after OTPT instead"). `PU_GL_ORDER` in `app.js`.
 
 **2026-12-10, Purchases hides non-revenue GLs; summary drops every }WORD{ marker.** Purchases leaves out lines whose GL is one of Executive Dash's 30 non-revenue codes (e.g. 1530 credit card surcharge); orders and dates come from the remaining lines; `customer purchases` published `1dbac72d` (rollback `a8ba90e3`). The sales summary strips every `}WORD{` marker (}IE{, }MSDS{, }DATE{); `sales summary: daily` published `069b480d` (rollback `f815263c`), run 472388 rewrote 294, none failed.
 

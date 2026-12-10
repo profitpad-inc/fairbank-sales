@@ -11591,8 +11591,8 @@
     }
     // GL codes outside the switch (non-revenue numbers, no GL) group as Other.
     // By GL type order (2026-12-10, on request: "FTHE, FTPT, LPHE, LPPT, TRLR,
-    // OTHE, OTPT, Other"). FTTK was not named: it goes after TRLR.
-    var PU_GL_ORDER = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR", "FTTK", "OTHE", "OTPT", "OTHER"];
+    // OTHE, OTPT, Other"); FTTK after OTPT (user, 2026-12-10).
+    var PU_GL_ORDER = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR", "OTHE", "OTPT", "FTTK", "OTHER"];
     function puGlRank(k) { var i = PU_GL_ORDER.indexOf(k); return i < 0 ? PU_GL_ORDER.length : i; }
     function puKey(gl) { gl = String(gl || ""); return PU_MAIN.indexOf(gl) >= 0 || PU_EXTRA.indexOf(gl) >= 0 ? gl : "OTHER"; }
     function puDate(ymd) {
