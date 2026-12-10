@@ -243,4 +243,4 @@ On request: "i want the flow that does this to also associate the contact to the
 
 **Speed fixes (2026-12-10, on request, flows published the same day; page not pushed yet):** see `handoff/speed-audit.md`, section "Build, 2026-12-10", for the changes to this area, the rollback versions and the test list.
 
-**Consolidation round (2026-12-10, on request, drafts NOT published):** contact-create / contact-update now write Eclipse after Respond, contact logic has one source (`n8n-flows/new-customer-contact/contact-lib.js`), shared helpers in `n8n-flows/lib/`. See `handoff/speed-audit.md`, section "Consolidation round".
+**Consolidation round (2026-12-10, on request, published the same day):** contact-create / contact-update now write Eclipse after Respond, contact logic has one source (`n8n-flows/new-customer-contact/contact-lib.js`), shared helpers in `n8n-flows/lib/`. See `handoff/speed-audit.md`, section "Consolidation round".

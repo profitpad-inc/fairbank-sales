@@ -3608,6 +3608,10 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
   display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 4px;
   font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--white); background: var(--chip-bg); border: 1px solid var(--steel);
 }
+button.fpu-serial { cursor: copy; line-height: inherit; }
+button.fpu-serial:hover { background: var(--row-hover); }
+/* "Copied" keeps the chip's look, in the body font. */
+.fpu-serial--done { font-family: inherit; color: var(--muted); }
 .fpu-serial--none { font-family: inherit; font-weight: 500; color: var(--muted); }
 .fpu-empty, .fpu-more { padding: 6px 0; font-size: 13px; }
 /* An empty section with no heading keeps the gap a heading would leave. */

@@ -225,7 +225,7 @@ Before this, the full sweep paged the contacts list endpoint (the old flow's met
 
 ### Consolidation round (2026-12-10, on request: "#1 and #4", shared helpers, repo cleanup)
 
-**Drafts, NOT published yet** (each workflow's versionId differs from activeVersionId; publish ships the whole draft):
+**Published 2026-12-10 on the user's "Yes, publish all"** at the exact reviewed versions below ("Draft" is now the active version; "Active (rollback)" is the version before):
 
 | Workflow | Id | Draft | Active (rollback) | What |
 |---|---|---|---|---|

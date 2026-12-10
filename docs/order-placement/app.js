@@ -11272,6 +11272,19 @@
       } else done(false);
     }
 
+    function puCopySerial(b) {
+      var text = b.getAttribute("data-copy") || "";
+      function done(ok) {
+        b.textContent = ok ? "Copied" : "Could not copy";
+        b.classList.add("fpu-serial--done");
+        clearTimeout(b._t);
+        b._t = setTimeout(function () { b.textContent = text; b.classList.remove("fpu-serial--done"); }, 1200);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else done(false);
+    }
+
     function priceClassUrl(r) {
       var p = new URLSearchParams();
       p.set("hs_customer_id", r.hs_id || "");
@@ -11574,7 +11587,8 @@
           html += '<h3 class="fpu-h">' + esc(PU_NAMES[gl] || "Equipment") + ' <span class="fop-muted">(' + esc(String(eq.length)) + ")</span></h3>";
           html += '<ul class="fpu-list">' + eq.map(function (x) {
             return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' +
-              (x.serial ? '<span class="fpu-serial">' + esc(x.serial) + "</span>" : '<span class="fpu-serial fpu-serial--none">No serial</span>') +
+              // The serial chip copies the serial on click (2026-12-10, on request).
+              (x.serial ? '<button type="button" class="fpu-serial" data-action="pu-serial" data-copy="' + esc(x.serial) + '" title="Copy serial">' + esc(x.serial) + "</button>" : '<span class="fpu-serial fpu-serial--none">No serial</span>') +
               esc(x.name || "") + '</span><span class="fpu-row__amt">' + esc(money(Number(x.amount) || 0)) + "</span></div>" +
               '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + "</div></li>";
           }).join("") + "</ul>";
@@ -13783,6 +13797,8 @@
       // Copy buttons (2026-12-02): before onEditClick, so a copy on Phones
       // or Emails does not open the editor.
       if ((b = t.closest('[data-action="copy"]'))) { cuCopy(b); return; }
+      // Purchases serial chip (2026-12-10): copies its serial, shows "Copied" for a moment.
+      if ((b = t.closest('[data-action="pu-serial"]'))) { puCopySerial(b); return; }
       // Terms / Price class popovers (2026-12-02, on request): a click
       // toggles them. Open (from hover or an earlier click) → shut; shut →
       // open. Links inside the popover work as before.
