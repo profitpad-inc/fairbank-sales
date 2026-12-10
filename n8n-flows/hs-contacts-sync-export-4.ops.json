@@ -1,0 +1,12 @@
+{
+  "workflowId": "CoD2JFx22F6Qm2bA",
+  "versionName": "Export without alternate_email",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: start export",
+      "path": "/jsonBody",
+      "value": "{\"exportType\": \"VIEW\", \"exportName\": \"hs_contacts full sweep (n8n)\", \"format\": \"CSV\", \"language\": \"EN\", \"objectType\": \"CONTACT\", \"objectProperties\": [\"hs_object_id\", \"firstname\", \"lastname\", \"jobtitle\", \"email\", \"hs_additional_emails\", \"phone\", \"mobilephone\", \"all_phones\", \"hubspot_owner_id\", \"lastmodifieddate\", \"createdate\", \"hs_object_source\", \"hs_object_source_detail_1\"], \"exportInternalValuesOptions\": [\"NAMES\", \"VALUES\"]}"
+    }
+  ]
+}

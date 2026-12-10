@@ -1,0 +1,123 @@
+{
+  "workflowId": "bT5AU8qHTdZ7aWiT",
+  "versionName": "Respond before HubSpot deal sync",
+  "operations": [
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Respond (saved)",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          12448,
+          1728
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "responseCode": "={{ $json.statusCode || 200 }}"
+          }
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "Check changelog",
+      "target": "Trigger HubSpot deal sync"
+    },
+    {
+      "type": "removeConnection",
+      "source": "Has price records?",
+      "target": "Final",
+      "sourceIndex": 1
+    },
+    {
+      "type": "removeConnection",
+      "source": "HubSpot: price change records",
+      "target": "Final"
+    },
+    {
+      "type": "removeConnection",
+      "source": "Final",
+      "target": "Respond"
+    },
+    {
+      "type": "addConnection",
+      "source": "Check changelog",
+      "target": "Final"
+    },
+    {
+      "type": "addConnection",
+      "source": "Final",
+      "target": "Respond (saved)"
+    },
+    {
+      "type": "addConnection",
+      "source": "Respond (saved)",
+      "target": "Trigger HubSpot deal sync"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Final",
+      "path": "/jsCode",
+      "value": "// Answers the page right after the Eclipse writes and the change log comments\n// (2026-12-10, on request): Respond (saved) runs next, then the HubSpot deal\n// sync, 'Deal Updated → Update Quote' and the price change records in the\n// same execution, so the rep no longer waits for them. hs_deal_id,\n// hubspot_sync and price_records are no longer in the answer; a failure\n// there shows only in this execution.\nconst res = $('Resolve').first().json;\nconst id = res.openId;\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  // The generation to show next: the one that was open, or where its lines\n  // went when it was cancelled.\n  e_sorder_id: id,\n  order_id: id.split('.')[0],\n  e_sorder_ids: res.syncIds,\n  changes: res.changes,\n} } }];\n"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Final",
+      "position": [
+        12208,
+        1728
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Trigger HubSpot deal sync",
+      "position": [
+        12688,
+        1728
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "set",
+      "position": [
+        12928,
+        1520
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Call 'Deal Updated → Update Quote'",
+      "position": [
+        13168,
+        1520
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Price records",
+      "position": [
+        12928,
+        1936
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Has price records?",
+      "position": [
+        13168,
+        1936
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "HubSpot: price change records",
+      "position": [
+        13408,
+        1936
+      ]
+    }
+  ]
+}

@@ -238,7 +238,7 @@
         "url": "https://n8n.fairbankequipment.com/webhook/update-hs-deal",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ e_sorder_ids: $json.e_sorder_ids }) }}",
+        "jsonBody": "={{ JSON.stringify({ e_sorder_ids: $('Check changelog').first().json.e_sorder_ids }) }}",
         "options": {}
       },
       "id": "cb7a0907-f08f-5aba-925b-09149982fff8",
@@ -246,7 +246,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4560,
+        5040,
         0
       ],
       "onError": "continueRegularOutput",
@@ -255,14 +255,14 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const c = $('Check status').first().json;\nlet r = $('Trigger HubSpot deal sync').first().json || {};\n// A non-JSON content type lands the body in `data` as text; parse it.\nif (!r.orders && typeof r.data === 'string') { try { r = JSON.parse(r.data); } catch (e) {} }\n// update-hs-deal answers { message, source, orders: [{ <hs_deal_id>: <e_sorder_id> }] }.\nconst pairs = [];\nfor (const o of (Array.isArray(r.orders) ? r.orders : [])) {\n  for (const [dealId, soId] of Object.entries(o || {})) pairs.push([String(dealId), String(soId)]);\n}\nconst base = (id) => String(id || '').split('.')[0].toUpperCase();\nconst hit = pairs.find((p) => p[1] === c.eSorderId) || pairs.find((p) => base(p[1]) === base(c.eSorderId)) || (pairs.length === 1 ? pairs[0] : null);\n// update-hs-deal's error is an object when the HTTP node fails (n8n's\n// { message, status, ... }); String() of it gave \"[object Object]\".\n// The inner message of a '500 - \"{...\\\"message\\\":\\\"...\\\"}\"' answer when there is one.\nconst syncErr = (e) => {\n  const m = String(e && typeof e === 'object' ? (e.message || JSON.stringify(e)) : e);\n  const inner = m.replace(/\\\\\"/g, '\"').match(/\"message\":\"([^\"]+)\"/);\n  const status = e && typeof e === 'object' && e.status ? 'update-hs-deal answered ' + e.status + ': ' : '';\n  return (status + (inner ? inner[1] : m)).substring(0, 300);\n};\nconst hubspotSync = r.error ? { ok: false, error: syncErr(r.error) } : { ok: true, orders: r.orders || null };\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  status: c.status,\n  changes: c.changes,\n  hs_deal_id: hit ? hit[0] : '',\n  hubspot_sync: hubspotSync,\n} } }];\n"
+        "jsCode": "// Answers the page right after the Eclipse writes and the change log comment\n// (2026-12-10, on request): Respond (saved) runs next, then the HubSpot deal\n// sync in the same execution, so the rep no longer waits 4 to 5 s for\n// update-hs-deal. hs_deal_id and hubspot_sync are no longer in the answer; a\n// failed sync shows only in this execution.\nconst c = $('Check status').first().json;\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  status: c.status,\n  changes: c.changes,\n} } }];\n"
       },
       "id": "7f2bfb0c-f022-50a9-b244-6292dfd07826",
       "name": "Final",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        4800,
+        4560,
         0
       ]
     },
@@ -554,6 +554,23 @@
         4080,
         0
       ]
+    },
+    {
+      "name": "Respond (saved)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4800,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "0172c961-4357-4d3b-b922-9143e9d369d5"
     }
   ],
   "connections": {
@@ -837,17 +854,6 @@
       "main": [
         [
           {
-            "node": "Trigger HubSpot deal sync",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Trigger HubSpot deal sync": {
-      "main": [
-        [
-          {
             "node": "Final",
             "type": "main",
             "index": 0
@@ -859,7 +865,18 @@
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Respond (saved)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond (saved)": {
+      "main": [
+        [
+          {
+            "node": "Trigger HubSpot deal sync",
             "type": "main",
             "index": 0
           }

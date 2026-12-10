@@ -1,0 +1,178 @@
+{
+  "workflowId": "MemHa2wVF86sV1W3",
+  "versionName": "Skip unneeded HubSpot reads, one token check",
+  "versionDescription": "Speed audit #3 and #10 (2026-12-10, on request): HubSpot: current phones only on phone edits; HubSpot: read contact only for email edits or phone edits without a current phones read, else Build row uses the hs_contacts row; Read token, Has token? and Verify session replaced by the Webhook's jwtPayload in Check.",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "Read token"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Has token?"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Verify session"
+    },
+    {
+      "type": "addConnection",
+      "source": "Webhook",
+      "target": "Check"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Check",
+      "path": "/jsCode",
+      "value": "// Contact update (2026-12-08): POST { contact_id, fields: { firstname?, lastname?, title?, email?, phone?, phones? } }.\n// Only the fields sent change; an empty string clears that property.\n// One session check (2026-12-10, on request: speed audit #10): the Webhook\n// node's JWT auth has already checked the token's signature and expiry with\n// the session secret, so this only reads its claims from jwtPayload (the\n// pattern new-prospect uses). Read token, Has token? and Verify session are gone.\n// Admin or exec in the token's roles claim (the 'roles' row of\n// fairbank_sales_settings, added by session refresh) may edit\n// any contact; everyone else only contacts they own (Postgres: allowed decides).\nconst HUB_ID = '43793456';\nconst item = $input.first().json || {};\nconst deny = (status, msg) => ({ \"ok\": false, \"statusCode\": status, \"body\": { \"error\": msg } });\nconst c = item.jwtPayload || {};\nif (String(c.hub_id || '') !== HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nconst me = String(c.e_user_id || '').trim().toUpperCase();\nconst roles = Array.isArray(c.roles) ? c.roles : [];\nconst everyone = roles.includes('admin') || roles.includes('exec');\nlet b = item.body || {};\nif (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { b = {}; } }\nconst clean = (x, max) => String(x == null ? '' : x).replace(/[\\u0000-\\u001f]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, max);\nconst contact = clean(b.contact_id, 30);\nif (!/^\\d{1,20}$/.test(contact)) return deny(400, 'Bad contact_id');\nconst inF = (b.fields && typeof b.fields === 'object') ? b.fields : {};\n// Phones (2026-12-09, on request: labels in the contact forms): phones is\n// [{ number, label }], primary first (max 10, labels cleaned as all_phones\n// needs: no ( ) ; or line breaks, 40 characters). An older page sends phone only.\nconst cleanLabel = (x) => String(x == null ? '' : x).replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\nconst readPhones = (arr) => {\n  const out = [];\n  const seen = {};\n  for (const p of (Array.isArray(arr) ? arr : []).slice(0, 10)) {\n    const number = clean(p && p.number, 40);\n    const key = number.replace(/\\D/g, '');\n    if (!number || seen[key]) continue;\n    seen[key] = 1;\n    out.push({ number, label: cleanLabel(p && p.label) });\n  }\n  return out;\n};\nconst MAX = { firstname: 100, lastname: 100, title: 150, email: 200, phone: 40 };\nconst f = {};\nfor (const k of Object.keys(MAX)) {\n  if (Object.prototype.hasOwnProperty.call(inF, k)) f[k] = clean(inF[k], MAX[k]);\n}\nif (f.email != null) f.email = f.email.toLowerCase();\n// The whole phone list replaces all_phones; phone follows its first number.\nif (Array.isArray(inF.phones)) { f.phones = readPhones(inF.phones); f.phone = f.phones.length ? f.phones[0].number : ''; }\nif (!Object.keys(f).length) return deny(400, 'Nothing to change.');\nif (f.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(f.email)) return deny(400, 'That email does not look right.');\nif (f.phone && f.phone.replace(/\\D/g, '').length < 7) return deny(400, 'That phone does not look right.');\nif (f.phones && f.phones.some((p) => p.number.replace(/\\D/g, '').length < 7)) return deny(400, 'That phone does not look right.');\nif (!everyone && !me) return deny(403, 'Your session has no Eclipse user id.');\nreturn { \"ok\": true, \"contact\": contact, \"fields\": f, \"params\": [contact, me, everyone ? '1' : '0', f.email || ''] };\n"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Check",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "OK?",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Postgres: allowed",
+      "path": "/query",
+      "value": "-- e-order-placement/contact-update: may this user change this contact, what is\n-- its current name, and is the new email already on another contact?\n-- $1 contact id, $2 the token's Eclipse user id, $3 '1' = admin or exec, $4 new email ('' = none).\n-- Owners rule (same as contact link): the owners of the contact's customers,\n-- or the contact's own owner when it has no customers.\n-- 2026-12-10 (on request: speed audit #3): also the row's title, emails, phones and\n-- all_phones, so Build row can rewrite it without reading the contact back from HubSpot.\nWITH p AS (SELECT $1::text AS contact, upper(btrim(coalesce($2::text, ''))) AS e_user_id, $3::text = '1' AS everyone, lower(btrim(coalesce($4::text, ''))) AS email),\nme AS (\n  SELECT o.id FROM hs_users u JOIN hs_owners o ON o.user_id = u.hs_internal_user_id, p\n  WHERE upper(btrim(u.e_user_id)) = p.e_user_id LIMIT 1\n),\nk AS (SELECT k.hs_id, k.owner_id, k.firstname, k.lastname, k.title, k.emails, k.phones, k.all_phones FROM hs_contacts k, p WHERE k.hs_id = p.contact AND NOT k.archived),\ncust_owners AS (\n  SELECT c.owner_id FROM hs_contact_companies cc, p, hs_customers c\n  WHERE cc.contact_id = p.contact AND c.hs_id = cc.company_id AND NOT coalesce(c.archived, false)\n),\ndup AS (\n  SELECT k2.hs_id, NULLIF(btrim(concat_ws(' ', k2.firstname, k2.lastname)), '') AS name\n  FROM hs_contacts k2, p WHERE p.email <> '' AND NOT k2.archived AND k2.hs_id <> p.contact AND p.email = ANY (k2.emails) LIMIT 1\n)\nSELECT json_build_object(\n  'contact_found', EXISTS (SELECT 1 FROM k),\n  'firstname', (SELECT firstname FROM k),\n  'lastname', (SELECT lastname FROM k),\n  'title', (SELECT title FROM k),\n  'emails', (SELECT to_json(emails) FROM k),\n  'phones', (SELECT to_json(phones) FROM k),\n  'all_phones', (SELECT all_phones FROM k),\n  'allowed', (SELECT everyone FROM p) OR coalesce((SELECT id::text FROM me) = ANY (\n    CASE WHEN EXISTS (SELECT 1 FROM cust_owners)\n      THEN ARRAY(SELECT owner_id::text FROM cust_owners WHERE owner_id IS NOT NULL)\n      ELSE ARRAY(SELECT owner_id::text FROM k WHERE owner_id IS NOT NULL) END), false),\n  'existing', (SELECT json_build_object('id', hs_id, 'name', name) FROM dup)\n) AS r;\n"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Phone edit?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2,
+        "position": [
+          1870,
+          -420
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose"
+            },
+            "conditions": [
+              {
+                "id": "d4b2e1f0-0000-4000-8000-000000000005",
+                "leftValue": "={{ Object.prototype.hasOwnProperty.call($json.props || {}, 'phone') }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "Allowed?",
+      "target": "HubSpot: current phones"
+    },
+    {
+      "type": "addConnection",
+      "source": "Allowed?",
+      "target": "Phone edit?"
+    },
+    {
+      "type": "addConnection",
+      "source": "Phone edit?",
+      "target": "HubSpot: current phones",
+      "sourceIndex": 0
+    },
+    {
+      "type": "addConnection",
+      "source": "Phone edit?",
+      "target": "HubSpot: update contact",
+      "sourceIndex": 1
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot OK?",
+      "path": "/jsCode",
+      "value": "// The HubSpot node continues on error. A duplicate email the warehouse copy\n// did not know about yet comes back as a conflict with \"Existing ID: N\".\nconst j = $input.first().json || {};\nconst d = $('Decide').first().json;\nconst errText = j.error ? String(j.error.message || j.error.description || JSON.stringify(j.error)) : '';\nif (errText || !j.id) {\n  const all = errText + ' ' + String(j.message || '');\n  const ex = /Existing ID:\\s*(\\d+)/i.exec(all);\n  if (ex) return { \"ok\": false, \"statusCode\": 409, \"body\": { \"error\": \"Another contact already has this email.\", \"existing_id\": ex[1], \"existing_name\": \"\" } };\n  return { \"ok\": false, \"statusCode\": 502, \"body\": { \"error\": \"HubSpot: \" + (all.trim() || 'the contact was not changed').slice(0, 300) } };\n}\n// Warehouse row source (2026-12-10, on request: speed audit #3). read is\n// true only when Build row needs HubSpot's copy of the contact:\n// - an email edit: how HubSpot files the old primary (and a new primary\n//   that was one of the contact's additional emails) in\n//   hs_additional_emails is not something this flow can work out, so the\n//   emails come back from HubSpot as before;\n// - a phone edit whose current phones read failed, or that did not write\n//   all_phones: mobilephone and all_phones are not known here.\n// Otherwise Build row uses the hs_contacts row Postgres: allowed read plus\n// sent (the properties just written) and cur (phone, mobilephone,\n// all_phones before the edit, from HubSpot: current phones).\nconst has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);\nlet sent = d.props || {};\nif ($('Phones').isExecuted) sent = ($('Phones').first().json || {}).props || sent;\nlet cur = null;\nif ($('HubSpot: current phones').isExecuted) {\n  const r = $('HubSpot: current phones').first().json || {};\n  if (!r.error && r.id) cur = r.properties || {};\n}\nconst read = has(sent, 'email') || (has(sent, 'phone') && (!cur || !has(sent, 'all_phones')));\nreturn { \"ok\": true, \"contact\": d.contact, \"read\": read, \"sent\": sent, \"cur\": cur };\n"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Read HubSpot?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2,
+        "position": [
+          2530,
+          -300
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose"
+            },
+            "conditions": [
+              {
+                "id": "d4b2e1f0-0000-4000-8000-000000000006",
+                "leftValue": "={{ $json.read }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "Saved in HubSpot?",
+      "target": "HubSpot: read contact"
+    },
+    {
+      "type": "addConnection",
+      "source": "Saved in HubSpot?",
+      "target": "Read HubSpot?"
+    },
+    {
+      "type": "addConnection",
+      "source": "Read HubSpot?",
+      "target": "HubSpot: read contact",
+      "sourceIndex": 0
+    },
+    {
+      "type": "addConnection",
+      "source": "Read HubSpot?",
+      "target": "Build row",
+      "sourceIndex": 1
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Build row",
+      "path": "/jsCode",
+      "value": "// The warehouse row, built the way hs contacts sync builds it: emails = email,\n// hs_additional_emails, alternate_email (lower case, no repeats); phones = phone,\n// mobilephone (no repeats by digits); search = names, title, emails, phones, digits.\n// Two sources (2026-12-10, on request: speed audit #3): HubSpot: read contact\n// when HubSpot OK? set read (email edits, phone edits without a current\n// phones read), else the hs_contacts row from Postgres: allowed plus the\n// properties just written, so a name, title or phone edit costs no HubSpot read.\nconst ok = $('HubSpot OK?').first().json;\nconst id = ok.contact;\nconst t = (x) => String(x == null ? '' : x).trim();\nconst has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);\nlet firstname, lastname, title, owner, allPhones, phone, mobile;\nlet emails = [];\nlet phones = null;\nif (ok.read) {\n  const j = $input.first().json || {};\n  const p = j.properties || {};\n  if (j.error || !j.id) return { \"ok\": false, \"id\": id, \"why\": String((j.error && (j.error.message || j.error)) || 'no answer from HubSpot').slice(0, 200),\n    \"params\": ['0', '', '', '', '[]', '[]', '', '', ''] };\n  const addE = (x) => { const e = t(x).toLowerCase(); if (e && !emails.includes(e)) emails.push(e); };\n  addE(p.email);\n  t(p.hs_additional_emails).split(';').forEach(addE);\n  addE(p.alternate_email);\n  firstname = t(p.firstname); lastname = t(p.lastname); title = t(p.jobtitle);\n  owner = t(p.hubspot_owner_id);\n  allPhones = t(p.all_phones); phone = p.phone; mobile = p.mobilephone;\n} else {\n  const r = ($('Postgres: allowed').first().json || {}).r || {};\n  const s = ok.sent || {};\n  firstname = t(has(s, 'firstname') ? s.firstname : r.firstname);\n  lastname = t(has(s, 'lastname') ? s.lastname : r.lastname);\n  title = t(has(s, 'jobtitle') ? s.jobtitle : r.title);\n  // Email edits always read HubSpot, so the row's emails are still right.\n  emails = Array.isArray(r.emails) ? r.emails.map(t).filter(Boolean) : [];\n  // An empty owner keeps the row's owner (Postgres: save coalesces it).\n  owner = '';\n  if (has(s, 'phone')) {\n    const cur = ok.cur || {};\n    allPhones = t(s.all_phones); phone = s.phone;\n    mobile = has(s, 'mobilephone') ? s.mobilephone : cur.mobilephone;\n  } else {\n    allPhones = t(r.all_phones);\n    phones = Array.isArray(r.phones) ? r.phones.map(t).filter(Boolean) : [];\n  }\n}\nif (!phones) {\n  phones = [];\n  const seen = new Set();\n  // all_phones' numbers first, then phone and mobilephone (as hs contacts sync, 2026-12-09).\n  const allNums = allPhones.split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^(.*?)\\s*\\(([^()]*)\\)\\s*$/); return m ? m[1].trim() : l; });\n  const pkey = (v) => { const m = String(v).match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i); const dd = (m ? m[1] : String(v)).replace(/\\D/g, ''); return (dd.length === 11 && dd[0] === '1' ? dd.slice(1) : dd) + (m ? 'x' + m[2] : ''); };\n  [...allNums, phone, mobile].forEach((x) => { const v = t(x); const dg = pkey(v); if (v && !seen.has(dg || v)) { seen.add(dg || v); phones.push(v); } });\n}\nconst search = [firstname, lastname, title, ...emails, ...phones].filter(Boolean).join(' ').toLowerCase() +\n  ' ' + phones.map((x) => x.replace(/\\D/g, '')).join(' ');\nreturn { \"ok\": true, \"id\": id, \"params\": [id, firstname, lastname, title, JSON.stringify(emails), JSON.stringify(phones), owner, search, allPhones] };\n"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "workflowId": "bT5AU8qHTdZ7aWiT",
+  "versionName": "set continues on error so price records still run",
+  "operations": [
+    {
+      "type": "setNodeSettings",
+      "nodeName": "set",
+      "settings": {
+        "onError": "continueRegularOutput"
+      }
+    }
+  ]
+}

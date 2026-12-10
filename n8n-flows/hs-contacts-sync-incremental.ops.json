@@ -1,0 +1,401 @@
+{
+  "workflowId": "CoD2JFx22F6Qm2bA",
+  "versionName": "Incremental every 15 min, nightly full sweep",
+  "versionDescription": "2026-12-10, on request (speed audit B1): every 15 min reads only contacts changed since the saved watermark (CRM search), never archives; Nightly 2 AM America/Chicago full sweep (list, cap 2,000 pages) archives only when complete. Company links from a v4 batch read.",
+  "operations": [
+    {
+      "type": "setWorkflowSettings",
+      "settings": {
+        "timezone": "America/Chicago"
+      }
+    },
+    {
+      "type": "setWorkflowMetadata",
+      "description": "Copies HubSpot contacts (names, title, emails, phones, owner, company links, linked email count) into hs_contacts / hs_contact_companies. Every 15 min: changed contacts only. Nightly 2 AM: full sweep and archive marking."
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Nightly 2 AM",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          180
+        ],
+        "notes": "2026-12-10 (on request): full sweep, workflow timezone America/Chicago.",
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "days",
+                "daysInterval": 1,
+                "triggerAtHour": 2,
+                "triggerAtMinute": 0
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "start full sweep",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.6,
+        "position": [
+          460,
+          0
+        ],
+        "credentials": {
+          "postgres": {
+            "id": "wiJjdZBJJ71KnbxL",
+            "name": "fairbank warehouse"
+          }
+        },
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "-- Full sweep start (2026-12-10, on request: nightly full sweep). Contacts not\n-- seen since this moment are marked archived at the end, but only if the\n-- sweep read every page.\nSELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS run_started_at, 'full' AS mode;\n",
+          "options": {}
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "read watermark",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.6,
+        "position": [
+          240,
+          400
+        ],
+        "credentials": {
+          "postgres": {
+            "id": "wiJjdZBJJ71KnbxL",
+            "name": "fairbank warehouse"
+          }
+        },
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "-- Incremental watermark (2026-12-10, on request: speed audit B1, incremental\n-- sync). The since saved in fairbank_sales_settings row hs_contacts_sync by\n-- the last good run; with no saved since, the newest hs_modified_at minus 5\n-- minutes; with an empty table, the epoch (the search then reads 10,000\n-- contacts per run until it catches up).\nWITH saved AS (\n  SELECT NULLIF(data->>'since', '')::timestamptz AS since\n  FROM fairbank_sales_settings WHERE setting_id = 'hs_contacts_sync'\n),\nnewest AS (SELECT max(hs_modified_at) AS m FROM hs_contacts),\npick AS (\n  SELECT\n    coalesce((SELECT since FROM saved), (SELECT m FROM newest) - interval '5 minutes', 'epoch'::timestamptz) AS since,\n    CASE WHEN (SELECT since FROM saved) IS NOT NULL THEN 'saved'\n      WHEN (SELECT m FROM newest) IS NOT NULL THEN 'newest hs_modified_at'\n      ELSE 'epoch' END AS since_source\n)\nSELECT\n  to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS run_started_at,\n  'incremental' AS mode,\n  to_char(since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS since,\n  floor(extract(epoch FROM since) * 1000)::bigint::text AS since_ms,\n  since_source\nFROM pick;\n",
+          "options": {}
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "HubSpot: changed contacts",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          480,
+          400
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "sVf2mkwjVlflhBbV",
+            "name": "Fairbank Webtool"
+          }
+        },
+        "notes": "2026-12-10 (on request): CRM search, lastmodifieddate >= watermark, oldest first, 200 per page, at most 50 pages (the search's 10,000 result window).",
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "hubspotApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'lastmodifieddate', operator: 'GTE', value: String($json.since_ms) }] }], sorts: [{ propertyName: 'lastmodifieddate', direction: 'ASCENDING' }], properties: ['firstname', 'lastname', 'jobtitle', 'email', 'hs_additional_emails', 'alternate_email', 'phone', 'mobilephone', 'all_phones', 'hubspot_owner_id', 'lastmodifieddate', 'createdate', 'hs_object_source', 'hs_object_source_detail_1'], limit: 200 }) }}",
+          "options": {
+            "pagination": {
+              "pagination": {
+                "paginationMode": "updateAParameterInEachRequest",
+                "parameters": {
+                  "parameters": [
+                    {
+                      "type": "body",
+                      "name": "after",
+                      "value": "={{ $response.body.paging && $response.body.paging.next ? $response.body.paging.next.after : \"\" }}"
+                    }
+                  ]
+                },
+                "paginationCompleteWhen": "other",
+                "completeExpression": "={{ !($response.body.paging && $response.body.paging.next && $response.body.paging.next.after) }}",
+                "limitPagesFetched": true,
+                "maxRequests": 50,
+                "requestInterval": 300
+              }
+            },
+            "timeout": 60000
+          }
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "HubSpot: changed contacts",
+      "settings": {
+        "executeOnce": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 5000
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "any rows?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          920,
+          180
+        ],
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "7d1f3a52-hs-rows",
+                "leftValue": "={{ $json.rows }}",
+                "rightValue": 0,
+                "operator": {
+                  "type": "number",
+                  "operation": "gt"
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "HubSpot: contact companies",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1520,
+          320
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "sVf2mkwjVlflhBbV",
+            "name": "Fairbank Webtool"
+          }
+        },
+        "notes": "2026-12-10 (on request): contact -> company links, v4 batch read, the same 500 id batches as the email read.",
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.hubapi.com/crm/v4/associations/contacts/companies/batch/read",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "hubspotApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ inputs: $('id batches').all()[$itemIndex].json.inputs }) }}",
+          "options": {
+            "batching": {
+              "batch": {
+                "batchSize": 4,
+                "batchInterval": 1100
+              }
+            },
+            "timeout": 60000
+          }
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "HubSpot: contact companies",
+      "settings": {
+        "onError": "continueRegularOutput",
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 3000
+      }
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: contacts",
+      "path": "/options/pagination/pagination/maxRequests",
+      "value": 2000
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "to pages",
+      "path": "/jsCode",
+      "value": "// HubSpot contact pages -> pages of 1,000 rows for hs_contacts_upsert().\n// Two sources (2026-12-10, on request: speed audit B1, incremental sync):\n// - full sweep (Nightly 2 AM, Run setup and load): the contacts list pages,\n//   with each contact's company and email ids inline;\n// - incremental (Every 15 min): CRM search pages (they carry total), only\n//   contacts changed since the saved watermark, no associations inline.\n// Company ids and email counts are read again with v4 batch reads in the\n// next nodes for both sources.\n// email_count = the contact's HubSpot email records (the same set the customer\n// panel's Emails tab reads for a contact).\n// Phones (2026-12-09, on request: contacts got the customers' all_phones):\n// all_phones is copied as is (one per line, \"<number> (<label>)\"); phones[]\n// is its numbers, then phone and mobilephone, without repeats (same number\n// with or without +1 / the same extension counts once).\nconst clean = (s) => (s == null ? '' : String(s)).trim();\nconst pagesIn = $input.all().map((it) => it.json || {});\nconst incremental = pagesIn.some((j) => typeof j.total === 'number');\nconst start = incremental ? $('read watermark').first().json : $('start full sweep').first().json;\nconst lastPage = pagesIn[pagesIn.length - 1] || {};\n// More pages left: the search hit its 10,000 result window, or the sweep hit\n// its page cap. A capped sweep never marks anything archived.\nconst capped = !!(lastPage.paging && lastPage.paging.next && lastPage.paging.next.after);\nconst recs = [];\nfor (const j of pagesIn) {\n  if (Array.isArray(j.results)) recs.push(...j.results);\n  else if (j.id && j.properties) recs.push(j);\n}\nconst byId = new Map();\nfor (const c of recs) if (c && c.id) byId.set(String(c.id), c);\nconst assocIds = (a) => [...new Set(((a || {}).results || []).map((x) => String(x.id)).filter((x) => /^\\d+$/.test(x)))];\nconst allPhoneNumbers = (t) => clean(t).split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean)\n  .map((l) => { const m = l.match(/^(.*?)\\s*\\(([^()]*)\\)\\s*$/); return m ? m[1].trim() : l; });\nconst phoneKey = (v) => {\n  const m = String(v).match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  const d = (m ? m[1] : String(v)).replace(/\\D/g, '');\n  return (d.length === 11 && d[0] === '1' ? d.slice(1) : d) + (m ? 'x' + m[2] : '');\n};\nlet paged = 0;\nconst pagedIds = [];\nconst rows = [];\nlet lastModifiedMs = 0;\nfor (const c of byId.values()) {\n  const p = c.properties || {};\n  const as = c.associations || {};\n  const emails = [];\n  const rawEmails = [p.email, ...clean(p.hs_additional_emails).split(/[;,\\s]+/), ...clean(p.alternate_email).split(/[;,\\s]+/)];\n  for (const e of rawEmails) {\n    const v = clean(e).toLowerCase();\n    if (v.includes('@') && !emails.includes(v)) emails.push(v);\n  }\n  const phones = [];\n  const seenDigits = new Set();\n  for (const ph of [...allPhoneNumbers(p.all_phones), p.phone, p.mobilephone]) {\n    const v = clean(ph);\n    const d = phoneKey(v);\n    if (!v || !d || seenDigits.has(d)) continue;\n    seenDigits.add(d);\n    phones.push(v);\n  }\n  const companyIds = assocIds(as.companies);\n  const emailIds = assocIds(as.emails);\n  if ((as.companies && as.companies.paging) || (as.emails && as.emails.paging)) {\n    paged++;\n    if (pagedIds.length < 500) pagedIds.push(String(c.id));\n  }\n  const modMs = Date.parse(clean(p.lastmodifieddate));\n  if (modMs > lastModifiedMs) lastModifiedMs = modMs;\n  const search = [p.firstname, p.lastname, p.jobtitle, ...emails, ...phones].map(clean).filter(Boolean).join(' ').toLowerCase() +\n    ' ' + phones.map((x) => x.replace(/\\D/g, '')).join(' ');\n  rows.push({\n    id: String(c.id),\n    firstname: clean(p.firstname),\n    lastname: clean(p.lastname),\n    title: clean(p.jobtitle),\n    emails,\n    phones,\n    all_phones: clean(p.all_phones),\n    owner_id: clean(p.hubspot_owner_id),\n    modified: clean(p.lastmodifieddate),\n    // 2026-12-08: when and how HubSpot got the contact (admin dashboard).\n    created: clean(p.createdate),\n    source: clean(p.hs_object_source),\n    source_detail_1: clean(p.hs_object_source_detail_1),\n    email_count: emailIds.length,\n    company_ids: companyIds,\n    search,\n  });\n}\n// Next incremental watermark (2026-12-10, on request): the run start minus 5\n// minutes, or, when the search window was full (10,000 results), the last\n// lastmodifieddate read, so the next run carries on from there. If that\n// would not move forward (10,000 contacts with one timestamp), it moves 1 ms\n// and the nightly sweep picks up anything skipped.\nlet nextSince = '';\nlet stuck = false;\nif (incremental) {\n  const startMs = Date.parse(start.run_started_at);\n  const sinceMs = Number(start.since_ms) || 0;\n  let n = capped ? lastModifiedMs : startMs - 5 * 60 * 1000;\n  if (capped && !(n > sinceMs)) { n = sinceMs + 1; stuck = true; }\n  nextSince = new Date(n).toISOString();\n}\nconst runId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);\nconst meta = {\n  \"run_id\": runId,\n  \"mode\": incremental ? 'incremental' : 'full',\n  \"run_started_at\": new Date(Date.parse(start.run_started_at)).toISOString(),\n  \"since\": incremental ? clean(start.since) : '',\n  \"since_source\": incremental ? clean(start.since_source) : '',\n  \"next_since\": nextSince,\n  \"capped\": capped,\n  \"stuck\": stuck,\n  \"hubspot_pages\": pagesIn.length,\n  \"hubspot_total\": incremental ? Math.max(...pagesIn.map((j) => Number(j.total) || 0)) : null,\n};\n// No contacts (an incremental run with no changes): one item with rows 0, so\n// \"any rows?\" sends the run straight to the finish node, which still saves\n// the watermark.\nif (!rows.length) return [{ ...meta, \"page\": 0, \"pages\": 0, \"rows\": 0, \"total\": 0, \"assoc_paged\": 0, \"assoc_paged_ids\": [], \"results\": [] }];\nconst pages = [];\nfor (let i = 0; i < rows.length; i += 1000) pages.push(rows.slice(i, i + 1000));\nreturn pages.map((pg, n) => ({\n  ...meta,\n  \"page\": n + 1,\n  \"pages\": pages.length,\n  \"rows\": pg.length,\n  \"total\": rows.length,\n  \"assoc_paged\": paged,\n  \"assoc_paged_ids\": pagedIds,\n  \"results\": pg,\n}));\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "patch pages",
+      "path": "/jsCode",
+      "value": "// Each contact's HubSpot email count and company links from the v4 batch\n// reads, then the pages again for the upsert. Contacts HubSpot reports with\n// no associations are left out of results (an error per id), so they count 0\n// / have no companies. Over 500 links, HubSpot pages the list: the first\n// page's are used, and the contact is listed in email_capped / company_capped.\n// Companies (2026-12-10, on request: incremental sync): the search pages have\n// no inline associations, so company links now come from the v4 batch read\n// for both sources. A failed batch: the full sweep keeps the inline ids and\n// count; an incremental run stops with an error, so its watermark is not\n// saved and the next run reads the same contacts again.\nconst readBatches = (items) => {\n  const map = {};\n  const capped = [];\n  let failed = 0;\n  const failedIdx = new Set();\n  items.forEach((it, i) => {\n    const j = it.json || {};\n    if (j.error || !Array.isArray(j.results)) { failed++; failedIdx.add(i); return; }\n    for (const r of j.results) {\n      const id = String((r.from && r.from.id) || '');\n      if (!id) continue;\n      map[id] = [...new Set((r.to || []).map((t) => String(t.toObjectId)).filter((x) => /^\\d+$/.test(x)))];\n      if (r.paging && r.paging.next) capped.push(id);\n    }\n  });\n  return { map, capped, failed, failedIdx };\n};\nconst em = readBatches($('HubSpot: contact emails').all());\nconst co = readBatches($input.all());\nconst pagesOut = $('to pages').all();\nconst mode = pagesOut[0].json.mode;\nif (mode === 'incremental' && (em.failed || co.failed)) {\n  throw new Error('HubSpot association reads failed (emails ' + em.failed + ', companies ' + co.failed + ' batches); watermark not saved, the next run reads these contacts again.');\n}\nconst failedIds = (r) => {\n  const s = new Set();\n  if (r.failed) $('id batches').all().forEach((b, i) => {\n    if (r.failedIdx.has(i)) for (const x of b.json.inputs) s.add(String(x.id));\n  });\n  return s;\n};\nconst emFailed = failedIds(em);\nconst coFailed = failedIds(co);\nreturn pagesOut.map((p) => {\n  const j = p.json;\n  const results = j.results.map((r) => ({\n    ...r,\n    email_count: emFailed.has(r.id) ? r.email_count : (em.map[r.id] || []).length,\n    company_ids: coFailed.has(r.id) ? r.company_ids : (co.map[r.id] || []),\n  }));\n  return {\n    ...j,\n    \"results\": results,\n    \"email_batches_failed\": em.failed,\n    \"email_capped\": em.capped,\n    \"company_batches_failed\": co.failed,\n    \"company_capped\": co.capped,\n  };\n});\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "mark archived and check",
+      "path": "/query",
+      "value": "=-- Finish (2026-12-10, on request: incremental sync plus a nightly sweep).\n-- Values, in order: run id, mode (full or incremental), sweep complete (true\n-- only when the full sweep read every page), run start (DB time), next\n-- incremental since (ISO; empty for the full sweep). Run info is the JSON\n-- below.\n-- Full sweep, and only when it read every page: contacts not seen since the\n-- sweep started are gone from HubSpot (deleted or merged), so they are marked\n-- archived. last_seen_at, not last_run, so a contact an incremental run wrote\n-- while the sweep ran is not archived. Still only when this run saw at least\n-- half of the live contacts, so a short HubSpot answer can never archive\n-- everyone. Incremental runs never mark anything archived.\n-- Watermark: an incremental run saves its next since in fairbank_sales_settings\n-- row hs_contacts_sync; a complete sweep moves since up to its start minus 5\n-- minutes (never back), so a backlog it already covered is skipped.\nWITH seen AS (SELECT count(*) AS n FROM hs_contacts WHERE last_run = $1::text),\nlive AS (SELECT count(*) AS n FROM hs_contacts WHERE NOT archived),\narch AS (\n  UPDATE hs_contacts SET archived = true\n  WHERE $2::text = 'full' AND $3::text = 'true'\n    AND NOT archived AND last_seen_at < $4::timestamptz\n    AND (SELECT n FROM seen) * 2 >= (SELECT n FROM live)\n  RETURNING 1\n),\ninfo AS (\n  SELECT $hsinfo${{ JSON.stringify((() => { const t = $('to pages').first().json; return { \"mode\": t.mode, \"run_started_at\": t.run_started_at, \"since\": t.since, \"since_source\": t.since_source, \"next_since\": t.next_since, \"capped\": t.capped, \"stuck\": t.stuck, \"hubspot_pages\": t.hubspot_pages, \"hubspot_total\": t.hubspot_total, \"contacts\": t.total }; })()) }}$hsinfo$::jsonb\n    || jsonb_build_object('run_id', $1::text, 'seen', (SELECT n FROM seen), 'archived_now', (SELECT count(*) FROM arch), 'finished_at', now()) AS j\n),\ncur AS (\n  SELECT NULLIF(data->>'since', '')::timestamptz AS since\n  FROM fairbank_sales_settings WHERE setting_id = 'hs_contacts_sync'\n),\nnewdata AS (\n  SELECT CASE\n    WHEN $2::text = 'incremental' THEN jsonb_build_object('since', $5::text, 'last_incremental', (SELECT j FROM info))\n    WHEN $3::text = 'true' AND (SELECT n FROM seen) * 2 >= (SELECT n FROM live) THEN jsonb_build_object(\n      'since', to_char(greatest(coalesce((SELECT since FROM cur), '-infinity'::timestamptz), $4::timestamptz - interval '5 minutes') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),\n      'last_full', (SELECT j FROM info))\n    ELSE jsonb_build_object('last_full', (SELECT j FROM info)) END AS d\n),\nstate AS (\n  INSERT INTO fairbank_sales_settings (setting_id, data)\n  SELECT 'hs_contacts_sync', d FROM newdata\n  ON CONFLICT (setting_id) DO UPDATE SET data = fairbank_sales_settings.data || EXCLUDED.data\n  RETURNING data\n)\nSELECT\n  $2::text AS mode,\n  (SELECT n FROM seen) AS seen_this_run,\n  (SELECT count(*) FROM arch) AS archived_now,\n  (SELECT data->>'since' FROM state) AS next_since,\n  (SELECT count(*) FROM hs_contacts k WHERE last_run = $1::text\n     AND NOT EXISTS (SELECT 1 FROM hs_contact_companies cc WHERE cc.contact_id = k.hs_id)) AS no_company,\n  (SELECT coalesce(sum(email_count), 0) FROM hs_contacts WHERE last_run = $1::text) AS email_links,\n  (SELECT count(*) FROM hs_contacts WHERE last_run = $1::text AND email_count > 0) AS with_emails;\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "mark archived and check",
+      "path": "/options/queryReplacement",
+      "value": "={{ (() => { const t = $('to pages').first().json; return [ t.run_id, t.mode, (t.mode === 'full' && !t.capped && t.total > 0) ? 'true' : 'false', t.run_started_at, t.next_since || '' ]; })() }}"
+    },
+    {
+      "type": "removeConnection",
+      "source": "setup hs_contacts",
+      "target": "HubSpot: contacts"
+    },
+    {
+      "type": "removeConnection",
+      "source": "Every 15 min",
+      "target": "HubSpot: contacts"
+    },
+    {
+      "type": "removeConnection",
+      "source": "to pages",
+      "target": "id batches"
+    },
+    {
+      "type": "removeConnection",
+      "source": "HubSpot: contact emails",
+      "target": "patch pages"
+    },
+    {
+      "type": "addConnection",
+      "source": "setup hs_contacts",
+      "target": "start full sweep"
+    },
+    {
+      "type": "addConnection",
+      "source": "Nightly 2 AM",
+      "target": "start full sweep"
+    },
+    {
+      "type": "addConnection",
+      "source": "start full sweep",
+      "target": "HubSpot: contacts"
+    },
+    {
+      "type": "addConnection",
+      "source": "Every 15 min",
+      "target": "read watermark"
+    },
+    {
+      "type": "addConnection",
+      "source": "read watermark",
+      "target": "HubSpot: changed contacts"
+    },
+    {
+      "type": "addConnection",
+      "source": "HubSpot: changed contacts",
+      "target": "to pages"
+    },
+    {
+      "type": "addConnection",
+      "source": "to pages",
+      "target": "any rows?"
+    },
+    {
+      "type": "addConnection",
+      "source": "any rows?",
+      "sourceIndex": 0,
+      "target": "id batches"
+    },
+    {
+      "type": "addConnection",
+      "source": "any rows?",
+      "sourceIndex": 1,
+      "target": "mark archived and check"
+    },
+    {
+      "type": "addConnection",
+      "source": "HubSpot: contact emails",
+      "target": "HubSpot: contact companies"
+    },
+    {
+      "type": "addConnection",
+      "source": "HubSpot: contact companies",
+      "target": "patch pages"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Every 15 min",
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "HubSpot: contacts",
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "to pages",
+      "position": [
+        720,
+        180
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "id batches",
+      "position": [
+        1120,
+        320
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "HubSpot: contact emails",
+      "position": [
+        1320,
+        320
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "patch pages",
+      "position": [
+        1720,
+        320
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "upsert hs_contacts",
+      "position": [
+        1920,
+        180
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "mark archived and check",
+      "position": [
+        2140,
+        180
+      ]
+    }
+  ]
+}

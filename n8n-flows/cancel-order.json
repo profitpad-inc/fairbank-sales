@@ -149,75 +149,6 @@
     {
       "parameters": {
         "resource": "salesOrder",
-        "operation": "getOrderChangeLog",
-        "changeLogOrderId": "={{ $('Validate').first().json.oid }}",
-        "changeLogGenerationId": ""
-      },
-      "name": "Eclipse: change log",
-      "type": "CUSTOM.eclipseApi",
-      "typeVersion": 1,
-      "position": [
-        1440,
-        0
-      ],
-      "id": "d2bb3ea8-ac73-489e-bb98-2aee0d737c0d",
-      "onError": "continueRegularOutput",
-      "credentials": {
-        "eclipseApi": {
-          "id": "PVIgwtzRL74PSVft",
-          "name": "Eclipse account"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "// Printed pick / ship tickets on this generation (or ALL): a change log\n// entry whose trimmed comment starts with \"Printed Pick Ticket\" / \"Printed\n// Ship Ticket\" (the page's tile rule). Since 2026-11-30 (on request) this no\n// longer refuses the cancel: the page asks \"are you sure\" and tells the rep\n// to call the ship branch and have the ticket shredded. The result goes on\n// as `printed` (and `changelog_read_error`) for the execution log only; a\n// failed change log read no longer stops the cancel.\nconst c = $('Check status').first().json;\nconst env = $input.first().json;\nconst v = $('Validate').first().json;\nif (env.error) return [{ json: Object.assign({}, c, { printed: null, changelog_read_error: String(env.error) }) }];\nconst list = Array.isArray(env.comments) ? env.comments : (Array.isArray(env.results) && env.results[0] && Array.isArray(env.results[0].comments) ? env.results[0].comments : []);\nconst onGen = (e) => (Array.isArray(e.generationIds) ? e.generationIds : [e.generationIds])\n  .filter((g) => g != null && g !== '').map(String)\n  .some((g) => g.toUpperCase() === 'ALL' || String(Number(g)) === v.genId);\nconst printed = ['Pick', 'Ship'].filter((kind) => list.some((e) => onGen(e) && new RegExp('^Printed ' + kind + ' Ticket', 'i').test(String(e.comment || '').trim())));\nreturn [{ json: Object.assign({}, c, { printed }) }];\n"
-      },
-      "name": "Check printed",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        1680,
-        0
-      ],
-      "id": "d7af873b-21e4-43a7-89f0-e2e5f1fa163a"
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "loose"
-          },
-          "conditions": [
-            {
-              "id": "8968dcbb-925a-4fe4-b109-00d3b589d872",
-              "leftValue": "={{ $json.ok }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "aaf93b53-c5a7-4945-8d66-ba9f567e3034",
-      "name": "Not printed?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [
-        1920,
-        0
-      ]
-    },
-    {
-      "parameters": {
-        "resource": "salesOrder",
         "operation": "updateStatus",
         "statusOrderId": "={{ $json.eSorderId }}",
         "statusOrderStatus": "Cancel"
@@ -291,7 +222,7 @@
         "url": "https://n8n.fairbankequipment.com/webhook/update-hs-deal",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ e_sorder_ids: $json.e_sorder_ids }) }}",
+        "jsonBody": "={{ JSON.stringify({ e_sorder_ids: $('Check cancel').first().json.e_sorder_ids }) }}",
         "options": {}
       },
       "id": "937ac6ef-6ae6-5812-b547-2bd8368bd99f",
@@ -299,8 +230,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2880,
-        0
+        2464,
+        -80
       ],
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
@@ -308,15 +239,15 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const c = $('Check status').first().json;\nconst v = { eSorderId: c.eSorderId };\nlet r = $('Trigger HubSpot deal sync').first().json || {};\n// A non-JSON content type lands the body in `data` as text; parse it.\nif (!r.orders && typeof r.data === 'string') { try { r = JSON.parse(r.data); } catch (e) {} }\n// update-hs-deal answers { message, source, orders: [{ <hs_deal_id>: <e_sorder_id> }] }.\nconst pairs = [];\nfor (const o of (Array.isArray(r.orders) ? r.orders : [])) {\n  for (const [dealId, soId] of Object.entries(o || {})) pairs.push([String(dealId), String(soId)]);\n}\nconst base = (id) => String(id || '').split('.')[0].toUpperCase();\nconst hit = pairs.find((p) => p[1] === v.eSorderId) || pairs.find((p) => base(p[1]) === base(v.eSorderId)) || (pairs.length === 1 ? pairs[0] : null);\n// update-hs-deal's error is an object when the HTTP node fails (n8n's\n// { message, status, ... }); String() of it gave \"[object Object]\".\n// The inner message of a '500 - \"{...\\\"message\\\":\\\"...\\\"}\"' answer when there is one.\nconst syncErr = (e) => {\n  const m = String(e && typeof e === 'object' ? (e.message || JSON.stringify(e)) : e);\n  const inner = m.replace(/\\\\\"/g, '\"').match(/\"message\":\"([^\"]+)\"/);\n  const status = e && typeof e === 'object' && e.status ? 'update-hs-deal answered ' + e.status + ': ' : '';\n  return (status + (inner ? inner[1] : m)).substring(0, 300);\n};\nconst hubspotSync = r.error ? { ok: false, error: syncErr(r.error) } : { ok: true, orders: r.orders || null };\n// The lost reason on the deal (HubSpot: closed lost). A failure never fails\n// the cancel; the page shows it as a warning.\nconst lost = $('HubSpot: closed lost').first().json || {};\nconst lostSaved = lost.error ? { ok: false, error: String(lost.error) + ' ' + JSON.stringify(lost.message || '').substring(0, 300) } : { ok: true };\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  e_sorder_id: v.eSorderId,\n  order_id: v.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Cancel',\n  hs_deal_id: hit ? hit[0] : '',\n  hubspot_sync: hubspotSync,\n  lost_reason_saved: lostSaved,\n} } }];\n"
+        "jsCode": "// Answers the page right after the cancel and its change log comments\n// (2026-12-10, on request): Respond (saved) runs next, then the HubSpot deal\n// sync and HubSpot: closed lost (which finds the deal by e_sorder_id, so it\n// stays after the sync) in the same execution. hs_deal_id, hubspot_sync and\n// lost_reason_saved are no longer in the answer; a failed sync or lost reason\n// write shows only in this execution.\nconst c = $('Check status').first().json;\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Cancel',\n} } }];\n"
       },
       "id": "4f18d16c-342a-5d08-8ba0-d51ce77164f5",
       "name": "Final",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3360,
-        0
+        1984,
+        -80
       ]
     },
     {
@@ -374,7 +305,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// A failed comment never fails the cancel (the status is saved); it is kept\n// here for troubleshooting. Check cancel goes on unchanged to the deal sync.\nconst sent = $('Emit changelog').all();\nconst errors = $input.all().map((it, i) => (it.json.error ? (sent[i] ? sent[i].json.orderId : '?') + ': ' + it.json.error : '')).filter(Boolean);\nreturn [{ json: Object.assign({}, $('Check cancel').first().json, { changelog_error: errors.join('; ') }) }];\n"
+        "jsCode": "// A failed comment never fails the cancel (the status is saved); it is kept\n// here for troubleshooting. Final answers the page next (2026-12-10, on\n// request); the deal sync after Respond reads Check cancel.\nconst sent = $('Emit changelog').all();\nconst errors = $input.all().map((it, i) => (it.json.error ? (sent[i] ? sent[i].json.orderId : '?') + ': ' + it.json.error : '')).filter(Boolean);\nreturn [{ json: Object.assign({}, $('Check cancel').first().json, { changelog_error: errors.join('; ') }) }];\n"
       },
       "id": "3b89654d-01b8-47c2-880a-32c5d15b007d",
       "name": "Check changelog",
@@ -397,8 +328,8 @@
       "typeVersion": 1,
       "id": "06f83373-c603-4fc1-b566-843c19738a9a",
       "position": [
-        3120,
-        0
+        2704,
+        -80
       ],
       "credentials": {
         "hubspotApi": {
@@ -410,6 +341,23 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "name": "Respond (saved)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2224,
+        -80
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "f0752333-aac3-4089-8f52-774ada856b4e"
     }
   ],
   "connections": {
@@ -479,7 +427,7 @@
       "main": [
         [
           {
-            "node": "Eclipse: change log",
+            "node": "Eclipse: cancel",
             "type": "main",
             "index": 0
           }
@@ -548,7 +496,7 @@
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Respond (saved)",
             "type": "main",
             "index": 0
           }
@@ -581,17 +529,6 @@
       "main": [
         [
           {
-            "node": "Trigger HubSpot deal sync",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "HubSpot: closed lost": {
-      "main": [
-        [
-          {
             "node": "Final",
             "type": "main",
             "index": 0
@@ -599,40 +536,11 @@
         ]
       ]
     },
-    "Eclipse: change log": {
+    "Respond (saved)": {
       "main": [
         [
           {
-            "node": "Check printed",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Check printed": {
-      "main": [
-        [
-          {
-            "node": "Not printed?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Not printed?": {
-      "main": [
-        [
-          {
-            "node": "Eclipse: cancel",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Respond",
+            "node": "Trigger HubSpot deal sync",
             "type": "main",
             "index": 0
           }

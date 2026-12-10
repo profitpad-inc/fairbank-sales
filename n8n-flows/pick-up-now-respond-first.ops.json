@@ -1,0 +1,95 @@
+{
+  "workflowId": "S7JTSa6TR0zz3963",
+  "versionName": "Respond before HubSpot deal sync",
+  "operations": [
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Respond (saved)",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          4320,
+          -128
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "responseCode": "={{ $json.statusCode || 200 }}"
+          }
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "Print after invoice?",
+      "target": "Trigger HubSpot deal sync",
+      "sourceIndex": 1
+    },
+    {
+      "type": "removeConnection",
+      "source": "Note print",
+      "target": "Trigger HubSpot deal sync"
+    },
+    {
+      "type": "removeConnection",
+      "source": "Trigger HubSpot deal sync",
+      "target": "Final invoice"
+    },
+    {
+      "type": "removeConnection",
+      "source": "Final invoice",
+      "target": "Respond"
+    },
+    {
+      "type": "addConnection",
+      "source": "Print after invoice?",
+      "target": "Final invoice",
+      "sourceIndex": 1
+    },
+    {
+      "type": "addConnection",
+      "source": "Note print",
+      "target": "Final invoice"
+    },
+    {
+      "type": "addConnection",
+      "source": "Final invoice",
+      "target": "Respond (saved)"
+    },
+    {
+      "type": "addConnection",
+      "source": "Respond (saved)",
+      "target": "Trigger HubSpot deal sync"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Final invoice",
+      "path": "/jsCode",
+      "value": "// Answers the page once the invoice is done and, when the page sent\n// printer_id, the print call has answered (Note print), since the rep needs\n// the print outcome (2026-12-10, on request). Respond (saved) runs next, then\n// the HubSpot deal sync in the same execution. hs_deal_id and hubspot_sync\n// are no longer in the answer; a failed sync shows only in this execution.\nconst c = $('Check status').first().json;\n// Printed in this run when the page sent printer_id (Note print ran).\nlet print = null;\nif (c.printAfter) {\n  try { print = $('Note print').first().json.print; } catch (e) { print = { sent: false, error: 'The print step did not run.' }; }\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'invoice',\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Invoice',\n  print,\n} } }];\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Trigger HubSpot deal sync",
+      "path": "/jsonBody",
+      "value": "={{ JSON.stringify({ e_sorder_ids: $('Check invoice').first().json.e_sorder_ids }) }}"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Final invoice",
+      "position": [
+        4080,
+        -128
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Trigger HubSpot deal sync",
+      "position": [
+        4560,
+        -128
+      ]
+    }
+  ]
+}

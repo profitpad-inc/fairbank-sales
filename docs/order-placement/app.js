@@ -629,6 +629,8 @@
   // e_user_id, so acting as another rep never reuses someone else's answer.
   // Every POST (postJson: orders, bids, cancels, new customers, edits)
   // clears it, so this tab never shows a list from before its own change.
+  // Since 2026-12-10 (on request: speed audit #7) contact, customer-update
+  // and other non-order writes clear only what they change (postJson's clear).
   var GET_CACHE_PREFIX = "fb-get-cache:";
   var GET_CACHE_MS = 5 * 60 * 1000;
   function getCacheKey(url, params) {
@@ -667,6 +669,56 @@
     var fl = getInflight();
     Object.keys(fl).forEach(function (k) { delete fl[k]; });
   }
+  // Drops only the cached answers of one GET url (2026-12-10, on request:
+  // speed audit #7), and a request to it already on its way (its answer is
+  // then not kept). test (optional) gets the request's parameters and keeps
+  // the answer when it returns false. Keys: prefix + e_user_id | url | params.
+  function getCacheDrop(url, test) {
+    var mid = "|" + url + "|";
+    function hit(k) {
+      if (!k || k.indexOf(GET_CACHE_PREFIX) !== 0) return false;
+      var i = k.indexOf(mid);
+      if (i < 0) return false;
+      if (!test) return true;
+      try { return !!test(JSON.parse(k.slice(i + mid.length)) || {}); } catch (e) { return true; }
+    }
+    try {
+      for (var i = window.sessionStorage.length - 1; i >= 0; i--) {
+        var k = window.sessionStorage.key(i);
+        if (hit(k)) window.sessionStorage.removeItem(k);
+      }
+    } catch (e) { /* nothing cached */ }
+    var fl = getInflight();
+    Object.keys(fl).forEach(function (k) { if (hit(k)) delete fl[k]; });
+  }
+  // Which cached answers a POST can make stale (2026-12-10, on request:
+  // speed audit #7), for postJson's clear argument. Order writes, new
+  // customers and new prospects pass none, so they keep the full clear.
+  // A company's contacts (contact create, link, unlink): its Contacts tab,
+  // and Harvest (its Contacts filter reads the contact links).
+  function clearCompanyContacts(hsId) {
+    return function () {
+      getCacheDrop(CONTACTS_API, function (p) { return String(p.hs_company_id) === String(hsId); });
+      viewCacheDrop("reports");
+    };
+  }
+  // A contact edit: every company's Contacts tab, since one contact can be
+  // linked to several companies.
+  function clearAllContacts() { getCacheDrop(CONTACTS_API); }
+  // customer-update: Prospecting and Harvest (stage, phones, emails), plus
+  // the customer lookups when phones or emails changed (the order page shows
+  // them; a ship-to's may also come inside its bill-to's lookup, so all of them).
+  function clearCustomerUpdate(props) {
+    var contact = !!(props && (props.phones || props.emails));
+    return function () {
+      viewCacheDrop("prospecting");
+      viewCacheDrop("reports");
+      if (contact) getCacheDrop(API.customer);
+    };
+  }
+  // Writes that change nothing these caches hold (comments, quote PDFs,
+  // sent quotes and confirmations, user settings, Sales Blitz routes).
+  function clearNothing() {}
   // Requests on their way, on the top same-origin window (the Customers page
   // when framed in it), so the frame can join the page's pre-load.
   function getInflight() {
@@ -733,15 +785,21 @@
     return cachedGetJson(API.customerOrders, { e_customer_id: String(billToId) });
   }
 
-  function postJson(url, body) {
+  // clear (optional, 2026-12-10, on request: speed audit #7): a function
+  // that drops only what this write can make stale (clearCompanyContacts(),
+  // clearAllContacts(), clearCustomerUpdate(), clearNothing). Left out, the
+  // whole GET cache and the saved Harvest / Prospecting / Executive answers
+  // go, as before (every order write).
+  function postJson(url, body, clear) {
     // Any change may move the orders list: drop the 5 minute GET cache
     // before and after (a GET that lands meanwhile is not kept).
-    getCacheClear();
+    var drop = typeof clear === "function" ? clear : getCacheClear;
+    drop();
     return fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }).then(readJson).then(function (d) { getCacheClear(); return d; }, function (err) { getCacheClear(); throw err; });
+    }).then(readJson).then(function (d) { drop(); return d; }, function (err) { drop(); throw err; });
   }
 
   function readJson(res) {
@@ -4831,8 +4889,10 @@
       if (readParams().get("showChangelog") !== want) setUrlParam("showChangelog", want);
     }
 
-    // Add the comment box's text to the open generation's change log, then
-    // reload the log so the new entry shows.
+    // Add the comment box's text to the open generation's change log. The new
+    // entry shows at once (built from the answer), then the log is read again
+    // behind it with no spinner (2026-12-10, on request: speed audit #18; it
+    // used to empty the log and show "Loading change log…" until it answered).
     function addLogNote() {
       var ex = state.existing;
       var note = state.logNote;
@@ -4842,9 +4902,22 @@
       note.error = "";
       render();
       var id = ex.order_id;
-      postJson(API.orderChangelogComment, { e_sorder_id: ex.e_sorder_id, comment: text, writer: user.e_user_id })
-        .then(function () {
+      postJson(API.orderChangelogComment, { e_sorder_id: ex.e_sorder_id, comment: text, writer: user.e_user_id }, clearNothing)
+        .then(function (d) {
           state.logNote = { text: "", busy: false, error: "" };
+          var cl = state.changeLog;
+          if (cl && cl.orderId === id && cl.data && Array.isArray(cl.data.entries)) {
+            addLogEntry(cl.data.entries, {
+              gens: [String(Number(ex.generation_id))],
+              at: new Date().toISOString(),
+              // The flow sends "<writer>: <comment>"; Eclipse logs it as the API user.
+              user: logApiUser(cl.data.entries),
+              comment: (d && d.comment) || String(user.e_user_id || "").toUpperCase() + ": " + text,
+            });
+            refreshChangeLog(id);
+            render();
+            return;
+          }
           state.changeLog = null;
           if (state.logModal && state.existing && state.existing.order_id === id) openChangeLog();
           else render();
@@ -4854,6 +4927,46 @@
           note.error = err.message;
           render();
         });
+    }
+
+    // A comment added here, put where Eclipse will list it (2026-12-10, on
+    // request): the log keeps Eclipse's order, which is not documented, so
+    // it goes first when the log reads newest first, else last.
+    function addLogEntry(list, e) {
+      var a = list.length ? Date.parse(list[0].at) : NaN, b = list.length ? Date.parse(list[list.length - 1].at) : NaN;
+      if (a > b) list.unshift(e);
+      else list.push(e);
+    }
+    // The user Eclipse shows on webtool comments (the API account): the one
+    // on the newest "<WRITER>: …" entry, "" until the log is read again.
+    function logApiUser(list) {
+      var hit = list.filter(function (e) { return /^[A-Z0-9_.-]+: /.test(String(e.comment || "")); });
+      if (!hit.length) return "";
+      hit.sort(function (x, y) { return (Date.parse(y.at) || 0) - (Date.parse(x.at) || 0); });
+      return hit[0].user || "";
+    }
+    // Read the order's change log again behind what is shown (2026-12-10, on
+    // request): no spinner, and a failed read keeps the log as it is.
+    function refreshChangeLog(id) {
+      getJson(API.orderChangelog, { e_sorder_id: id })
+        .then(function (d) {
+          var cl = state.changeLog;
+          if (!cl || cl.orderId !== id || cl.loading) return;
+          state.changeLog = { orderId: id, data: d };
+          if (state.view !== "order" || !state.existing || state.existing.order_id !== id) return;
+          if (state.logModal) {
+            // A new comment being typed keeps its caret: the fresh log then
+            // shows on the next redraw.
+            var ae = document.activeElement;
+            if (ae && ae.hasAttribute && ae.hasAttribute("data-log-note")) return;
+            render();
+            return;
+          }
+          var t = root.querySelector('[data-cell="order-title"]');
+          if (t) t.innerHTML = orderTitleHtml();
+          refreshCancelBlock();
+        })
+        .catch(function () { /* keep the log shown */ });
     }
 
     function openChangeLog() {
@@ -4874,10 +4987,12 @@
       if (!ex) return;
       var id = ex.order_id;
       if (state.changeLog && state.changeLog.orderId === id && !state.changeLog.error) return;
-      state.changeLog = { orderId: id, loading: true };
+      // Only this read's own answer lands (review fix 2026-12-10): a read
+      // replaced by a newer one (patchOrderFields) is dropped.
+      var mine = state.changeLog = { orderId: id, loading: true };
       getJson(API.orderChangelog, { e_sorder_id: id })
-        .then(function (d) { if (state.changeLog && state.changeLog.orderId === id) state.changeLog = { orderId: id, data: d }; })
-        .catch(function (err) { if (state.changeLog && state.changeLog.orderId === id) state.changeLog = { orderId: id, error: err.message }; })
+        .then(function (d) { if (state.changeLog === mine) state.changeLog = { orderId: id, data: d }; })
+        .catch(function (err) { if (state.changeLog === mine) state.changeLog = { orderId: id, error: err.message }; })
         .then(function () {
           if (state.logModal) { render(); return; }
           var t = root.querySelector('[data-cell="order-title"]');
@@ -5024,7 +5139,7 @@
       setSendNote(null, null);
       refreshEmails(null);
       // e_user_id: the rep the activity log credits (the one acted as, if any).
-      postJson(API.sendOrderConfirmation, { e_sorder_id: m.id, to_emails: to, from_email: user.email, e_user_id: user.e_user_id || "" })
+      postJson(API.sendOrderConfirmation, { e_sorder_id: m.id, to_emails: to, from_email: user.email, e_user_id: user.e_user_id || "" }, clearNothing)
         .then(function (d) {
           if (state.quoteModal !== m) return;
           m.sending = false;
@@ -5064,7 +5179,7 @@
       hsQuotes[id] = "making";
       showQuoteError(null);
       refreshQuoteBtn();
-      postJson(API.quotePdf, { e_sorder_id: id })
+      postJson(API.quotePdf, { e_sorder_id: id }, clearNothing)
         .then(function (d) {
           delete hsQuotes[id];
           if (!(d.quote && d.quote.link && d.quote.file_id)) throw new Error("HubSpot did not return a link for the PDF.");
@@ -5499,7 +5614,7 @@
       var subtotal = sum.unknown ? null : Math.round(sum.subtotal * 100) / 100;
       // file_id: the PDF this dialog shows, attached to the email. e_user_id:
       // the rep the activity log credits (the one acted as, if any).
-      postJson(API.sendQuote, { e_sorder_id: m.id, file_id: m.quote.file_id, to_emails: to, from_email: user.email, subtotal: subtotal, e_user_id: user.e_user_id || "" })
+      postJson(API.sendQuote, { e_sorder_id: m.id, file_id: m.quote.file_id, to_emails: to, from_email: user.email, subtotal: subtotal, e_user_id: user.e_user_id || "" }, clearNothing)
         .then(function (d) {
           if (state.quoteModal !== m) return;
           m.sending = false;
@@ -6568,7 +6683,8 @@
     // Customer search: an S and at least 5 digits (S2741194, S2741194.001,
     // S2729661.0004) looks up an order instead of customers (2026-11-06,
     // on request). A trailing dot is dropped while typing the generation.
-    var ORDER_SEARCH = /^S\d{5,}(\.\d*)?$/i;
+    // Older orders carry a letter after the S (SA208685, 2026-12-10).
+    var ORDER_SEARCH = /^S[A-Z]?\d{5,}(\.\d*)?$/i;
     function orderSearchId(q) {
       return ORDER_SEARCH.test(q) ? q.toUpperCase().replace(/\.$/, "") : "";
     }
@@ -6909,9 +7025,14 @@
 
     // update-po: the PO, shipping instructions and internal notes of this
     // generation (the flow changes only the ones that differ), then back on
-    // the order, reloaded from Eclipse.
+    // the order with the saved values, reloaded from Eclipse in the
+    // background (patchOrderFields(), 2026-12-10).
+    // Bumped by each Update Order save, so a background reload started by an
+    // earlier save never lands over a later one (review fix 2026-12-10).
+    var poSaveSeq = 0;
     function updateOrderFields() {
       var ex = state.existing, h = state.header;
+      poSaveSeq++;
       var t = function (v) { return String(v == null ? "" : v).trim(); };
       state.placing = true;
       state.placeError = null;
@@ -6921,11 +7042,12 @@
         po: t(h.po), shipping_instructions: t(h.shippingInstructions), internal_notes: t(h.internalNotes),
       })
         .then(function (data) {
-          data.mode = "po";
-          data.what = "order";
-          state.result = data;
           state.ordersList = null;  // the list shows the old PO
-          return reopenAfterSave(data.e_sorder_id || ex.e_sorder_id, data);
+          // The page already has the order (2026-12-10, on request: speed
+          // audit #5): take the saved values from the answer, close the
+          // dialog, then read the order again behind it (no spinner). Bid
+          // updates, cancels and new orders still reload (reopenAfterSave).
+          patchOrderFields(ex, data, { po: t(h.po), instructions: t(h.shippingInstructions), notes: t(h.internalNotes) });
         })
         .catch(function (err) {
           state.placeError = placeErrorFrom(err);
@@ -6934,6 +7056,87 @@
           state.placing = false;
           render();
         });
+    }
+
+    // Update Order saved (2026-12-10, on request: speed audit #5): the new
+    // PO, shipping instructions and internal notes go into state.existing,
+    // so orderFieldChanges() and the leave-page guard compare against them
+    // and a quick second edit sends only its own change, and into the
+    // header and the loaded order (another tab and back keeps them). sent:
+    // what was posted, used for a field update-po left alone (Eclipse
+    // already had it). The note gets the browser's time until the reload
+    // brings Eclipse's. A "hubspot_sync" the flow no longer sends counts as
+    // no warning.
+    function patchOrderFields(ex, data, sent) {
+      var c = data.changes || {};
+      var val = function (k) { return c[k] && c[k].to != null ? String(c[k].to) : sent[k]; };
+      var vals = { po: val("po"), shipping_instructions: val("instructions"), internal_notes: val("notes") };
+      var now = new Date().toISOString();
+      if (state.existing === ex) {
+        state.existing = Object.assign({}, ex, vals, data.unchanged ? {} : { last_modified: now });
+        state.header.po = vals.po;
+        state.header.shippingInstructions = vals.shipping_instructions;
+        state.header.internalNotes = vals.internal_notes;
+      }
+      ((state.order && state.order.generations) || []).forEach(function (g) {
+        if (g.e_sorder_id === ex.e_sorder_id) Object.assign(g, vals);
+      });
+      state.notice = {
+        text: data.unchanged ? "Nothing to update; the order already matched Eclipse." : "Order updated " + dateTimeText(now) + ".",
+        partial: false,
+        warning: [data.warning || "", hubspotWriteWarning(data)].filter(Boolean).join(" "),
+        hubspotError: data.hubspot_sync && data.hubspot_sync.ok === false ? hubspotSyncError(data.hubspot_sync.error) : "",
+      };
+      state.confirm = null;
+      state.placeError = null;
+      state.result = null;
+      // update-po adds a change log comment: read the log again quietly.
+      // A read already under way may have left before the comment was added
+      // (review fix 2026-12-10): start a new one; the later answer wins.
+      if (state.changeLog && state.changeLog.orderId === ex.order_id && state.changeLog.data) refreshChangeLog(ex.order_id);
+      else if (state.changeLog && state.changeLog.orderId === ex.order_id) { state.changeLog = null; loadChangeLog(); }
+      if (!data.unchanged) quietReloadOrder(ex.e_sorder_id, data.e_sorder_id || ex.e_sorder_id);
+    }
+
+    // Read the open order again after an Update Order (2026-12-10, on
+    // request): no spinner and nothing emptied. Only Eclipse's own values
+    // (PO, instructions, notes, status, last modified) are taken; lines,
+    // focus and scroll stay. A field the rep has started to change again
+    // keeps what they typed. Dropped when the rep has moved on (another
+    // generation or order, a save under way) or the read fails.
+    function quietReloadOrder(openId, id) {
+      var seq = poSaveSeq;
+      getJson(API.order, { e_sorder_id: id }, LOAD_TIMEOUT_MS).then(function (o) {
+        if (seq !== poSaveSeq) return;  // a later save has its own reload
+        var ex = state.existing;
+        var same = function (x) { return String(x || "").toUpperCase() === String(openId || "").toUpperCase(); };
+        if (state.view !== "order" || state.placing || !ex || !same(ex.e_sorder_id)) return;
+        if (!state.order || String(state.order.order_id) !== String(o.order_id)) return;
+        var gen = (o.generations || []).filter(function (g) { return same(g.e_sorder_id); })[0];
+        if (!gen) return;
+        var typed = {};
+        orderFieldChanges().forEach(function (x) { typed[x.key] = true; });
+        state.order = o;
+        var fresh = {
+          po: gen.po, shipping_instructions: gen.shipping_instructions, internal_notes: gen.internal_notes,
+          status: gen.status, cancellable: gen.cancellable,
+          last_modified: o.last_modified || ex.last_modified, last_modified_by: o.last_modified_by,
+        };
+        Object.keys(fresh).forEach(function (k) { if (fresh[k] === undefined) delete fresh[k]; });
+        state.existing = Object.assign({}, ex, fresh);
+        var h = state.header;
+        if (!typed.po) h.po = state.existing.po || "";
+        if (!typed.shippingInstructions) h.shippingInstructions = state.existing.shipping_instructions || "";
+        if (!typed.internalNotes) h.internalNotes = state.existing.internal_notes || "";
+        if (state.notice && /^Order updated /.test(state.notice.text) && o.last_modified) state.notice.text = "Order updated" + savedAt(o) + ".";
+        // A box being typed in keeps its caret: only the times change then.
+        var ae = document.activeElement;
+        if (ae && root.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) {
+          root.querySelectorAll(".fop-lastmod").forEach(function (el) { el.outerHTML = lastModifiedHtml(); });
+          return;
+        }
+        render();
+      }).catch(function () { /* the saved values stay shown */ });
     }
 
     function askCancel() {
@@ -8430,10 +8633,18 @@
       outsideSales: String(user.default_territory || "").trim() || outsideOptions[0],
       address: "", address2: "", city: "", state: "", zip: "",
       propane: "", industry: "", description: "",
-      // Phones: the Customers panel's phone rows (cuPhoneRowsHtml(),
-      // 2026-11-27, on request): { number, label, custom, region }.
-      emails: [""], phones: [cuNewPhoneRow()],
+      // Contacts (2026-12-09, on request: "the contact section should have
+      // firstname, lastname, title, emails, phones ... also allow adding more
+      // than one contact", plus "a lookup for existing contacts"): each one
+      // is a new person (ncNewContact()) or a picked HubSpot contact
+      // (picked). Phones are the Customers panel's rows (cuPhoneRowsHtml()):
+      // { number, label, custom, region }. All their emails and phones also
+      // go up to the customer itself.
+      contacts: [ncNewContact()],
     };
+    function ncNewContact() {
+      return { picked: null, q: "", firstname: "", lastname: "", title: "", emails: [""], phones: [cuNewPhoneRow()] };
+    }
     // opts.prefill (2026-12-09, on request: Create in Eclipse in the
     // customer panel, "the new customer menu, just with a bunch of the fields
     // already filled"): a HubSpot company with no Eclipse id (the panel's
@@ -8448,19 +8659,22 @@
       f.address = pre.address || ""; f.address2 = pre.address2 || ""; f.city = pre.city || "";
       f.state = String(pre.state || "").toUpperCase(); f.zip = pre.zip || "";
       f.industry = pre.industry || ""; f.description = pre.description || "";
-      var preEmails = cuParseEmails(pre.email).map(function (x) { return x.address; });
-      if (preEmails.length) f.emails = preEmails;
-      var prePhones = cuParsePhones(pre.all_phones).map(function (p) {
-        return Object.assign(cuNewPhoneRow(), { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0 });
-      });
-      if (prePhones.length) f.phones = prePhones;
     }
+    // The company's own emails and phones (Create in Eclipse) are not a
+    // person, so they are not put in a contact: they are carried over to
+    // the customer as they are, next to the contacts' ones.
+    var carry = {
+      emails: pre ? cuParseEmails(pre.email).map(function (x) { return x.address; }) : [],
+      phones: pre ? cuParsePhones(pre.all_phones) : [],   // [{ number, label }]
+    };
     // What the form held when it opened, so prefilled values alone are not
-    // "typed" (dirty()). Phone regions change when the parser loads: left out.
-    function snapForm() { return JSON.stringify(f, function (k, v) { return k === "region" ? undefined : v; }); }
+    // "typed" (dirty()). Phone regions change when the parser loads, and the
+    // lookup's text is not a value: left out.
+    function snapForm() { return JSON.stringify(f, function (k, v) { return k === "region" || k === "q" ? undefined : v; }); }
     var openSnap = pre ? snapForm() : "";
-    // Phone rows' messages from the check on blur (cuCheckPhoneRow()).
-    var phoneErr = {};
+    // Phone rows' messages from the check on blur (cuCheckPhoneRow()), one
+    // object per contact, in step with f.contacts.
+    var phoneErr = [{}];
     var st = {
       options: null, optionsError: "",
       billTo: null,          // { loading } | { error } | { e_customer_id, name, lines }
@@ -8499,29 +8713,55 @@
       contactErrors(e);
       return e;
     }
-    // Emails and phones are optional, but checked when typed (both kinds).
+    // Contacts are optional, but checked when typed (both kinds): a title
+    // needs a first name, emails and phones must be valid, and one email
+    // can't be on two contacts (HubSpot allows one contact per email).
+    // Keys: c{j}firstname, c{j}email{i}, c{j}phone{i}.
     function contactErrors(e) {
-      f.emails.forEach(function (m, i) {
-        if (trim(m) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trim(m))) e["email" + i] = "Not a valid email.";
+      var seenEmail = {};
+      f.contacts.forEach(function (c, j) {
+        if (c.picked) {
+          (c.picked.emails || []).forEach(function (m) { seenEmail[String(m).toLowerCase()] = true; });
+          return;
+        }
+        if (trim(c.title) && !trim(c.firstname)) e["c" + j + "firstname"] = "Add a first name to go with the title.";
+        c.emails.forEach(function (m, i) {
+          var v = trim(m).toLowerCase();
+          if (!v) return;
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) e["c" + j + "email" + i] = "Not a valid email.";
+          else if (seenEmail[v]) e["c" + j + "email" + i] = "This email is already on another contact.";
+          seenEmail[v] = true;
+        });
+        // The same check as the panel (libphonenumber once loaded).
+        var ph = cuPhonesToSave(c.phones).errs;
+        Object.keys(ph).forEach(function (i) { e["c" + j + "phone" + i] = ph[i]; });
       });
-      // The same check as the panel (libphonenumber once loaded).
-      var ph = cuPhonesToSave(f.phones).errs;
-      Object.keys(ph).forEach(function (i) { e["phone" + i] = ph[i]; });
+      // The same HubSpot contact picked twice.
+      var seenId = {};
+      f.contacts.forEach(function (c, j) {
+        if (!c.picked) return;
+        if (seenId[c.picked.id]) e["c" + j + "picked"] = "This contact is already added.";
+        seenId[c.picked.id] = true;
+      });
       return e;
     }
 
     // Create stays greyed out until errors() is empty; the line under it
     // says what is still needed ("Name, State, Zip (5 or 9 digits)").
     var NEED_LABELS = {
-      name: "Name", kind: "Prospect or customer", industry: "Industry",
+      name: "Name", kind: "Prospect/Customer", industry: "Industry",
       flags: "Bill To / Ship To", address: "Street address", city: "City", state: "State",
       zip: "Zip", propane: "Propane customer", outsideSales: "Outside sales", billTo: "Bill to",
     };
     function stillNeeded() {
       var er = errors();
       return Object.keys(er).map(function (k) {
-        var m = /^(email|phone)(\d+)$/.exec(k);
-        if (m) return (m[1] === "email" ? "Email " : "Phone ") + (+m[2] + 1) + " (not valid)";
+        var m = /^c(\d+)(email|phone)(\d+)$/.exec(k);
+        var who = /^c(\d+)/.exec(k);
+        var lead = who && f.contacts.length > 1 ? "Contact " + (+who[1] + 1) + " " : "Contact ";
+        if (m) return lead + (m[2] === "email" ? "email " : "phone ") + (+m[3] + 1) + " (not valid)";
+        if (/^c\d+firstname$/.test(k)) return lead + "first name";
+        if (/^c\d+picked$/.test(k)) return lead + "(added twice)";
         if (k === "zip" && trim(f.zip)) return "Zip (5 or 9 digits)";
         return NEED_LABELS[k] || k;
       });
@@ -8529,7 +8769,7 @@
     function createBlocked() { return st.checking || st.creating || !st.options || stillNeeded().length > 0; }
     var flagOn = null;
     function flagWanted() {
-      return !stillNeeded().length && prospect() && !(f.emails.some(trim) && f.phones.some(function (p) { return trim(p.number); }) && fullAddress());
+      return !stillNeeded().length && prospect() && !(cleanEmails().length && cleanPhones().length && fullAddress());
     }
     // "Still needed" only adds items on blur or a choice, like the bubble
     // (2026-12-09, on request); an item the rep fixes drops off as they type.
@@ -8546,9 +8786,9 @@
       // typing (2026-12-09, on request: "don't update the bubble state until blur").
       if (flagOn === null) flagOn = flagWanted();
       return (need.length ? "Still needed: " + esc(need.join(", ")) : "") +
-        (flagOn ? '<span class="fop-nc__flag"><span class="fop-nc__flag-lg">Will not count as Qualified until it has an email, a phone and an address.</span>' +
-          // At 360px and under, a shorter wording keeps it to 3 lines (2026-12-09, on request).
-          '<span class="fop-nc__flag-sm">Not Qualified until it has an email, phone and address.</span></span>' : "");
+        // Always the short wording (2026-12-09, on request; the longer "Will not
+        // count as Qualified ..." was shown from 425px up before).
+        (flagOn ? '<span class="fop-nc__flag">Not Qualified until it has an email, phone and address.</span>' : "");
     }
     // Typing does not re-render the form, so the button, its hint and the
     // Google Maps link are updated in place.
@@ -8690,6 +8930,27 @@
         "</div>";
     }
 
+    // Confirm dialog rows: one per contact, then the emails and phones the
+    // customer itself gets (every contact's, plus the company's own).
+    function contactSumRows() {
+      var list = cleanContacts();
+      var rows = list.map(function (c, j) {
+        var label = list.length > 1 ? "Contact " + (j + 1) : "Contact";
+        if (c.hs_id) {
+          var p = c.view;
+          return [label, [ncPersonName(p) || (p.emails || [])[0] || "(no name)", p.title].filter(Boolean).join(", ") + " (existing HubSpot contact, linked as is)"];
+        }
+        return [label, [ncPersonName(c) || c.emails[0] || (c.phones[0] && c.phones[0].number) || "", c.title,
+          c.emails.join(", "), c.phones.map(function (p) { return p.number; }).join(", ")].filter(Boolean).join(" · ") +
+          (prospect() ? " (new in HubSpot)" : " (new in HubSpot and Eclipse)")];
+      });
+      var em = cleanEmails(), ph = cleanPhones();
+      if (em.length) rows.push(["Customer email", em.join(", ")]);
+      if (ph.length) rows.push(["Customer phone", ph.map(function (p) { return p.number + (p.description ? " (" + p.description + ")" : ""); }).join(", ")]);
+      return rows;
+    }
+    function ncPersonName(p) { return [trim(p.firstname), trim(p.lastname)].filter(Boolean).join(" "); }
+
     function confirmHtml() {
       var flags = f.flags.map(function (x) { return x === "bill_to" ? "Bill To" : "Ship To"; }).join(" / ");
       var stateLabel = ((st.options && st.options.states) || []).filter(function (o) { return o.value === f.state; })[0];
@@ -8705,10 +8966,8 @@
         ["Outside sales", f.outsideSales],
         f.domain ? ["Domain", f.domain] : null,
         f.industry ? ["Industry", indLabel ? indLabel.label : f.industry] : null,
-        cleanEmails().length ? ["Email", cleanEmails().join(", ")] : null,
-        cleanPhones().length ? ["Phone", cleanPhones().map(function (p) { return p.number + (p.description ? " (" + p.description + ")" : ""); }).join(", ")] : null,
         f.description ? ["Description", f.description] : null,
-      ].filter(Boolean);
+      ].concat(contactSumRows()).filter(Boolean);
       return '<div class="fop-modal" role="dialog" aria-modal="true" aria-labelledby="nc-confirm-title">' +
         '<div class="fop-modal__box fop-modal__box--sm">' +
         '<h2 class="fop-h2" id="nc-confirm-title">Create ' + esc(lockedBillTo ? "this ship-to" : "this customer") + "?</h2>" +
@@ -8731,10 +8990,8 @@
         f.propane ? ["Propane", f.propane === "yes" ? "Propane" : "Not Propane"] : null,
         addr.length ? ["Address", addr.join(", ")] : null,
         f.domain ? ["Domain", f.domain] : null,
-        cleanEmails().length ? ["Email", cleanEmails().join(", ")] : null,
-        cleanPhones().length ? ["Phone", cleanPhones().map(function (p) { return p.number + (p.description ? " (" + p.description + ")" : ""); }).join(", ")] : null,
         f.description ? ["Description", f.description] : null,
-      ].filter(Boolean);
+      ].concat(contactSumRows()).filter(Boolean);
       return '<div class="fop-modal" role="dialog" aria-modal="true" aria-labelledby="nc-confirm-title">' +
         '<div class="fop-modal__box fop-modal__box--sm">' +
         '<h2 class="fop-h2" id="nc-confirm-title">Create this prospect?</h2>' +
@@ -8878,33 +9135,78 @@
         field("fop-nc__f2", "Zip" + star, input("zip", er, ' inputmode="numeric" maxlength="10"') + errHtml(er, "zip")) +
         "</div>" + addressCheckHtml() + "</div>" +
 
-        // Contact: both kinds (a prospect's goes to HubSpot email / phone /
-        // all_phones through new-prospect, 2026-11-27, on request).
-        ('<div class="fop-card fop-nc__card"><h2 class="fop-nc__h">Contact</h2>' +
-        '<label class="fop-label">Email</label>' +
-        f.emails.map(function (m, i) {
-          return '<div class="fop-nc__rowin"><input class="fop-input' + bad(er, "email" + i) + '" id="nc-email-' + i + '" data-email="' + i + '" type="text" inputmode="email" autocapitalize="off" value="' + esc(m) + '" placeholder="name@example.com"' + dis + ">" +
-            (f.emails.length > 1 ? '<button type="button" class="fop-icon-btn" data-action="nc-del-email" data-i="' + i + '" aria-label="Remove email"' + dis + ">×</button>" : "") + "</div>" + errHtml(er, "email" + i);
+        // Contacts: both kinds (2026-12-09, on request). Each is a new person
+        // (HubSpot contact, plus an Eclipse contact for a customer) or an
+        // existing HubSpot contact picked from the lookup. Their emails and
+        // phones also go to the customer (a prospect's to HubSpot email /
+        // phone / all_phones through new-prospect).
+        '<div class="fop-card fop-nc__card"><h2 class="fop-nc__h">' + (f.contacts.length > 1 ? "Contacts" : "Contact") + "</h2>" +
+        f.contacts.map(function (c, j) { return contactHtml(c, j, er, dis); }).join("") +
+        '<button type="button" class="fop-linkbtn fop-nc__add" data-action="nc-add-contact"' + dis + ">+ Add another contact</button>" +
+        (carry.emails.length || carry.phones.length
+          ? '<p class="fop-muted fop-nc__carry">The company\'s own ' + esc(carry.emails.concat(carry.phones.map(function (p) { return p.number; })).join(", ")) +
+            " also go to the customer.</p>" : "") +
+        "</div>" +
+
+        duplicatesHtml();
+    }
+
+    // One contact block. ids carry the contact's index (nc-c0-email-1) so
+    // render() can put focus back.
+    function contactHtml(c, j, er, dis) {
+      var cid = "nc-c" + j + "-";
+      var head = f.contacts.length > 1
+        ? '<div class="fop-nc__chead"><span class="fop-nc__cnum">Contact ' + (j + 1) + "</span>" +
+          '<button type="button" class="fop-linkbtn" data-action="nc-del-contact" data-c="' + j + '"' + dis + ">Remove</button></div>"
+        : "";
+      if (c.picked) {
+        var p = c.picked;
+        var lines = [p.title].concat(p.emails || [], p.phones || []).filter(Boolean);
+        return '<div class="fop-nc__contact" data-c="' + j + '">' + head +
+          '<div class="fop-party fop-nc__picked"><div class="fop-party__top"><span class="fop-party__lbl">Existing contact</span><span class="fop-party__topr">' +
+          '<button type="button" class="fop-linkbtn" data-action="nc-unpick" data-c="' + j + '"' + dis + ">Change</button></span></div>" +
+          '<div class="fop-party__name">' + esc(ncPersonName(p) || (p.emails || [])[0] || "(no name)") + "</div>" +
+          '<div class="fop-party__body"><div class="fop-party__addr">' + lines.map(function (l) { return "<div>" + esc(l) + "</div>"; }).join("") +
+          ((p.customers || []).length ? '<div class="fop-muted">Also at ' + esc(p.customers.map(function (x) { return x.name; }).join(", ")) + "</div>" : "") +
+          "</div></div></div>" + errHtml(er, "c" + j + "picked") + "</div>";
+      }
+      var ci = function (key, extra) {
+        return '<input class="fop-input' + bad(er, "c" + j + key) + '" id="' + cid + key + '" data-c="' + j + '" data-cf="' + key + '" value="' + esc(c[key]) + '" autocomplete="off"' + (extra || "") + dis + ">";
+      };
+      return '<div class="fop-nc__contact" data-c="' + j + '">' + head +
+        // Lookup: any HubSpot contact (contacts ?pick=1), picked as is.
+        field("fop-nc__f6", "Find an existing contact", '<div class="fop-ac">' +
+          '<input class="fop-input" id="' + cid + 'q" data-cq="' + j + '" value="' + esc(c.q) + '" placeholder="Name or email" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="' + cid + 'list"' + dis + ">" +
+          '<span class="fop-spinner fop-ac__spin" id="' + cid + 'spin" aria-hidden="true"></span>' +
+          '<div class="fop-ac__list" id="' + cid + 'list" role="listbox"></div></div>') +
+        '<div class="fop-nc__or fop-muted">or add a new one</div>' +
+        '<div class="fop-nc__grid">' +
+        field("fop-nc__f2", "First name", ci("firstname", ' maxlength="100"') + errHtml(er, "c" + j + "firstname")) +
+        field("fop-nc__f2", "Last name", ci("lastname", ' maxlength="100"')) +
+        field("fop-nc__f2", "Title", ci("title", ' maxlength="150"')) +
+        "</div>" +
+        '<label class="fop-label fop-nc__gap">Email</label>' +
+        c.emails.map(function (m, i) {
+          return '<div class="fop-nc__rowin"><input class="fop-input' + bad(er, "c" + j + "email" + i) + '" id="' + cid + "email-" + i + '" data-c="' + j + '" data-email="' + i + '" type="text" inputmode="email" autocapitalize="off" value="' + esc(m) + '" placeholder="name@example.com"' + dis + ">" +
+            (c.emails.length > 1 ? '<button type="button" class="fop-icon-btn" data-action="nc-del-email" data-c="' + j + '" data-i="' + i + '" aria-label="Remove email"' + dis + ">×</button>" : "") + "</div>" + errHtml(er, "c" + j + "email" + i);
         }).join("") +
-        '<button type="button" class="fop-linkbtn fop-nc__add" data-action="nc-add-email"' + dis + ">+ Add another email</button>" +
+        '<button type="button" class="fop-linkbtn fop-nc__add" data-action="nc-add-email" data-c="' + j + '"' + dis + ">+ Add another email</button>" +
         // Phones: the Customers panel's editor (2026-11-27, on request):
         // country picker, number parsed on blur, label, star (primary),
         // trash. Blur messages show at once; Create's check after a try.
         '<label class="fop-label fop-nc__gap">Phone</label>' +
-        '<div class="fcu-ed fop-nc__phones">' +
-        cuPhoneRowsHtml(f.phones, phoneRowErrs(er), dis, "nc-ph-") +
+        '<div class="fcu-ed fop-nc__phones" data-c="' + j + '">' +
+        cuPhoneRowsHtml(c.phones, phoneRowErrs(er, j), dis, cid + "ph-") +
         '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="ph-add"' + dis + ">+ Add phone</button>" +
-        "</div></div>") +
-
-        duplicatesHtml();
+        "</div></div>";
     }
 
     function actionsHtml() {
       var what = lockedBillTo ? "ship-to" : prospect() ? "prospect" : "customer";
       // In the panel a spacer pushes the Create bar to the bottom edge even
       // when the form is short (2026-12-09, on request: "pin that to the
-      // bottom no matter what"). Under 360px the button reads just "Create"
-      // (.fop-nc__what hidden, same request).
+      // bottom no matter what"). Under 425px the button reads just "Create"
+      // (.fop-nc__what hidden, same request; widened from 360px on 2026-12-09).
       return (embedded ? '<div class="fop-nc__push" aria-hidden="true"></div>' : "") +
         (st.error && !st.confirm ? '<div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" : "") +
         '<div class="fop-row fop-row--end fop-nc__actions">' +
@@ -8955,10 +9257,13 @@
       });
     }
 
+    // Through the 5 minute customer cache (2026-12-10, on request: speed
+    // audit #14), so a bill-to the Customers panel already loaded answers at
+    // once. A copy per caller, so nothing here changes the cached answer.
     function loadBillTo(id) {
       st.billTo = { loading: true, id: id };
       render();
-      getJson(API.customer, { e_customer_id: id }).then(function (d) {
+      loadCustomerData(id).then(function (d) {
         var b = d.bill_to;
         if (!b) throw new Error("No bill-to found for customer " + id + ".");
         st.billTo = { e_customer_id: String(b.e_customer_id), name: b.name || "", lines: ncAddressLines(b) };
@@ -8970,29 +9275,75 @@
       });
     }
 
-    function cleanEmails() { return f.emails.map(trim).filter(Boolean); }
-    // Row messages to show: the blur check's, plus Create's once tried.
-    function phoneRowErrs(er) {
+    // Row messages to show for contact j: the blur check's, plus Create's
+    // once tried.
+    function phoneRowErrs(er, j) {
       var out = {};
-      if (st.tried) Object.keys(er).forEach(function (k) { var m = /^phone(\d+)$/.exec(k); if (m) out[m[1]] = er[k]; });
-      Object.keys(phoneErr).forEach(function (i) { out[i] = phoneErr[i]; });
+      var re = new RegExp("^c" + j + "phone(\\d+)$");
+      if (st.tried) Object.keys(er).forEach(function (k) { var m = re.exec(k); if (m) out[m[1]] = er[k]; });
+      var pe = phoneErr[j] || {};
+      Object.keys(pe).forEach(function (i) { out[i] = pe[i]; });
       return out;
     }
-    // { number, description } as both create flows take them (description =
-    // the label). A prospect's go straight to HubSpot (all_phones, phone),
-    // as formatted ("+1 316-213-1089 ext9"). An Eclipse customer's go to
-    // Eclipse, which E Customers → HS copies to HubSpot: US / Canada
-    // numbers in the form Eclipse already holds ("316-213-1089 ext9"),
-    // others with their +code.
+    // A phone as the create flows take it. A prospect's go straight to
+    // HubSpot (all_phones, phone), as formatted ("+1 316-213-1089 ext9").
+    // An Eclipse customer's go to Eclipse, which E Customers → HS copies to
+    // HubSpot: US / Canada numbers in the form Eclipse already holds
+    // ("316-213-1089 ext9"), others with their +code.
+    function ncPhoneOut(n) {
+      n = trim(n);
+      if (prospect()) return n;
+      var m = /^\+1 (\d{3}-\d{3}-\d{4})( ext\d+)?$/.exec(n);
+      if (m) return m[1] + (m[2] || "");
+      // A picked contact's numbers come from HubSpot as typed there
+      // (often +13162131089): plain 10 digits get the same dashes.
+      var d = n.replace(/\D/g, "");
+      if (/^[+\d\s().-]+$/.test(n) && !/^\+(?!1)/.test(n) && (d.length === 10 || (d.length === 11 && d[0] === "1"))) {
+        d = d.slice(-10);
+        return d.slice(0, 3) + "-" + d.slice(3, 6) + "-" + d.slice(6);
+      }
+      return n;
+    }
+    // The contacts to send: new ones with anything typed, and picked ones.
+    // New: { firstname, lastname, title, emails: [..], phones: [{ number,
+    // description }] }; picked: { hs_id } (view: what the dialog shows).
+    function cleanContacts() {
+      return f.contacts.map(function (c) {
+        if (c.picked) return { hs_id: String(c.picked.id), view: c.picked };
+        var out = {
+          firstname: trim(c.firstname), lastname: trim(c.lastname), title: trim(c.title),
+          emails: c.emails.map(trim).filter(Boolean),
+          phones: cuPhonesToSave(c.phones).list.map(function (p) { return { number: ncPhoneOut(p.number), description: p.label }; }),
+        };
+        return out.firstname || out.lastname || out.title || out.emails.length || out.phones.length ? out : null;
+      }).filter(Boolean);
+    }
+    // The customer's own emails and phones: every contact's, plus the
+    // company's (Create in Eclipse), once each.
+    function cleanEmails() {
+      var seen = {}, out = [];
+      var add = function (m) { m = trim(m); var k = m.toLowerCase(); if (m && !seen[k]) { seen[k] = true; out.push(m); } };
+      cleanContacts().forEach(function (c) { (c.hs_id ? c.view.emails || [] : c.emails).forEach(add); });
+      carry.emails.forEach(add);
+      return out;
+    }
     function cleanPhones() {
-      return cuPhonesToSave(f.phones).list.map(function (p) {
-        var n = p.number;
-        if (!prospect()) {
-          var m = /^\+1 (\d{3}-\d{3}-\d{4})( ext\d+)?$/.exec(n);
-          if (m) n = m[1] + (m[2] || "");
-        }
-        return { number: n, description: p.label };
+      var seen = {}, out = [];
+      // Same number with or without +1: one entry.
+      var add = function (p) {
+        var k = String(p.number).toLowerCase().replace(/ext/, "x").replace(/[^\dx]/g, "").replace(/^1(?=\d{10}(x|$))/, "");
+        if (trim(p.number) && !seen[k]) { seen[k] = true; out.push(p); }
+      };
+      cleanContacts().forEach(function (c) {
+        if (c.hs_id) (c.view.phones || []).forEach(function (n) { add({ number: ncPhoneOut(n), description: "" }); });
+        else c.phones.forEach(add);
       });
+      carry.phones.forEach(function (p) { add({ number: ncPhoneOut(p.number), description: p.label || "" }); });
+      return out;
+    }
+    // What the flows get: the view is only for the dialog.
+    function contactsPayload() {
+      return cleanContacts().map(function (c) { return c.hs_id ? { hs_id: c.hs_id } : c; });
     }
 
     function resetCheck() {
@@ -9066,7 +9417,7 @@
         // Google's coordinates for the checked address (HubSpot latitude /
         // longitude); none when Google had no premise-level match.
         latitude: loc ? loc.lat : "", longitude: loc ? loc.lng : "",
-        emails: cleanEmails(), phones: cleanPhones(),
+        emails: cleanEmails(), phones: cleanPhones(), contacts: contactsPayload(),
         bill_to_id: shipOnly() ? st.billTo.e_customer_id : "",
         hs_owner_id: user.hs_owner_id || "", e_user_id: user.e_user_id || "",
         // Create in Eclipse: the existing HubSpot company to link.
@@ -9111,7 +9462,7 @@
         e_propane_customer: f.propane, description: trim(f.description),
         address: trim(f.address), address2: trim(f.address2), city: trim(f.city), state: f.state, zip: trim(f.zip).replace(/[\s-]/g, ""),
         latitude: loc ? loc.lat : "", longitude: loc ? loc.lng : "",
-        emails: cleanEmails(), phones: cleanPhones(),
+        emails: cleanEmails(), phones: cleanPhones(), contacts: contactsPayload(),
         hs_owner_id: user.hs_owner_id || "", e_user_id: user.e_user_id || "",
       }).then(function (d) {
         var done = Object.assign({ prospect: true }, d);
@@ -9245,16 +9596,95 @@
       });
     }
 
+    // ── Existing contact lookup (2026-12-09, on request: "there needs to be
+    // a lookup for existing contacts as well"): any HubSpot contact, every
+    // rep (contacts ?pick=1, from the hs_contacts warehouse copy). A pick is
+    // linked as is: the flows associate it to the new company and, for a
+    // customer, link or create its Eclipse contact. One list open at a time.
+    var ct = { c: -1, items: [], active: 0, open: false, seq: 0 };
+    function ctBusy(j, on) {
+      var sp = root.querySelector("#nc-c" + j + "-spin");
+      if (sp) sp.classList.toggle("fop-ac__spin--on", !!on);
+    }
+    var ctSearch = debounce(function (input) {
+      var j = +input.getAttribute("data-cq");
+      var q = input.value.trim();
+      if (document.activeElement !== input) { ctBusy(j, false); return; }
+      if (q.length < 2) { ctBusy(j, false); ctClose(); return; }
+      var seq = ++ct.seq;
+      getJson(CONTACTS_API, { pick: "1", q: q.toLowerCase() }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (seq !== ct.seq) return;
+        ctBusy(j, false);
+        if (document.activeElement !== input) return;
+        var taken = {};
+        f.contacts.forEach(function (c) { if (c.picked) taken[c.picked.id] = true; });
+        // Create in Eclipse: the company's own contacts are already on it.
+        var items = (d.contacts || []).filter(function (x) {
+          return !taken[x.id] && !(pre && pre.hs_id && (x.customers || []).some(function (y) { return String(y.hs_id) === String(pre.hs_id); }));
+        });
+        ctShow(j, input, items, items.length ? "" : "No contacts match");
+      }).catch(function (err) {
+        if (seq === ct.seq) ctBusy(j, false);
+        if (seq === ct.seq && document.activeElement === input) ctShow(j, input, [], "Search failed: " + err.message);
+      });
+    }, 250);
+    function ctShow(j, input, items, msg) {
+      if (ct.open && ct.c !== j) ctClose();
+      var list = root.querySelector("#nc-c" + j + "-list");
+      if (!list) return;
+      ct.c = j; ct.items = items; ct.active = 0; ct.open = true;
+      list.innerHTML = msg ? '<div class="fop-ac__msg">' + esc(msg) + "</div>" : items.map(function (it, i) {
+        var sub = [it.title, (it.emails || [])[0], (it.customers || []).map(function (x) { return x.name; }).slice(0, 2).join(", ")].filter(Boolean).join(" · ");
+        return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-ctpick="' + i + '" role="option">' +
+          "<b>" + esc(ncPersonName(it) || (it.emails || [])[0] || "(no name)") + "</b>" + (sub ? ' <span class="fop-muted">' + esc(sub) + "</span>" : "") + "</div>";
+      }).join("");
+      list.classList.add("fop-ac__list--open");
+      input.setAttribute("aria-expanded", "true");
+    }
+    function ctClose() {
+      if (ct.c < 0) return;
+      var list = root.querySelector("#nc-c" + ct.c + "-list");
+      if (list) { list.classList.remove("fop-ac__list--open"); list.innerHTML = ""; }
+      var input = root.querySelector("#nc-c" + ct.c + "-q");
+      if (input) input.setAttribute("aria-expanded", "false");
+      ct.open = false; ct.items = []; ct.c = -1;
+    }
+    function ctPick(i) {
+      var it = ct.items[i], j = ct.c;
+      if (!it || !f.contacts[j]) return;
+      ctClose();
+      ct.seq++;   // drop any search still in flight
+      // Anything typed in this block is replaced by the picked contact.
+      var c = f.contacts[j];
+      c.picked = {
+        id: String(it.id), firstname: it.firstname || "", lastname: it.lastname || "", title: it.title || "",
+        emails: it.emails || [], phones: it.phones || [], customers: it.customers || [],
+      };
+      c.q = ""; c.firstname = ""; c.lastname = ""; c.title = ""; c.emails = [""]; c.phones = [cuNewPhoneRow()];
+      phoneErr[j] = {};
+      if (st.check) resetCheck();
+      st.error = "";
+      render();
+    }
+
     // ── Events ──
     root.addEventListener("input", function (e) {
       var t = e.target;
       if (t.id === "nc-billto-search") { btSearch(t); return; }
       var key = t.getAttribute("data-f");
       var redraw = !!st.check || st.tried || !!st.error;
+      if (t.hasAttribute("data-cq")) {
+        // The contact lookup's text is not a value: no check reset.
+        f.contacts[+t.getAttribute("data-cq")].q = t.value;
+        ctBusy(+t.getAttribute("data-cq"), t.value.trim().length >= 2);
+        ctSearch(t);
+        return;
+      }
       if (key) {
         f[key] = t.value;
         if (key === "address") { addrBusy(t.value.trim().length >= 3); addrSearch(t); }
-      } else if (t.hasAttribute("data-email")) f.emails[+t.getAttribute("data-email")] = t.value;
+      } else if (t.hasAttribute("data-cf")) f.contacts[+t.getAttribute("data-c")][t.getAttribute("data-cf")] = t.value;
+      else if (t.hasAttribute("data-email")) f.contacts[+t.getAttribute("data-c")].emails[+t.getAttribute("data-email")] = t.value;
       else return;
       // Any edit after a check means checking again on Create.
       if (st.check) resetCheck();
@@ -9265,13 +9695,18 @@
     // Phone rows (shared with the Customers panel): typing only stores the
     // text, Custom… redraws with its box focused, the number is parsed when
     // focus leaves the number and its country picker.
+    // Each contact has its own rows: the wrapper's data-c says whose, and
+    // the shared helpers look rows up inside that wrapper only.
+    function phoneBox(el) { return el && el.closest ? el.closest(".fop-nc__phones") : null; }
     function onPhoneRowEvent(e) {
-      if (!e.target.closest || !e.target.closest(".fop-nc__phones")) return;
-      var res = cuPhoneRowInput(e, f.phones, phoneErr, root);
+      var box = phoneBox(e.target);
+      if (!box) return;
+      var j = +box.getAttribute("data-c");
+      var res = cuPhoneRowInput(e, f.contacts[j].phones, phoneErr[j], box);
       if (!res) return;
       if (st.check) resetCheck();
       st.error = "";
-      if (res.focus) { render(); var el = root.querySelector(".fop-nc__phones " + res.focus); if (el) el.focus(); }
+      if (res.focus) { render(); var el = root.querySelector('.fop-nc__phones[data-c="' + j + '"] ' + res.focus); if (el) el.focus(); }
       else paintLive();
     }
     root.addEventListener("input", onPhoneRowEvent);
@@ -9289,11 +9724,13 @@
     root.addEventListener("change", syncFlag);
     root.addEventListener("click", syncFlag);
     root.addEventListener("focusout", function (e) {
-      if (!e.target.closest || !e.target.closest(".fop-nc__phones")) return;
-      if (cuPhoneLabelBlur(e, f.phones)) return;
+      var box = phoneBox(e.target);
+      if (!box) return;
+      var j = +box.getAttribute("data-c");
+      if (cuPhoneLabelBlur(e, f.contacts[j].phones)) return;
       var g = e.target.closest(".fcu-ph__group");
       if (!g || (e.relatedTarget && g.contains(e.relatedTarget))) return;
-      cuCheckPhoneRow(root, f.phones, phoneErr, +g.getAttribute("data-i"));
+      cuCheckPhoneRow(box, f.contacts[j].phones, phoneErr[j], +g.getAttribute("data-i"));
       paintLive();
     });
     root.addEventListener("change", function (e) {
@@ -9312,7 +9749,19 @@
       }
       // Escape the form uses itself (lists, the confirm dialog) is marked
       // handled, so an embedding page does not also close its panel.
-      if (e.key === "Escape" && (addr.open || bt.open || st.confirm)) e.preventDefault();
+      if (e.key === "Escape" && (addr.open || bt.open || ct.open || st.confirm)) e.preventDefault();
+      if (e.target.hasAttribute && e.target.hasAttribute("data-cq") && ct.open && ct.items.length) {
+        var cOpts = root.querySelectorAll("#nc-c" + ct.c + "-list .fop-ac__item");
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          ct.active = (ct.active + (e.key === "ArrowDown" ? 1 : -1) + ct.items.length) % ct.items.length;
+          for (var k = 0; k < cOpts.length; k++) cOpts[k].classList.toggle("fop-ac__item--active", k === ct.active);
+          if (cOpts[ct.active]) cOpts[ct.active].scrollIntoView({ block: "nearest" });
+          return;
+        }
+        if (e.key === "Enter") { e.preventDefault(); ctPick(ct.active); return; }
+      }
+      if (e.key === "Escape" && ct.open) { ctClose(); return; }
       if (e.target.id === "nc-address" && addr.open && addr.items.length) {
         var opts = root.querySelectorAll("#nc-addr-list .fop-ac__item");
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -9346,8 +9795,11 @@
       if (item) { e.preventDefault(); btPick(+item.getAttribute("data-bt")); }
       var place = e.target.closest("[data-addr]");
       if (place) { e.preventDefault(); addrPick(+place.getAttribute("data-addr")); }
+      var who = e.target.closest("[data-ctpick]");
+      if (who) { e.preventDefault(); ctPick(+who.getAttribute("data-ctpick")); }
     });
     root.addEventListener("focusout", function (e) {
+      if (e.target.hasAttribute && e.target.hasAttribute("data-cq")) setTimeout(ctClose, 150);
       if (e.target.id === "nc-billto-search") setTimeout(btClose, 150);
       if (e.target.id === "nc-address") setTimeout(addrClose, 150);
     });
@@ -9371,21 +9823,38 @@
       var btn = e.target.closest("[data-action]");
       if (!btn || btn.disabled) return;
       var i = +btn.getAttribute("data-i");
+      var cj = btn.hasAttribute("data-c") ? +btn.getAttribute("data-c") : -1;
+      var box = phoneBox(btn);
+      if (box) cj = +box.getAttribute("data-c");
+      var con = f.contacts[cj];
       switch (btn.getAttribute("data-action")) {
         case "nc-close": if (opts.onClose) opts.onClose(); break;
         case "nc-create": requestCreate(); break;
         case "nc-confirm-yes": create(); break;
         case "nc-confirm-no": st.confirm = false; st.error = ""; render(); break;
-        case "nc-add-email": f.emails.push(""); render(); focusId("nc-email-" + (f.emails.length - 1)); break;
-        case "nc-del-email": f.emails.splice(i, 1); render(); break;
+        case "nc-add-email": con.emails.push(""); render(); focusId("nc-c" + cj + "-email-" + (con.emails.length - 1)); break;
+        case "nc-del-email": con.emails.splice(i, 1); render(); break;
         case "ph-add": case "ph-del": case "ph-primary": {
-          var focus = cuPhoneRowAction(btn.getAttribute("data-action"), i, f.phones, phoneErr);
+          if (!con) break;
+          var focus = cuPhoneRowAction(btn.getAttribute("data-action"), i, con.phones, phoneErr[cj]);
           if (st.check) resetCheck();
           render();
-          var pf = focus && root.querySelector(".fop-nc__phones " + focus);
+          var pf = focus && root.querySelector('.fop-nc__phones[data-c="' + cj + '"] ' + focus);
           if (pf) pf.focus();
           break;
         }
+        case "nc-add-contact":
+          f.contacts.push(ncNewContact()); phoneErr.push({});
+          cuSetPhoneRegions(f.contacts[f.contacts.length - 1].phones);
+          render(); focusId("nc-c" + (f.contacts.length - 1) + "-q");
+          break;
+        case "nc-del-contact":
+          ctClose();
+          f.contacts.splice(cj, 1); phoneErr.splice(cj, 1);
+          if (!f.contacts.length) { f.contacts.push(ncNewContact()); phoneErr.push({}); }
+          render();
+          break;
+        case "nc-unpick": con.picked = null; con.q = ""; render(); focusId("nc-c" + cj + "-q"); break;
         case "nc-billto-change": st.billTo = null; resetCheck(); render(); focusId("nc-billto-search"); break;
         case "nc-reload-options": loadOptions(); break;
         case "nc-retry-check": resetCheck(); requestCreate(); break;
@@ -9424,7 +9893,7 @@
     // with the plain 7-digit check.
     cuLoadPhoneLib().then(function (lib) {
       cuPhoneRegions(lib);
-      cuSetPhoneRegions(f.phones);
+      f.contacts.forEach(function (c) { cuSetPhoneRegions(c.phones); });
       if (!st.done) render();
     }).catch(function () { /* plain check */ });
     return {
@@ -9435,7 +9904,10 @@
         if (pre) return snapForm() !== openSnap || !!st.billTo;
         return !!(trim(f.name) || trim(f.domain) || (f.kind && !lockedBillTo && f.kind !== (opts.kind || "")) || f.flags.length || trim(f.address) || trim(f.address2) || trim(f.city) ||
           f.state || trim(f.zip) || f.propane || f.industry || trim(f.description) || st.billTo ||
-          f.emails.some(trim) || f.phones.some(function (p) { return trim(p.number) || trim(p.label); }));
+          f.contacts.some(function (c) {
+            return c.picked || trim(c.firstname) || trim(c.lastname) || trim(c.title) || c.emails.some(trim) ||
+              c.phones.some(function (p) { return trim(p.number) || trim(p.label); });
+          }));
       },
     };
   }
@@ -9672,7 +10144,7 @@
     "82005309": "Dharmendra Deval",
   };
   // blankLabel: the "no owner picked" option, "Pick an owner" unless given
-  // (the Executive Dash says "All deals").
+  // (the Executive Dash says "All owners").
   function cuOwnerSelectHtml(blankLabel) {
     return '<select class="fop-input fcu-owner" data-cell="owner" aria-label="Owner"><option value="">' + esc(blankLabel || "Pick an owner") + "</option></select>";
   }
@@ -10135,6 +10607,13 @@
   function cuWithCopy(text, what, between) {
     var t = String(text == null ? "" : text), i = t.lastIndexOf(" ");
     return esc(t.slice(0, i + 1)) + '<span class="fcu-nobr">' + esc(t.slice(i + 1)) + (between || "") + cuCopyBtn(t, what) + "</span>";
+  }
+  // A HubSpot contact's phones (2026-12-09, contacts got the customers'
+  // all_phones): its all_phones lines with their labels when it has them,
+  // else its plain phones (the warehouse's phones[]). [{ number, label }].
+  function ctPhoneList(c) {
+    if (c && String(c.all_phones || "").trim()) return cuParsePhones(c.all_phones);
+    return ((c && c.phones) || []).map(function (v) { return { number: cuPhoneDisplay(v), label: "" }; });
   }
   function cuPhonesHtml(list, what) {
     if (!list.length) return '<span class="fcu-empty">--</span>';
@@ -10631,7 +11110,7 @@
     // The CRM's check on blur (cuCheckPhoneRow(), shared).
     panel.addEventListener("focusout", function (ev) {
       var g = ev.target.closest && ev.target.closest(".fcu-ph__group");
-      if (!g || !edit || edit.key !== "phones") return;
+      if (!g || !edit || edit.key !== "phones" || g.closest("[data-ct-phones]")) return;
       if (ev.relatedTarget && g.contains(ev.relatedTarget)) return;
       cuCheckPhoneRow(panel, edit.draft, edit.rowErr, +g.getAttribute("data-i"));
       syncSave();
@@ -10658,7 +11137,7 @@
       e.saving = true;
       e.error = "";
       paintEdit(e.key);
-      postJson(CU_UPDATE_API, { hs_id: e.r.hs_id, properties: props }).then(function (d) {
+      postJson(CU_UPDATE_API, { hs_id: e.r.hs_id, properties: props }, clearCustomerUpdate(props)).then(function (d) {
         var c = (d && d.customer) || {};
         ["description", "industry", "ph_type", "all_phones", "email", "prospecting_stage", "disqualified_reason"].forEach(function (k) { if (c[k] !== undefined) e.r[k] = c[k]; });
         if (edit === e) edit = null;
@@ -10680,7 +11159,8 @@
             }
           }
         }
-        if (hooks.saved) hooks.saved(e.r);
+        // info (2026-12-10): which property was saved and the flow's answer.
+        if (hooks.saved) hooks.saved(e.r, { key: e.key, customer: c });
       }).catch(function (err) {
         e.saving = false;
         e.error = (err && err.message) || "Could not save. Nothing was changed.";
@@ -10693,6 +11173,7 @@
       var t = ev.target;
       var f = t.getAttribute && t.getAttribute("data-ed");
       if (!edit || !f) return;
+      if (t.closest && t.closest("[data-ct-phones]")) return;
       if (f === "reason") { edit.reason = t.value; syncSave(); return; }
       if (f === "value") {
         var hadReason = needsReason(edit);
@@ -10714,6 +11195,7 @@
       setTimeout(syncSave, 0);
     }
     panel.addEventListener("focusout", function (ev) {
+      if (ev.target.closest && ev.target.closest("[data-ct-phones]")) return;
       if (edit && edit.key === "phones" && cuPhoneLabelBlur(ev, edit.draft)) syncSave();
       // Emails: a custom label that matches a preset becomes the preset; an
       // address is trimmed and lower-cased on blur (not redrawn, so a click
@@ -10741,6 +11223,8 @@
     // Clicks for the editor; true when handled.
     function onEditClick(e) {
       var t = e.target;
+      // The contact forms' phone rows (Contacts tab) have their own handler.
+      if (t.closest && t.closest("[data-ct-phones]")) return ctPhonesClick(t);
       // The backdrop behind the pinned editor (phones): closes it when
       // nothing has changed, otherwise does nothing (2026-11-27, on request).
       if (t.classList && t.classList.contains("fcu-ed-scrim")) {
@@ -10888,6 +11372,8 @@
         if (kit.selected !== r) return;
         // Contacts first (one fast warehouse query), then the orders.
         if (r.hs_id) ctLoad(r);
+        // Purchases (2026-12-09): one warehouse query; its tab appears when it has orders.
+        puLoad(r);
         var orders = r.e_customer_id
           ? loadCustomerData(r.e_customer_id).then(function (d) {
               var bt = d && d.bill_to && d.bill_to.e_customer_id;
@@ -10938,14 +11424,167 @@
         return '<button type="button" class="fop-tab' + (on ? " fop-tab--active" : "") + '" role="tab" aria-selected="' + on +
           '" data-action="mail-tab" data-tab="' + key + '">' + label + "</button>";
       }
-      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Customer") + tab("contacts", "Contacts") + tab("emails", "Emails") + "</div>";
+      // Purchases (2026-12-09, on request: "only show the tab when they have
+      // at least 1 order"): added once puLoad() has an answer with orders.
+      return '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Customer">' + tab("details", "Customer") + tab("contacts", "Contacts") + tab("emails", "Emails") +
+        (puHas(r) ? tab("purchases", "Purchases") : "") + "</div>";
+    }
+
+    // ── Sales summary (2026-12-09, on request) ──
+    // HubSpot's sales_summary, written daily by `sales summary: daily`
+    // (n8n-flows/sales-summary.sdk.js): two read-only markdown bullets right
+    // above the tabs. Only "- " bullets and **bold** are rendered; the rest is
+    // escaped text.
+    function salesSummaryHtml(r) {
+      var t = String(r.sales_summary || "").replace(/\r/g, "").trim();
+      if (!t) return "";
+      function inline(s) { return esc(s).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"); }
+      var items = t.split("\n").filter(function (ln) { return ln.trim(); }).map(function (ln) {
+        var m = /^\s*[-*]\s+(.*)$/.exec(ln);
+        return m ? "<li>" + inline(m[1]) + "</li>" : '<li class="fcu-summary__p">' + inline(ln.trim()) + "</li>";
+      });
+      return '<ul class="fcu-summary" aria-label="Sales summary">' + items.join("") + "</ul>";
+    }
+
+    // ── Purchases tab (2026-12-09, on request) ──
+    // The client asked for equipment info per customer: serial numbers,
+    // dollar amounts, $ by GL type, the full equipment list by serial.
+    // e-order-placement/customer-purchases (n8n-flows/customer-purchases.sdk.js)
+    // answers this customer's own booked orders (ship-to = this customer; no
+    // bids, no cancels) from the warehouse. Serial = the description's first
+    // word when it holds a digit. The GL switch is local (no reload).
+    var PURCHASES_API = N8N + "e-order-placement/customer-purchases";
+    var PU_MAIN = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR"];
+    var PU_EXTRA = ["FTTK", "OTHE", "OTPT"];
+    var PU_EQUIP = { FTHE: 1, LPHE: 1, OTHE: 1, FTTK: 1, TRLR: 1 };
+    var pu = { id: "", data: null, gl: "ALL", seq: 0 };
+    function puBox() { return panel.querySelector('[data-pane="purchases"]'); }
+    function puHas(r) {
+      return !!(r && r.hs_id && r.e_customer_id && pu.id === String(r.e_customer_id) && pu.data && Number(pu.data.orders) > 0);
+    }
+    // GL codes outside the switch (non-revenue numbers, no GL) group as Other.
+    function puKey(gl) { gl = String(gl || ""); return PU_MAIN.indexOf(gl) >= 0 || PU_EXTRA.indexOf(gl) >= 0 ? gl : "OTHER"; }
+    function puDate(ymd) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
+      if (!m) return "";
+      return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    }
+    function puLoad(r) {
+      if (!r || !r.hs_id || !r.e_customer_id) return;
+      var id = String(r.e_customer_id);
+      if (pu.id === id && pu.data) { puReady(r); return; }
+      var seq = ++pu.seq;
+      cachedGetJson(PURCHASES_API, { e_customer_id: id }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (seq !== pu.seq) return;
+        pu.id = id;
+        pu.data = d || null;
+        if (kit.selected === r) puReady(r);
+      }).catch(function () { /* no answer: no Purchases tab */ });
+    }
+    // The answer is in: show the tab (repaint the tab strip) when there are orders.
+    function puReady(r) {
+      if (!puHas(r) || panel.querySelector('[data-action="mail-tab"][data-tab="purchases"]')) return;
+      var tabs = panel.querySelector(".fcu-tabs");
+      if (tabs) tabs.outerHTML = mailTabsHtml(r);
+      if (mailTab === "purchases") puPaint();
+    }
+    function puPaint() {
+      var box = puBox();
+      var d = pu.data;
+      if (!box || !d) return;
+      var byGl = d.by_gl || [];
+      var present = {};
+      byGl.forEach(function (g) { present[puKey(g.gl)] = true; });
+      // No Other button (2026-12-10, on request); Other stays a row in By GL type.
+      var keys = ["ALL"].concat(PU_MAIN, PU_EXTRA.filter(function (k) { return present[k]; }));
+      var gl = keys.indexOf(pu.gl) >= 0 ? pu.gl : "ALL";
+      pu.gl = gl;
+      function inGl(x) { return gl === "ALL" || puKey(x.gl) === gl; }
+      var groups = byGl.filter(inGl);
+      var amount = gl === "ALL" ? Number(d.total) || 0 : groups.reduce(function (a, g) { return a + (Number(g.amount) || 0); }, 0);
+      var lineCount = groups.reduce(function (a, g) { return a + (Number(g.lines) || 0); }, 0);
+      var orders = gl === "ALL" ? Number(d.orders) || 0 : groups.length === 1 ? Number(groups[0].orders) || 0 : null;
+      function tile(label, val) {
+        return '<div class="fpu-tile"><div class="fpu-tile__lbl">' + label + '</div><div class="fpu-tile__val">' + val + "</div></div>";
+      }
+      function orderLink(x) {
+        // Opens in the slide-over orders panel, as Orders then the order would
+        // (2026-12-10, on request); Cmd / Ctrl / middle click still opens a new tab.
+        return '<a class="fcu-link" data-action="pu-order" data-order="' + esc(x.e_sorder_id) + '" title="Open this order" href="' +
+          esc(withActAs(opBase() + "", { e_sorder_id: x.e_sorder_id })) + '">' + esc(x.order) + "</a>";
+      }
+      function qtyPrice(x) {
+        var q = Number(x.qty) || 0;
+        return esc(String(+q.toFixed(4))) + " &times; " + esc(money(Number(x.price) || 0));
+      }
+      var html = '<div class="fcu-toolbar fpu-gls"><div class="fcu-toggle" role="group" aria-label="GL type">' +
+        keys.map(function (k) {
+          var label = k === "ALL" ? "All" : k === "OTHER" ? "Other" : k;
+          return '<button type="button" data-action="mail-pu-gl" data-gl="' + k + '" aria-pressed="' + (k === gl ? "true" : "false") + '"' +
+            (k !== "ALL" && !present[k] ? ' class="fpu-gl--none" title="No ' + esc(label) + ' purchases"' : "") + ">" + esc(label) + "</button>";
+        }).join("") + "</div></div>" +
+        '<div class="fpu-tiles">' + tile("Amount", esc(money(amount))) +
+        tile("Orders", orders == null ? "--" : esc(String(orders))) + tile("Lines", esc(String(lineCount))) +
+        tile("Last order", esc(puDate(d.last_order) || "--")) + "</div>";
+      // $ by GL type (All only): each row switches to that GL.
+      if (gl === "ALL" && byGl.length) {
+        var sums = {};
+        byGl.forEach(function (g) { var k = puKey(g.gl); sums[k] = (sums[k] || 0) + (Number(g.amount) || 0); });
+        var total = Number(d.total) || 0;
+        html += '<h3 class="fpu-h">By GL type</h3><ul class="fpu-gl-list">' +
+          Object.keys(sums).sort(function (a, b) { return sums[b] - sums[a]; }).map(function (k) {
+            var pct = total > 0 ? Math.round(sums[k] / total * 100) : 0;
+            var tag = k === "OTHER" ? "span" : "button";
+            return "<li><" + tag + (k === "OTHER" ? ' class="fpu-gl-list__row"' : ' type="button" data-action="mail-pu-gl" data-gl="' + k + '"') + ">" +
+              '<span class="fpu-gl-list__k">' + esc(k === "OTHER" ? "Other" : k) + "</span>" +
+              '<span class="fpu-gl-list__bar"><span style="width:' + Math.max(0, Math.min(100, pct)) + '%"></span></span>' +
+              '<span class="fpu-gl-list__v">' + esc(money(sums[k])) + "</span></" + tag + "></li>";
+          }).join("") + "</ul>";
+      }
+      // Equipment by serial (equipment GL types: FTHE, LPHE, OTHE, FTTK, TRLR).
+      if (gl === "ALL" || PU_EQUIP[gl]) {
+        var eq = (d.equipment || []).filter(inGl);
+        html += '<h3 class="fpu-h">Equipment' + (eq.length ? " <span class=\"fop-muted\">(" + esc(String(eq.length)) + ")</span>" : "") + "</h3>";
+        if (!eq.length) html += '<div class="fop-muted fpu-empty">No equipment purchases.</div>';
+        else {
+          html += '<ul class="fpu-list">' + eq.map(function (x) {
+            return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' +
+              (x.serial ? '<span class="fpu-serial">' + esc(x.serial) + "</span>" : '<span class="fpu-serial fpu-serial--none">No serial</span>') +
+              esc(x.name || "") + '</span><span class="fpu-row__amt">' + esc(money(Number(x.amount) || 0)) + "</span></div>" +
+              '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + "</div></li>";
+          }).join("") + "</ul>";
+          if (gl === "ALL" && Number(d.equipment_count) > (d.equipment || []).length) {
+            html += '<div class="fop-muted fpu-more">Newest ' + esc(String((d.equipment || []).length)) + " of " + esc(String(d.equipment_count)) + " equipment lines.</div>";
+          }
+        }
+      }
+      // Every line for the GL, newest first (equipment GLs show only the list above).
+      if (!PU_EQUIP[gl]) {
+        var lines = (d.lines || []).filter(inGl);
+        html += '<h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : esc(gl === "OTHER" ? "Other" : gl) + " lines") + "</h3>";
+        if (!lines.length) html += '<div class="fop-muted fpu-empty">No lines.</div>';
+        else {
+          html += '<ul class="fpu-list">' + lines.map(function (x) {
+            return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' + esc(x.name || "") + "</span>" +
+              '<span class="fpu-row__amt">' + esc(money(Number(x.amount) || 0)) + "</span></div>" +
+              '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) +
+              (x.serial ? " &middot; " + esc(x.serial) : "") + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + "</div></li>";
+          }).join("") + "</ul>";
+          if (Number(d.line_count) > (d.lines || []).length) {
+            html += '<div class="fop-muted fpu-more">Newest ' + esc(String((d.lines || []).length)) + " of " + esc(String(d.line_count)) + " lines" +
+              (gl === "ALL" ? "" : " (filtered from those)") + ".</div>";
+          }
+        }
+      }
+      html += '<div class="fop-muted fpu-note">This customer\'s own booked orders (no bids or cancels). Amounts are line totals before tax and freight.</div>';
+      box.innerHTML = html;
     }
     function mailBox() { return panel.querySelector('[data-pane="emails"]'); }
     function mailReset() { mailReading = ""; mailLoadingFor = ""; mailSeq++; mailReadSeq++; clearTimeout(preloadTimer); }
     function mailSetTab(key) {
       var r = kit.selected;
       if (!r || !r.hs_id) return;
-      mailTab = key === "emails" || key === "contacts" ? key : "details";
+      mailTab = key === "emails" || key === "contacts" || (key === "purchases" && puHas(r)) ? key : "details";
       panel.querySelectorAll('[data-action="mail-tab"]').forEach(function (b) {
         var on = b.getAttribute("data-tab") === mailTab;
         b.classList.toggle("fop-tab--active", on);
@@ -10957,6 +11596,9 @@
       var cts = ctBox();
       if (box) box.hidden = mailTab !== "emails";
       if (cts) cts.hidden = mailTab !== "contacts";
+      var pus = puBox();
+      if (pus) pus.hidden = mailTab !== "purchases";
+      if (mailTab === "purchases") puPaint();
       if (mailTab === "emails") mailShow(r);
       else mailReading = "";
       if (mailTab === "contacts") ctLoad(r);
@@ -11483,6 +12125,7 @@
       var act = b.getAttribute("data-action");
       if (!r) return true;
       if (act === "mail-tab") mailSetTab(b.getAttribute("data-tab"));
+      else if (act === "mail-pu-gl") { pu.gl = b.getAttribute("data-gl") || "ALL"; puPaint(); }
       else if (act === "mail-open") mailOpen(r, b.getAttribute("data-email"));
       else if (mailThreadClick(b)) { /* a thread card, caret, ••• or older */ }
       else if (act === "mail-back") mailBack();
@@ -11572,7 +12215,7 @@
           '" title="Edit this contact" aria-label="Edit ' + esc(ctName(c)) + '">' + lucideIcon("pencil") + "</button></div>" +
           prop("Title", c.title ? esc(c.title) : '<span class="fcu-empty">--</span>') +
           prop("Emails", vals(c.emails, "email")) +
-          prop("Phones", vals(c.phones, "phone")) +
+          prop("Phones", cuPhonesHtml(ctPhoneList(c), "phone")) +
           prop("# emails", n
             ? '<button type="button" class="fcu-link fct-count" data-action="mail-ct-emails" data-contact="' + esc(c.id) +
               '" data-name="' + esc(ctName(c)) + '" title="Show the emails with this contact">' + n + "</button>"
@@ -11595,7 +12238,8 @@
     // (the contact is owned by the customer's owner; the flow refuses an
     // email already on a contact with 409 and its id, offered as "Link it
     // instead"). Link: contacts ?q= (the flow keeps reps to their own
-    // contacts), then CONTACT_LINK_API. Both reload the tab after.
+    // contacts), then CONTACT_LINK_API. Link reloads the tab after (its answer
+    // has no contact row); Create adds the answer's row (2026-12-10).
     var ct = { hs: "", mode: "", form: {}, q: "", req: 0, list: [], loading: false, err: "", dup: null, busy: false, note: "", ids: {}, byId: {}, last: null, edit: null };
     var CT_FIELDS = [
       { key: "firstname", label: "First name", max: 100, auto: "given-name" },
@@ -11608,7 +12252,8 @@
       ct = { hs: r && r.hs_id ? String(r.hs_id) : "", mode: "", form: {}, q: "", req: ct.req + 1, list: [], loading: false, err: "", dup: null, busy: false, note: "", ids: {}, byId: {}, last: null, edit: null };
     }
     function ctDirty() {
-      return ct.mode === "create" && CT_FIELDS.some(function (f) { return String(ct.form[f.key] || "").trim(); });
+      return ct.mode === "create" && (CT_FIELDS.some(function (f) { return f.key !== "phone" && String(ct.form[f.key] || "").trim(); }) ||
+        (ct.form.phones || []).some(function (p) { return String(p.number || "").trim(); }));
     }
     // ── Email and phone in the contact forms (2026-12-08, on request: "phone
     // needs the regular lookup thing. this is an invalid number" and "email
@@ -11626,15 +12271,65 @@
       var errHtml = '<span class="fcu-ed__err" data-ct-ferr="' + f.key + '" role="alert"' + (err ? "" : " hidden") + ">" + esc(err) + "</span>";
       var cls = "fop-input" + (err ? " fop-input--err" : "");
       if (f.key === "phone") {
-        if (cuPhoneRegionList && !st.phoneRegion) st.phoneRegion = cuRegionForNumber(st.phone, CU_PHONE_REGION) || CU_PHONE_REGION;
-        return '<div class="fct-form__field"><span>' + f.label + '</span><div class="fcu-ph__group" data-ct-phone>' +
-          (cuPhoneRegionList ? ctCountryHtml(st.phoneRegion) : "") +
-          '<input class="' + cls + ' fcu-ph__num" name="phone" type="tel" maxlength="64" placeholder="888-234-5678 ext9" autocomplete="' + auto +
-          '" aria-label="Phone" value="' + esc(st.phone || "") + '"></div>' + errHtml + "</div>";
+        // Phones with labels (2026-12-09, on request: "the create-contact
+        // flow in the customer contact tab also needs labels, and the
+        // edit-contact thing"): the Customers panel's phone rows (country,
+        // number checked on blur, label, star = primary, trash), all of a
+        // contact's phones, saved as all_phones. Rows in st.phones, their
+        // messages in st.$phErr.
+        ctPhoneRows(st);
+        return '<div class="fct-form__wide fct-form__field"><span>Phones</span>' +
+          '<div class="fcu-ed fct-phones" data-ct-phones>' + ctPhonesInner(st) + "</div></div>";
       }
       return '<label' + (f.wide ? ' class="fct-form__wide"' : "") + ">" + f.label +
         '<input class="' + cls + '" name="' + f.key + '" type="' + (f.type || "text") + '" maxlength="' + f.max + '" autocomplete="' + auto + '"' +
         (f.key === "email" ? ' autocapitalize="off" spellcheck="false"' : "") + ' value="' + esc(st[f.key] || "") + '">' + errHtml + "</label>";
+    }
+    function ctPhoneRows(st) {
+      if (!st.phones || !st.phones.length) st.phones = [cuNewPhoneRow()];
+      st.$phErr = st.$phErr || {};
+      cuSetPhoneRegions(st.phones);
+      return st.phones;
+    }
+    function ctPhonesInner(st) {
+      return cuPhoneRowsHtml(st.phones, st.$phErr, "", "") +
+        '<button type="button" class="fop-linkbtn fcu-ph__add" data-action="ph-add">+ Add phone</button>';
+    }
+    // Redraws one form's phone rows (a row added, removed, made primary, a
+    // Custom… label picked, the parser loaded); focus: a selector inside.
+    function ctPhonesPaint(st, focus) {
+      var form = ctFormOf(st);
+      var box = form && form.querySelector("[data-ct-phones]");
+      if (!box) return;
+      ctPhoneRows(st);
+      box.innerHTML = ctPhonesInner(st);
+      var el = focus && box.querySelector(focus);
+      if (el) el.focus();
+    }
+    // Clicks inside the phone rows (+ Add phone, star, trash); true.
+    function ctPhonesClick(t) {
+      var a = t.closest("[data-action]");
+      var st = ctStateOf(t);
+      if (!a || !st) return true;
+      var focus = cuPhoneRowAction(a.getAttribute("data-action"), +a.getAttribute("data-i"), ctPhoneRows(st), st.$phErr);
+      if (focus != null) ctPhonesPaint(st, focus || undefined);
+      return true;
+    }
+    // [{ number, label }] for the flows, or null after showing row errors.
+    function ctPhonesOut(st) {
+      var res = cuPhonesToSave(ctPhoneRows(st));
+      if (Object.keys(res.errs).length) {
+        Object.keys(st.$phErr).forEach(function (k) { delete st.$phErr[k]; });
+        Object.keys(res.errs).forEach(function (k) { st.$phErr[k] = res.errs[k]; });
+        ctPhonesPaint(st);
+        return null;
+      }
+      return res.list;
+    }
+    // Compares two phone lists (number by digits, label as is).
+    function ctPhonesSig(list) {
+      return (list || []).filter(function (p) { return String(p.number || "").trim(); })
+        .map(function (p) { return cuPhoneKey(p.number) + "|" + cuPhoneLabel(p.label); }).join("\n");
     }
     function ctCountryHtml(region) {
       return '<select class="fop-input fcu-ph__country" name="phoneRegion" aria-label="Country">' +
@@ -11651,12 +12346,13 @@
         cuPhoneRegions(lib);
         var box = ctBox();
         if (!box) return;
-        box.querySelectorAll("[data-ct-phone]").forEach(function (g) {
-          if (g.querySelector("select")) return;
+        box.querySelectorAll("[data-ct-phones]").forEach(function (g) {
           var st = ctStateOf(g);
-          if (!st) return;
-          if (!st.phoneRegion) st.phoneRegion = cuRegionForNumber(st.phone, CU_PHONE_REGION) || CU_PHONE_REGION;
-          g.insertAdjacentHTML("afterbegin", ctCountryHtml(st.phoneRegion));
+          if (!st || g.querySelector(".fcu-ph__country")) return;
+          var had = document.activeElement && g.contains(document.activeElement) ? document.activeElement : null;
+          var keep = had && had.getAttribute("data-ed") && had.getAttribute("data-i") != null
+            ? '[data-ed="' + had.getAttribute("data-ed") + '"][data-i="' + had.getAttribute("data-i") + '"]' : "";
+          ctPhonesPaint(st, keep);
         });
       }).catch(function () { /* plain 7-digit check */ });
     }
@@ -11823,7 +12519,7 @@
       ct.busy = true;
       ct.err = "";
       ctPaintTool(false);
-      postJson(CONTACT_LINK_API, { contact_id: String(contactId), company_id: String(r.hs_id), action: "link" }).then(function (d) {
+      postJson(CONTACT_LINK_API, { contact_id: String(contactId), company_id: String(r.hs_id), action: "link" }, clearCompanyContacts(r.hs_id)).then(function (d) {
         if (kit.selected !== r) return;
         var keepNote = d && d.warning ? d.warning : "";
         ctReset(r);
@@ -11839,26 +12535,33 @@
     function ctCreate(r) {
       if (ct.busy) return;
       var f = {};
-      CT_FIELDS.forEach(function (x) { f[x.key] = String(ct.form[x.key] || "").trim(); });
+      CT_FIELDS.forEach(function (x) { if (x.key !== "phone") f[x.key] = String(ct.form[x.key] || "").trim(); });
+      var anyPhone = ctPhoneRows(ct.form).some(function (p) { return String(p.number || "").trim(); });
       ct.dup = null;
       if (!f.firstname && !f.lastname) ct.err = "Enter a first or last name.";
-      else if (!f.email && !f.phone) ct.err = "Enter an email or a phone.";
+      else if (!f.email && !anyPhone) ct.err = "Enter an email or a phone.";
       else ct.err = "";
       if (ct.err) { ctPaintTool(false); return; }
       var okEmail = ctApplyCheck(ct.form, "email");
-      var okPhone = ctApplyCheck(ct.form, "phone");
+      var phones = ctPhonesOut(ct.form);
       ctPaintTool(false);
-      if (!okEmail || !okPhone) return;
+      if (!okEmail || !phones) return;
       f.email = ct.form.email || "";
-      f.phone = ct.form.phone || "";
+      // phones: [{ number, label }], primary first; phone for an older flow.
+      f.phones = phones;
+      f.phone = phones.length ? phones[0].number : "";
       ct.busy = true;
       ctPaintTool(false);
-      postJson(CONTACT_CREATE_API, Object.assign({ company_id: String(r.hs_id) }, f)).then(function (d) {
+      postJson(CONTACT_CREATE_API, Object.assign({ company_id: String(r.hs_id) }, f), clearCompanyContacts(r.hs_id)).then(function (d) {
         if (kit.selected !== r) return;
         var keepNote = d && d.warning ? d.warning : "";
+        var was = ct.last;
         ctReset(r);
         ct.note = keepNote;
-        ctLoad(r);
+        // The new contact's row comes back (2026-12-10, on request: speed
+        // audit #4): add it to the list shown instead of reading the list
+        // again. Only { id } with a warning: read the list.
+        if (!ctPatchRow(d, was, true)) ctLoad(r);
       }).catch(function (err) {
         if (kit.selected !== r) return;
         ct.busy = false;
@@ -11873,16 +12576,21 @@
     // ct.edit = { id, orig, form, err, busy }). Email and Phone are the first
     // of each list; the others stay as they are. Save sends only the changed
     // fields to CONTACT_UPDATE_API (an empty field clears it in HubSpot; reps
-    // may edit only contacts they own, the flow decides), then reloads the tab.
+    // may edit only contacts they own, the flow decides), then repaints the
+    // card from the answer (reloads the tab when the answer has no row;
+    // 2026-12-10).
     function ctEditVals(c) {
       return { firstname: c.firstname || "", lastname: c.lastname || "", title: c.title || "",
-        email: (c.emails && c.emails[0]) || "", phone: (c.phones && c.phones[0]) || "" };
+        email: (c.emails && c.emails[0]) || "",
+        phones: ctPhoneList(c).map(function (p) {
+          return { number: p.number, label: p.label, custom: !!p.label && CU_PHONE_LABELS.indexOf(p.label) < 0, region: "" };
+        }) };
     }
     function ctEditDirty() {
       var e = ct.edit;
       return !!e && CT_FIELDS.some(function (f) {
+        if (f.key === "phone") return ctPhonesSig(e.form.phones) !== ctPhonesSig(e.orig.phones);
         var a = String(e.form[f.key] || "").trim(), b = String(e.orig[f.key] || "").trim();
-        if (f.key === "phone" && a && b) return cuPhoneKey(a) !== cuPhoneKey(b);
         if (f.key === "email") return a.toLowerCase() !== b.toLowerCase();
         return a !== b;
       });
@@ -11891,18 +12599,60 @@
       var e = ct.edit;
       var more = [];
       if (c.emails && c.emails.length > 1) more.push("the other " + (c.emails.length - 1 === 1 ? "email" : (c.emails.length - 1) + " emails"));
-      if (c.phones && c.phones.length > 1) more.push("the other phone");
       return '<form class="fct-form" data-ct-edit-form data-contact="' + esc(c.id) + '" novalidate>' +
         '<div class="fct-form__wide fct-card__name">Edit ' + esc(ctName(c)) + "</div>" +
         CT_FIELDS.map(function (f) { return ctFieldHtml(f, e.form, "off"); }).join("") +
         '<div class="fct-tool__err" data-ct-edit-err>' + esc(e.err) + "</div>" +
         '<div class="fct-form__acts"><button type="submit" class="fop-btn fop-btn--sm" data-ct-edit-save' + (e.busy ? " disabled" : "") + ">" + (e.busy ? "Saving…" : "Save") + "</button>" +
         '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="mail-ct-edit-cancel">Cancel</button>' +
-        (more.length ? '<span class="fop-muted">Changes the first email and phone; ' + more.join(" and ") + " stay.</span>" : "") +
+        (more.length ? '<span class="fop-muted">Changes the first email; ' + more.join(" and ") + " stay.</span>" : "") +
         "</div></form>";
     }
     function ctRepaint() {
       if (ct.last) ctPaint(ct.last.list, ct.last.syncedAt);
+    }
+    // A contact create or edit answered with the contact's row (2026-12-10,
+    // on request: speed audit #4): put it in the list shown (was: the last
+    // painted list), merged over the old row on an edit (keeps customers and
+    // suggest, which the answer lacks, and the card's place), and repaint. A
+    // new contact goes where the contacts flow sorts a company's contacts:
+    // most emails first, then last name, first name and id. False (nothing
+    // done) when the answer has only
+    // { id } (the warehouse write failed) or no list was painted yet.
+    function ctPatchRow(d, was, added) {
+      var c = d && d.contact;
+      if (!c || !c.id || !("firstname" in c) || !was || !Array.isArray(was.list)) return false;
+      var row = {};
+      Object.keys(c).forEach(function (k) { row[k] = c[k] == null ? (k === "emails" || k === "phones" ? [] : "") : c[k]; });
+      row.id = String(c.id);
+      var found = false;
+      var list = was.list.map(function (x) {
+        if (String(x.id) !== row.id) return x;
+        found = true;
+        return Object.assign({}, x, row);
+      });
+      if (!found) {
+        if (!added) return false;
+        var low = function (v) { return String(v || "").toLowerCase(); };
+        var byName = function (a, b, k) {
+          var x = low(a[k]), y = low(b[k]);
+          if (x === y) return 0;
+          if (!x) return 1;
+          if (!y) return -1;
+          return x < y ? -1 : 1;
+        };
+        var before = function (a, b) {
+          return ((b.email_count || 0) - (a.email_count || 0)) || byName(a, b, "lastname") || byName(a, b, "firstname") ||
+            (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+        };
+        var nr = Object.assign({ customers: [], suggest: [] }, row);
+        var at = 0;
+        while (at < list.length && before(list[at], nr) <= 0) at++;
+        list.splice(at, 0, nr);
+      }
+      ctSeq++;  // a list read still on its way would paint the old list
+      ctPaint(list, was.syncedAt);
+      return true;
     }
     // Only the error and the Save button, so focus stays in the form.
     function ctEditPaint() {
@@ -11944,22 +12694,28 @@
         return a === b;
       };
       var okEmail = same("email", e.form.email, e.orig.email) || ctApplyCheck(e.form, "email");
-      var okPhone = same("phone", e.form.phone, e.orig.phone) || ctApplyCheck(e.form, "phone");
+      // Phones: the whole list goes when anything in it changed (numbers,
+      // labels, order); it replaces all_phones (contact update).
+      var phonesChanged = ctPhonesSig(e.form.phones) !== ctPhonesSig(e.orig.phones);
+      var phones = phonesChanged ? ctPhonesOut(e.form) : [];
       var f = {};
-      CT_FIELDS.forEach(function (x) { f[x.key] = String(e.form[x.key] || "").trim(); });
+      CT_FIELDS.forEach(function (x) { if (x.key !== "phone") f[x.key] = String(e.form[x.key] || "").trim(); });
       var changed = {};
-      CT_FIELDS.forEach(function (x) { if (!same(x.key, f[x.key], e.orig[x.key])) changed[x.key] = f[x.key]; });
-      if (!okEmail || !okPhone) { e.err = ""; ctEditPaint(); return; }
+      CT_FIELDS.forEach(function (x) { if (x.key !== "phone" && !same(x.key, f[x.key], e.orig[x.key])) changed[x.key] = f[x.key]; });
+      if (phonesChanged && phones) { changed.phones = phones; changed.phone = phones.length ? phones[0].number : ""; }
+      if (!okEmail || !phones) { e.err = ""; ctEditPaint(); return; }
       if (!Object.keys(changed).length) { ctEditOpen(""); return; }
       e.err = !f.firstname && !f.lastname ? "Keep a first or last name." : "";
       if (e.err) { ctEditPaint(); return; }
       e.busy = true;
       ctEditPaint();
-      postJson(CONTACT_UPDATE_API, { contact_id: e.id, company_id: String(r.hs_id), fields: changed }).then(function (d) {
+      postJson(CONTACT_UPDATE_API, { contact_id: e.id, company_id: String(r.hs_id), fields: changed }, clearAllContacts).then(function (d) {
         if (kit.selected !== r || ct.edit !== e) return;
         ct.edit = null;
         ct.note = d && d.warning ? d.warning : "";
-        ctLoad(r);
+        // The saved row comes back (2026-12-10, on request: speed audit #4):
+        // repaint the card from it; only { id } with a warning reads the list.
+        if (!ctPatchRow(d, ct.last, false)) ctLoad(r);
       }).catch(function (err) {
         if (kit.selected !== r || ct.edit !== e) return;
         e.busy = false;
@@ -11969,8 +12725,31 @@
     }
 
     // Typing, Enter and Escape in the tool box.
+    // The phone rows: typing, the country and label pickers (input and
+    // change), the check when focus leaves a number, a custom label tidied.
+    function ctPhonesInput(e) {
+      var t = e.target;
+      var g = t.closest && t.closest("[data-ct-phones]");
+      var st = g && ctStateOf(g);
+      if (!st) return false;
+      var res = cuPhoneRowInput(e, ctPhoneRows(st), st.$phErr, g);
+      if (res && res.focus) ctPhonesPaint(st, res.focus);
+      return true;
+    }
+    panel.addEventListener("change", ctPhonesInput);
+    panel.addEventListener("focusout", function (e) {
+      var t = e.target;
+      var g = t.closest && t.closest("[data-ct-phones]");
+      var st = g && ctStateOf(g);
+      if (!st) return;
+      if (cuPhoneLabelBlur(e, ctPhoneRows(st))) return;
+      var row = t.closest(".fcu-ph__group");
+      if (!row || (e.relatedTarget && row.contains(e.relatedTarget))) return;
+      cuCheckPhoneRow(g, st.phones, st.$phErr, +row.getAttribute("data-i"));
+    });
     panel.addEventListener("input", function (e) {
       var t = e.target;
+      if (ctPhonesInput(e)) return;
       if (t.name && t.closest && (t.closest("[data-ct-edit-form]") || t.closest("[data-ct-form]"))) {
         var st = ctStateOf(t);
         if (!st) return;
@@ -12067,7 +12846,7 @@
         (hsContactLinks() ? '<a class="fcu-link fct-cp__hs" target="_blank" rel="noopener" href="' + esc(HS_CONTACT + encodeURIComponent(c.id)) + '">Open in HubSpot' + EXT_ICON + "</a>" : "") +
         "</div>" +
         '<button type="button" class="fcu-panel__x" data-action="cp-close" aria-label="Close contact">' + lucideIcon("x") + "</button></div>" +
-        '<div class="fct-cp__info">' + prop("Emails", cpVals(c.emails, "email")) + prop("Phones", cpVals(c.phones, "phone")) + "</div>" +
+        '<div class="fct-cp__info">' + prop("Emails", cpVals(c.emails, "email")) + prop("Phones", cuPhonesHtml(ctPhoneList(c), "phone")) + "</div>" +
         '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Contact">' + tab("customers", "Customers") + tab("emails", "Emails") + "</div></div>" +
         '<div class="fcu-pane fct-pane" data-cp-pane="customers"' + (cp.tab === "customers" ? "" : " hidden") + "></div>" +
         '<div class="fcu-pane fcu-mail" data-cp-pane="emails"' + (cp.tab === "emails" ? "" : " hidden") + "></div>";
@@ -12300,7 +13079,7 @@
       cp.err = "";
       cp.pick = null;
       cpPaintCustomers();
-      postJson(CONTACT_LINK_API, { contact_id: String(c.id), company_id: String(x.hs_id), action: action }).then(function (d) {
+      postJson(CONTACT_LINK_API, { contact_id: String(c.id), company_id: String(x.hs_id), action: action }, clearCompanyContacts(x.hs_id)).then(function (d) {
         if (Array.isArray(d.customers)) c.customers = d.customers;
         else if (action === "link") c.customers = (c.customers || []).concat([x]);
         else c.customers = (c.customers || []).filter(function (y) { return String(y.hs_id) !== String(x.hs_id); });
@@ -12446,6 +13225,8 @@
       reset();
       pending = null;
       kit.selected = r;
+      // The current Bill to / Ship-to hop entry now shows this customer.
+      if (famRecs.length) famRecs[famAt] = r;
       edit = null;
       document.body.classList.remove("fcu-editing");
       mailTab = "details";
@@ -12483,6 +13264,8 @@
         // Details / Emails tabs (2026-11-30, on request): Details is the
         // panel as before; Emails lists this record's emails (mailTabHtml()).
         // Pinned with the header (2026-12-03, on request).
+        // Sales summary right above the tabs (2026-12-09, on request).
+        salesSummaryHtml(r) +
         mailTabsHtml(r) + "</div>" +
         '<div class="fcu-pane" data-pane="details"' + (r.hs_id && mailTab !== "details" ? " hidden" : "") + ">" +
         '<div class="fcu-panel__body">' +
@@ -12577,7 +13360,10 @@
           : "") +
         "</div>" +
         (r.hs_id ? '<div class="fcu-pane fct-pane" data-pane="contacts"' + (mailTab === "contacts" ? "" : " hidden") + "></div>" : "") +
-        (r.hs_id ? '<div class="fcu-pane fcu-mail" data-pane="emails"' + (mailTab === "emails" ? "" : " hidden") + "></div>" : "");
+        (r.hs_id ? '<div class="fcu-pane fcu-mail" data-pane="emails"' + (mailTab === "emails" ? "" : " hidden") + "></div>" : "") +
+        // Purchases (2026-12-09): its tab shows once puLoad() finds orders.
+        (r.hs_id && hasId ? '<div class="fcu-pane fpu-pane" data-pane="purchases" hidden></div>' : "");
+      if (!pu.data || pu.id !== String(r.e_customer_id || "")) pu.gl = "ALL";
       mailReset();
       showPanel();
       markPicked(r);
@@ -12651,7 +13437,9 @@
       var url = shipto ? withActAs(opBase() + "new-customer/", { e_bill_to_id: r.e_customer_id })
         : orderId ? withActAs(opBase() + "", { e_sorder_id: orderId })
         : withActAs(opBase() + "", { e_customer_id: r.e_customer_id });
-      var key = (shipto ? "shipto:" : "") + r.e_customer_id;
+      // An order has its own key (2026-12-10), so it loads even when this
+      // customer's list is already in the frame, and Orders reloads the list after.
+      var key = (shipto ? "shipto:" : orderId ? "order:" + orderId + ":" : "") + r.e_customer_id;
       ordersFrame.title = (shipto ? "New ship-to: " : "Orders: ") + (cuShortName(r.name) || r.e_customer_id);
       if (ordersFor !== key) {
         ordersFor = key;
@@ -12715,6 +13503,14 @@
     var NAV_DEPTH = { panel: 1, orders: 2 };
     var navAt = 0;     // how many of our entries sit at and below the current one
     var navSkip = 0;   // popstates caused by navTrim itself: ignore them
+    var navAfter = []; // run once navTrim's step back has landed
+    // Bill to / Ship-to hops (2026-12-09, on request: "when i click from a
+    // shipto to a billto, i want the browser back button to take me back to
+    // the shipto i came from. and vice versa"): each hop pushes another
+    // panel entry { fcu: "panel", fam: n }; famRecs[n] is the customer it
+    // shows, famAt the hop the current entry is. Back / Forward reopen it.
+    var famRecs = [];
+    var famAt = 0;
     function navLevel() {
       var s = window.history.state;
       return (s && NAV_DEPTH[s.fcu]) || 0;
@@ -12725,11 +13521,39 @@
       navAt = NAV_DEPTH[kind];
     }
     kit.navPush = navPush;
+    // level 0 (closing the panel) also steps back over every hop entry.
     function navTrim(level) {
       if (navAt <= level) return;
+      var steps = navAt - level + (level === 0 ? famAt : 0);
+      if (level === 0) { famAt = 0; famRecs = []; }
       navSkip++;
-      window.history.go(level - navAt);
+      window.history.go(-steps);
       navAt = level;
+    }
+    // fn now, or once a step back still on its way has landed.
+    function whenSettled(fn) {
+      if (navSkip) navAfter.push(fn);
+      else fn();
+    }
+    // A Bill to / Ship-to link: the Orders panel closes first (its entry
+    // goes), then the hop gets an entry of its own above this customer's.
+    function familyHop(next) {
+      if (!next || next === kit.selected || !leaveEdit()) return;
+      closeOrders();
+      whenSettled(function () {
+        var s = window.history.state || {};
+        if (s.fam == null || !famRecs.length) {
+          famRecs = [kit.selected];
+          famAt = 0;
+          window.history.replaceState({ fcu: "panel", fam: 0 }, "", window.location.href);
+        }
+        famRecs.length = famAt + 1;
+        famRecs.push(next);
+        famAt++;
+        window.history.pushState({ fcu: "panel", fam: famAt }, "", window.location.href);
+        navAt = 1;
+        openPanel(next);
+      });
     }
     // A reload starts with both panels closed: forget any entry of ours.
     if (navLevel()) window.history.replaceState(null, "", window.location.href);
@@ -12740,8 +13564,22 @@
       syncUrl();
     });
     function onPop() {
-      if (navSkip) { navSkip--; return; }
+      if (navSkip) {
+        navSkip--;
+        if (!navSkip) navAfter.splice(0).forEach(function (fn) { fn(); });
+        return;
+      }
       navAt = navLevel();
+      // Back / Forward onto another Bill to / Ship-to hop: that customer.
+      var st = window.history.state;
+      var fam = st && st.fam != null && navAt ? Number(st.fam) : null;
+      if (fam != null && famRecs[fam] && famRecs[fam] !== kit.selected) {
+        if (!leaveEdit()) { navSkip++; window.history.go(famAt - fam); return; }
+        closeOrders(true);
+        famAt = fam;
+        openPanel(famRecs[fam]);
+        return;
+      }
       if (navAt < 2 && !ordersBox.hidden) {
         // An unsaved order in the frame asks first (order placement's
         // confirmLeave, exposed as fopCanLeave when framed).
@@ -12848,6 +13686,8 @@
       if (panel.hidden) return;
       closeOrders(true);
       navTrim(0);
+      famAt = 0;
+      famRecs = [];
       var i = indexOf(kit.selected || pending);
       kit.selected = null;
       pending = null;
@@ -12891,6 +13731,13 @@
       }
       if (onEditClick(e)) return;
       if ((b = t.closest('[data-action^="mail-"]'))) { onMailClick(b); return; }
+      // Purchases order number (2026-12-10): the order in the orders panel.
+      if ((b = t.closest('[data-action="pu-order"]'))) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        if (kit.selected) openOrders(kit.selected, "", b.getAttribute("data-order"));
+        return;
+      }
       if (t.closest('[data-action="create-in-eclipse"]')) {
         // The host's New customer form, filled from this company (hosts
         // without that form: the link opens it on the Customers page).
@@ -12924,7 +13771,7 @@
         // its id on Customers) in a new tab.
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
         e.preventDefault();
-        openPanel(familyRows[b.getAttribute("data-family")]);
+        familyHop(familyRows[b.getAttribute("data-family")]);
       }
     });
 
@@ -12973,6 +13820,9 @@
     // panel (or New ship-to form, or the order) when those were open. The
     // params come off this entry first, so Back from the reopened panel lands
     // on the plain list; syncUrl() puts them on the panel's own entry.
+    // 2026-12-10, on request: they stay in the URL while the customer loads
+    // and come off in the same tick openPanel() puts them back, so a refresh
+    // never shows the URL without hs_customer_id.
     kit.restore = function (params) {
       var keepHs = String(params.get("hs_customer_id") || "").trim();
       if (!/^\d+$/.test(keepHs)) return;
@@ -12983,15 +13833,20 @@
       var keepTab = params.get("tab") === "emails";
       var keepContacts = params.get("tab") === "contacts";
       var keepContact = String(params.get("contact") || "").trim();
-      setUrlParam("hs_customer_id", null);
-      setUrlParam("orders", null);
-      setUrlParam("e_sorder_id", null);
-      setUrlParam("tab", null);
-      setUrlParam("email", null);
-      setUrlParam("contact", null);
+      function dropKeep() {
+        setUrlParam("hs_customer_id", null);
+        setUrlParam("orders", null);
+        setUrlParam("e_sorder_id", null);
+        setUrlParam("tab", null);
+        setUrlParam("email", null);
+        setUrlParam("contact", null);
+      }
       getJson(CUSTOMERS_API, { hs_id: keepHs, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
         var r = (d.customers || []).filter(function (c) { return String(c.hs_id) === keepHs; })[0];
-        if (!r || !panel.hidden) return;
+        // Another panel opened meanwhile: its syncUrl() already wrote the URL.
+        if (!panel.hidden) return;
+        dropKeep();
+        if (!r) return;
         openPanel(r);
         // ?contact=: the chip's name comes from the Contacts tab's answer.
         if (keepTab && /^\d{1,20}$/.test(keepContact)) {
@@ -13008,7 +13863,7 @@
         else if (keepTab) mailSetTab("emails");
         else if (keepContacts) mailSetTab("contacts");
         if (keepOrders && r.e_customer_id) openOrders(r, keepOrders === "shipto" ? "shipto" : "", keepOrders === "shipto" ? "" : keepOrder);
-      }).catch(function () { /* the plain list stays */ });
+      }).catch(function () { if (panel.hidden) dropKeep(); /* the plain list stays */ });
     };
 
     return kit;
@@ -13550,6 +14405,16 @@
         return '<div class="fct-val"><span title="' + esc(v) + '">' + esc(v) + "</span></div>";
       }).join("");
     }
+    // Phones with their all_phones label in muted text (2026-12-09).
+    function phonesHtml(r) {
+      var list = ctPhoneList(r);
+      if (!list.length) return '<span class="fcu-empty">--</span>';
+      return list.map(function (p) {
+        var t = p.number + (p.label ? " (" + p.label + ")" : "");
+        return '<div class="fct-val"><span title="' + esc(t) + '">' + esc(p.number) +
+          (p.label ? ' <span class="fct-val__lbl">' + esc(p.label) + "</span>" : "") + "</span></div>";
+      }).join("");
+    }
     function headHtml() {
       return "<tr>" + CT_COLUMNS.map(function (c) {
         var cls = (c.num ? "fop-num " : "") + (c.key === "firstname" ? "fcu-lead" : "");
@@ -13567,7 +14432,7 @@
         '<td title="' + esc(r.title) + '">' + cell(r.title) + "</td>" +
         "<td>" + custHtml(r) + "</td>" +
         '<td class="fct-multi-val">' + listHtml(r.emails, "email") + "</td>" +
-        '<td class="fct-multi-val">' + listHtml(r.phones, "phone") + "</td>" +
+        '<td class="fct-multi-val">' + phonesHtml(r) + "</td>" +
         '<td class="fop-num">' + esc(String(r.email_count || 0)) + "</td>" +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
     }
@@ -13579,7 +14444,7 @@
         (r.title ? f("Title", esc(r.title)) : "") +
         f("Customers", custHtml(r)) +
         (r.emails && r.emails.length ? f("Emails", listHtml(r.emails, "email")) : "") +
-        (r.phones && r.phones.length ? f("Phones", listHtml(r.phones, "phone")) : "") +
+        (ctPhoneList(r).length ? f("Phones", phonesHtml(r)) : "") +
         f("# emails", esc(String(r.email_count || 0))) + "</div></li>";
     }
     var SORT_OPTS = [
@@ -13811,7 +14676,7 @@
   // HubSpot's deal name without the trailing " - S1234567.0001" (the order id
   // has its own pill).
   function dlShortName(name) {
-    return String(name || "").replace(/\s+-\s+S\d+(\.\d+)?\s*$/, "").trim();
+    return String(name || "").replace(/\s+-\s+S[A-Z]?\d+(\.\d+)?\s*$/, "").trim();
   }
   // Eclipse dates are plain YYYY-MM-DD: read them as local dates (new Date()
   // would take them as UTC midnight, the day before in the US). Close dates
@@ -14593,10 +15458,10 @@
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
       cuSortBtnHtml() +
       cuWhoHtml() +
-      // Right of the owner picker (2026-12-08, on request); "Any contacts" is
+      // Right of the owner picker (2026-12-08, on request); "Any # contacts" is
       // the default (the user did not want "All customers" here).
       '<select class="fop-input frp-contacts" data-cell="contacts" aria-label="Contacts">' +
-      '<option value="">Any contacts</option><option value="none">With 0 contacts</option><option value="some">With 1+ contacts</option></select>' +
+      '<option value="">Any # contacts</option><option value="none">With 0 contacts</option><option value="some">With 1+ contacts</option></select>' +
       "</div>" +
       '<p class="frp-desc" data-cell="desc"></p>' +
       '<div class="frp-totals" data-cell="totals"></div>' +
@@ -15234,7 +16099,8 @@
       stage: startStage,
       owner: params.get("owner") === "all" ? "all" : "mine",
       ownerId: params.get("owner_id") || "", owners: [],
-      q: String(params.get("q") || "").trim(), sort: "hs_created_at", dir: "desc",
+      q: String(params.get("q") || "").trim(),
+      sort: startStage === "qualified" || startStage === "customer" ? "qualified_at" : "hs_created_at", dir: "desc",
       // State filter (2026-12-09), from the City header's tooltip, as on
       // Harvest; on the page only (every row of the stage is loaded). ?state=.
       state: String(params.get("state") || "").trim(),
@@ -15292,18 +16158,42 @@
         return -1;
       },
       // Editable Prospecting stage above Owner (2026-12-09, on request). A save
-      // also writes the warehouse copy (customer-update flow), so the list is
-      // reloaded and the company moves to its new tab.
+      // also writes the warehouse copy (customer-update flow), so the company
+      // moves to its new tab.
       prospectingStage: true,
       // A new stage switches to its tab (2026-12-09, on request), so the
       // company stays in view; the panel stays open.
-      saved: function (r) {
-        var to = PR_STAGES.filter(function (x) { return x.label === (r && r.prospecting_stage); })[0];
-        if (to && to.key !== st.stage) {
-          st.stage = to.key;
-          setUrlParam("stage", to.key === PR_START ? null : to.key);
+      // No empty list after a save (2026-12-10, on request: speed audit #6;
+      // it showed "Loading..." for about 5 s): the same stage repaints the row
+      // from the answer (phones and emails also refresh the list behind it,
+      // since a row lists the company's main phone too); a new stage moves
+      // the row to that tab's last list (or a list of just it) and refreshes
+      // that tab behind it.
+      saved: function (r, info) {
+        if (!r) { load(); return; }
+        var key = info && info.key;
+        if (key === "phones" || key === "emails") prPatchLists(r);
+        var to = PR_STAGES.filter(function (x) { return x.label === r.prospecting_stage; })[0];
+        if (!to || to.key === st.stage) {
+          render();
+          if (key === "phones" || key === "emails") load(true, true);
+          return;
         }
-        load();
+        var from = st.stage;
+        var same = function (x) { return x === r || (r.hs_id && String(x.hs_id) === String(r.hs_id)); };
+        var had = st.rows.length;
+        st.rows = st.rows.filter(function (x) { return !same(x); });
+        if (st.rows.length < had && rpNum(st.counts[from]) != null) st.counts[from] = rpNum(st.counts[from]) - 1;
+        if (rpNum(st.counts[to.key]) != null) st.counts[to.key] = rpNum(st.counts[to.key]) + 1;
+        st.stage = to.key;
+        defaultSort();
+        setUrlParam("stage", to.key === PR_START ? null : to.key);
+        var last = lastAnswer[prKey()];
+        var rows = ((last && last.rows) || []).filter(function (x) { return !same(x); });
+        rows.push(r);
+        st.rows = rows;
+        st.total = rows.length;
+        load(true, true);
       },
       // The Add prospect form, same hooks as Harvest's Add customer.
       createInEclipse: function (r) { openCreate(r); },
@@ -15414,10 +16304,15 @@
       }, []);
       return pillsInName() ? list : list.concat(PR_PILL_COLUMNS);
     }
+    // Default sort per tab: Qualified date, newest first, on the Qualified
+    // and Customer tabs (2026-12-09, on request); Create date elsewhere.
+    function defaultSort() {
+      st.sort = prShowsQualified() ? "qualified_at" : "hs_created_at";
+      st.dir = "desc";
+    }
     function fixSort() {
       if (shownCols().some(function (c) { return c.key === st.sort; })) return;
-      st.sort = "hs_created_at";
-      st.dir = "desc";
+      defaultSort();
     }
     // On phones the stage strip scrolls sideways; keep the picked stage in
     // view (a ?stage= link to Customer opened with it hidden). Done again once
@@ -15645,6 +16540,34 @@
       }
     }
 
+    // This visit's last answer per filters (key as in viewCacheKey()), kept
+    // in memory because a save drops the saved ones (2026-12-10): a company
+    // moved to another stage lands in that tab's last list.
+    var lastAnswer = {};
+    function prKey() {
+      return viewCacheKey("prospecting", { stage: st.stage, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" });
+    }
+    // A row's emails and phones from a panel save (customer-update answers
+    // email and all_phones), built as the prospecting flow builds them:
+    // labels dropped, each address or number once. The company's main phone
+    // is not in the answer, so the refresh after it fills that in.
+    function prPatchLists(r) {
+      if (typeof r.email === "string") {
+        var seenE = {};
+        r.emails = r.email.split(/[;\r\n]+/).map(function (x) { return x.replace(/\([^)]*\)/g, "").trim().toLowerCase(); })
+          .filter(function (x) { if (!x || x.indexOf("@") < 1 || seenE[x]) return false; seenE[x] = true; return true; });
+      }
+      if (typeof r.all_phones === "string") {
+        var seenP = {};
+        r.phones = r.all_phones.split(/\r?\n|;/).map(function (x) { return x.replace(/\s*\([^()]*\)\s*$/, "").trim(); })
+          .filter(function (x) {
+            var dg = x.replace(/\D/g, "").replace(/^1(?=\d{10})/, "");
+            if (!x || !dg || seenP[dg]) return false;
+            seenP[dg] = true;
+            return true;
+          });
+      }
+    }
     function apply(d) {
       if (d.owners && d.owners.length) st.owners = d.owners;
       st.rows = d.rows || [];
@@ -15656,7 +16579,10 @@
     // The last answer for these filters shows at once. Under VIEW_FRESH_MS
     // (3 minutes) old it is used as is, with no request (2026-12-09, on
     // request); older, up to 15 minutes, the fresh one replaces it.
-    function load(force) {
+    // quiet (2026-12-10, after a panel save): keep the rows shown while the
+    // fresh answer loads (no spinner, no scroll to the top), and keep them if
+    // it fails.
+    function load(force, quiet) {
       var id = ++st.req;
       fixSort();
       var q = { stage: st.stage, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
@@ -15664,25 +16590,27 @@
       var hit = force ? null : viewCacheGet(key, VIEW_FRESH_MS);
       var cached = hit && hit.d;
       st.error = "";
-      frame.scrollTop = 0;
+      if (!quiet) frame.scrollTop = 0;
       if (hit && hit.fresh) {
         apply(cached);
+        lastAnswer[key] = cached;
         st.loading = false;
         render();
         rowKeys.loaded();
         return;
       }
       st.loading = true;
-      if (cached) apply(cached);
-      else { st.rows = []; st.total = null; }
+      if (cached) { apply(cached); lastAnswer[key] = cached; }
+      else if (!quiet) { st.rows = []; st.total = null; }
       render();
       getJson(PROSPECTING_API, q, 30000).then(function (d) {
         if (id !== st.req) return;
         viewCacheSet(key, d);
+        lastAnswer[key] = d;
         apply(d);
       }).catch(function (err) {
         if (id !== st.req) return;
-        if (!cached) st.error = (err && err.message) || "Could not load the prospects.";
+        if (!cached && !quiet) st.error = (err && err.message) || "Could not load the prospects.";
       }).then(function () {
         if (id !== st.req) return;
         st.loading = false;
@@ -15724,6 +16652,7 @@
         var sk = b.getAttribute("data-stage");
         if (sk === st.stage) return;
         st.stage = sk;
+        defaultSort();
         setUrlParam("stage", sk === PR_START ? null : sk);
         load();
       } else if ((b = t.closest("[data-owner]"))) {
@@ -16339,7 +17268,7 @@
       paintPanel();
       // hs_internal_user_id is what the update matches on (HubSpot userId);
       // the record id alone got "could not be found" (2026-12-02).
-      postJson(ADMIN_USER_UPDATE_API, { hs_user_id: u.hs_user_id, hs_internal_user_id: u.hs_internal_user_id, properties: ch }).then(function (d) {
+      postJson(ADMIN_USER_UPDATE_API, { hs_user_id: u.hs_user_id, hs_internal_user_id: u.hs_internal_user_id, properties: ch }, clearNothing).then(function (d) {
         var back = (d && d.user) || {};
         Object.keys(ch).forEach(function (k) {
           var v = back[k] !== undefined ? back[k] : ch[k];
@@ -17002,7 +17931,7 @@
       '<span class="fcu-count" data-cell="fresh"></span>' +
       "</header>" +
       '<div class="fcu-toolbar">' +
-      cuOwnerSelectHtml("All deals") +
+      cuOwnerSelectHtml("All owners") +
       '<div class="fcu-toggle" role="group" aria-label="Branch region">' +
       EX_REGIONS.map(function (r) { return '<button type="button" data-region="' + r.key + '">' + esc(r.label) + "</button>"; }).join("") +
       "</div></div>" +
@@ -17017,7 +17946,7 @@
       root.querySelectorAll("[data-region]").forEach(function (b) {
         b.setAttribute("aria-pressed", b.getAttribute("data-region") === st.region ? "true" : "false");
       });
-      cuPaintOwners(root, st.owners, st.ownerId, "All deals");
+      cuPaintOwners(root, st.owners, st.ownerId, "All owners");
     }
 
     // Months whose Booked and Billed are frozen: { "2026-11": frozen_at }.
@@ -18340,7 +19269,7 @@
         : { action: "save", name: name, data: snap, route_id: m.kind === "save" && st.saved && st.saved.mine ? st.saved.id : "" };
       m.busy = true; m.error = "";
       paintModal();
-      postJson(BLITZ_ROUTE_SAVE_API, body).then(function (d) {
+      postJson(BLITZ_ROUTE_SAVE_API, body, clearNothing).then(function (d) {
         var r = d.route || {};
         if (m.kind === "assign") {
           closeModal();
@@ -18363,7 +19292,7 @@
       if (!canSave()) return;
       if (!st.saved || !st.saved.mine) { openModal("save"); return; }
       var snap = snapshot(), s = st.saved;
-      postJson(BLITZ_ROUTE_SAVE_API, { action: "save", route_id: s.id, name: s.name, data: snap }).then(function () {
+      postJson(BLITZ_ROUTE_SAVE_API, { action: "save", route_id: s.id, name: s.name, data: snap }, clearNothing).then(function () {
         if (st.saved === s) { s.sig = sigOf(snap); paintSaved(); }
         toast("Saved " + s.name + ".");
       }).catch(function (err) { toast(err.message || "The route could not be saved."); });
@@ -18396,7 +19325,7 @@
       else if (act === "route-archive" || act === "route-restore") {
         // No confirm: an archived route is one click from coming back.
         m.busyId = id; m.busyAct = "archive"; m.error = ""; paintModal();
-        postJson(BLITZ_ROUTE_SAVE_API, { action: act === "route-archive" ? "archive" : "restore", route_id: id }).then(function () {
+        postJson(BLITZ_ROUTE_SAVE_API, { action: act === "route-archive" ? "archive" : "restore", route_id: id }, clearNothing).then(function () {
           if (modal !== m) return;
           m.busyId = ""; loadRouteList(); paintModal();
         }).catch(function (err) {
@@ -18424,7 +19353,7 @@
         var nm = del ? "" : String((cell("rename-in") || {}).value || "").replace(/\s+/g, " ").trim();
         if (!del && !nm) { m.error = "Give the route a name."; paintModal(); return; }
         b.disabled = true;
-        postJson(BLITZ_ROUTE_SAVE_API, del ? { action: "delete", route_id: id } : { action: "rename", route_id: id, name: nm }).then(function () {
+        postJson(BLITZ_ROUTE_SAVE_API, del ? { action: "delete", route_id: id } : { action: "rename", route_id: id, name: nm }, clearNothing).then(function () {
           if (st.saved && String(st.saved.id) === id) {
             if (del) st.saved = null; else st.saved.name = nm;
             syncUrl(); paintSaved();

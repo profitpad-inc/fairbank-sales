@@ -28,8 +28,8 @@
       }
     },
     {
-      "id": "d836e147-3a51-59b2-806c-a8e09cb8a90f",
-      "name": "Read token",
+      "id": "dc2f1792-b5d9-5271-a16e-a83efa2389a9",
+      "name": "Check session",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -38,78 +38,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Customers panel edits (docs/order-placement/customers/, 2026-11-27):\n// any signed-in rep may change these HubSpot company fields.\nconst HUB_ID = '43793456';\nconst item = $input.first().json;\nconst h = item.headers || {};\nconst m = String(h.authorization || '').match(/^Bearer\\s+(\\S+)$/i);\nif (!m) return [{ json: { ok: false, statusCode: 401, body: { error: 'No session token.' } } }];\nreturn [{ json: { ok: true, token: m[1], HUB_ID, reqBody: item.body || {} } }];\n"
-      }
-    },
-    {
-      "id": "6c66ebb6-b36d-58c0-a358-f0b4b515f151",
-      "name": "Has token?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [
-        440,
-        0
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "loose"
-          },
-          "conditions": [
-            {
-              "id": "85c256d9-8546-5aad-b5ec-f53f7e0f849e",
-              "leftValue": "={{ $json.ok }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "d7fd2ddf-be72-57f0-92ff-5eafeb2b0d97",
-      "name": "Verify session",
-      "type": "n8n-nodes-base.jwt",
-      "typeVersion": 1,
-      "position": [
-        660,
-        -100
-      ],
-      "parameters": {
-        "operation": "verify",
-        "token": "={{ $json.token }}",
-        "options": {
-          "algorithm": "HS256"
-        }
-      },
-      "onError": "continueRegularOutput",
-      "credentials": {
-        "jwtAuth": {
-          "id": "6sDOPAJdRYI8fpxX",
-          "name": "Fairbank session (JWT)"
-        }
-      }
-    },
-    {
-      "id": "dc2f1792-b5d9-5271-a16e-a83efa2389a9",
-      "name": "Check session",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        880,
-        -100
-      ],
-      "parameters": {
-        "mode": "runOnceForAllItems",
-        "jsCode": "// The JWT node checked the signature and expiry with the session secret.\nconst cfg = $('Read token').first().json;\nconst r = $input.first().json;\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nif (r.error) return deny(401, 'Session is not valid. Sign in again.');\nconst c = r.payload || r;\nif (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nreturn [{ json: { ok: true, e_user_id: String(c.e_user_id || '').trim().toUpperCase() } }];\n"
+        "jsCode": "// Session claims (2026-12-10, on request: speed audit #10). The Webhook's\n// JWT auth has already checked the token's signature and expiry with the\n// session secret (\"Fairbank session (JWT)\"), so Read token, Has token? and\n// Verify session, which checked it a second time, are gone; the claims are\n// only read here: the Webhook's jwtPayload, else the token in the\n// Authorization header, as in new-prospect and outlook db. Any signed-in rep\n// may change these HubSpot company fields (Customers panel, 2026-11-27), so\n// there is no roles check.\n// reqBody: the request body, for Validate.\nconst HUB_ID = '43793456';\nconst item = $input.first().json || {};\nconst deny = (status, msg) => [{ json: { ok: false, statusCode: status, body: { error: msg } } }];\nlet c = item.jwtPayload && typeof item.jwtPayload === 'object' ? item.jwtPayload : null;\nif (!c) {\n  try {\n    const tok = String((item.headers || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n    const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n    c = JSON.parse(Buffer.from(part, 'base64').toString('utf8')) || null;\n  } catch (e) {\n    c = null;\n  }\n}\nif (!c) return deny(401, 'No session token.');\nif (String(c.hub_id || '') !== HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');\nreturn [{ json: { ok: true, e_user_id: String(c.e_user_id || '').trim().toUpperCase(), reqBody: item.body || {} } }];\n"
       }
     },
     {
@@ -118,8 +47,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        1100,
-        -100
+        440,
+        0
       ],
       "parameters": {
         "conditions": {
@@ -156,7 +85,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Body: { hs_id, properties: { ... } } with any of:\n//   description                     text, '' clears\n//   industry                        a HubSpot option value, '' clears\n//   project_harvest___new_prospect  a HubSpot option value, '' clears\n//   prospecting_stage               one of STAGES, '' clears (Prospecting page\n//                                   panel, 2026-12-09, on request)\n//   disqualified_reason             multi-line text (2026-12-09, on request);\n//                                   required with prospecting_stage\n//                                   Disqualified, and never cleared here\n//   phones                          [{ number, label }], primary first; [] clears\n//   emails                          [{ address, label }], primary first; [] clears\n//     (2026-12-01, on request: \"make the emails have labels, same format as\n//     the phones, and the labels need to push to eclipse\")\n// phones become two HubSpot properties, the same shape \"E Customers → HS\"\n// writes for Eclipse customers:\n//   all_phones  one phone per line, \"<number> (<label>)\" or \"<number>\",\n//               primary first; numbers as ProfitPad CRM shows them\n//               (\"+1 316-213-1089 ext9\"), so it reads well in HubSpot and\n//               splits back on line breaks and the last \"( )\".\n//   phone       the primary as +1XXXXXXXXXX (\" ext9\"), as the sync writes it.\n// emails become HubSpot's email (\"Emails\", user's pick 2026-12-01), as\n// \"E Customers → HS\" writes it: joined with \";\" (as before), each\n// \"<address> (<label>)\" or \"<address>\", lower case, primary first; the\n// label is the Eclipse email's type. The page also reads line breaks.\n// Industry and Project Harvest values are checked by HubSpot itself (an\n// unknown option fails the update).\n// Keep phoneDisplay() and the label rules in step with cuPhoneDisplay() /\n// CU_PHONE_LABELS in docs/order-placement/app.js.\nconst b = $('Read token').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst id = String(b.hs_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_id.');\nconst inP = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst PLAIN = { description: 5000, industry: 200, project_harvest___new_prospect: 200, prospecting_stage: 40, disqualified_reason: 5000 };\n// HubSpot's Prospecting Stage options (value = label; Prospect became Qualified 2026-12-09).\nconst STAGES = ['New', 'Attempting', 'Connected', 'Nurture', 'Qualified', 'Customer', 'Disqualified'];\nconst out = {};\nfor (const k of Object.keys(inP)) {\n  if (k === 'phones' || k === 'emails') continue;\n  if (!(k in PLAIN)) return bad('Property ' + k + ' cannot be changed here.');\n  const v = inP[k] == null ? '' : String(inP[k]).trim();\n  if (v.length > PLAIN[k]) return bad('Value for ' + k + ' is too long.');\n  if (k === 'prospecting_stage' && v && !STAGES.includes(v)) return bad('Unknown prospecting stage: ' + v + '.');\n  out[k] = v;\n}\n// A company set to Disqualified needs a reason (2026-12-09, on request); the\n// panel asks for it and sends both. The reason cannot be emptied.\nif (out.prospecting_stage === 'Disqualified' && !out.disqualified_reason) return bad('A disqualified reason is required when the stage is Disqualified.');\nif ('disqualified_reason' in out && !out.disqualified_reason) return bad('The disqualified reason cannot be empty.');\n\n// \"+1 316-213-1089 ext9\": 10 digits, or 11 starting with 1, as +1 (NANP);\n// numbers already formatted with a leading + kept; anything else as typed.\n// The page checks numbers with libphonenumber on blur and before saving.\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim().replace(/[×✕✖]/g, ' x ');\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let s;\n  if (d.length === 10 && !main.startsWith('+')) s = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) s = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  // Already formatted with its country code (the page parses numbers with\n  // libphonenumber and sends INTERNATIONAL, e.g. \"+44 20 7946 0958\"): kept.\n  else if (main.startsWith('+')) s = main.replace(/\\s+/g, ' ');\n  else s = main;\n  return s + (ext ? ' ext' + ext : '');\n};\nconst phoneE164 = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;\n  return n + (ext ? ' ext' + ext : '');\n};\nconst phoneKey = (s) => phoneE164(s).toLowerCase().replace(/ext/, 'x').replace(/[^\\dx+]/g, '');\n\nlet phones = null;\nif ('phones' in inP) {\n  const list = Array.isArray(inP.phones) ? inP.phones : null;\n  if (!list) return bad('phones must be a list.');\n  if (list.length > 50) return bad('At most 50 phones.');\n  phones = [];\n  const seen = {};\n  for (const p of list) {\n    const num = String((p && p.number) || '').trim();\n    if (!num) continue;\n    if (num.length > 64) return bad('Phone ' + num.slice(0, 40) + '… is too long.');\n    if (splitExt(num).main.replace(/\\D/g, '').length < 7) return bad(num + ' is not a valid phone number.');\n    // Labels: no line breaks or ( ) ; (they separate phones and labels in\n    // all_phones), spaces collapsed, at most 40 characters.\n    const label = String((p && p.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    const key = phoneKey(num);\n    if (seen[key]) return bad(num + ' is listed twice.');\n    seen[key] = true;\n    phones.push({ number: phoneDisplay(num), label });\n  }\n  out.all_phones = phones.map((p) => (p.label ? p.number + ' (' + p.label + ')' : p.number)).join('\\n');\n  out.phone = phones.length ? phoneE164(phones[0].number) : '';\n}\nlet emails = null;\nif ('emails' in inP) {\n  const list = Array.isArray(inP.emails) ? inP.emails : null;\n  if (!list) return bad('emails must be a list.');\n  if (list.length > 50) return bad('At most 50 emails.');\n  emails = [];\n  const seenE = {};\n  for (const e of list) {\n    const address = String((e && e.address) || '').trim().toLowerCase();\n    if (!address) continue;\n    if (address.length > 254 || !/^[^\\s@;,()]+@[^\\s@;,()]+\\.[^\\s@;,()]+$/.test(address)) return bad(address.slice(0, 60) + ' is not a valid email.');\n    if (seenE[address]) return bad(address + ' is listed twice.');\n    seenE[address] = true;\n    const label = String((e && e.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    emails.push({ address, label });\n  }\n  out.email = emails.map((e) => (e.label ? e.address + ' (' + e.label + ')' : e.address)).join(';');\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, update: JSON.stringify(out), changed: Object.keys(out), phones, emails, stage: 'prospecting_stage' in out ? out.prospecting_stage : null, reason64: 'disqualified_reason' in out ? Buffer.from(out.disqualified_reason, 'utf8').toString('base64') : null, e_user_id: $('Check session').first().json.e_user_id } }];\n"
+        "jsCode": "// Body: { hs_id, properties: { ... } } with any of:\n//   description                     text, '' clears\n//   industry                        a HubSpot option value, '' clears\n//   project_harvest___new_prospect  a HubSpot option value, '' clears\n//   prospecting_stage               one of STAGES, '' clears (Prospecting page\n//                                   panel, 2026-12-09, on request)\n//   disqualified_reason             multi-line text (2026-12-09, on request);\n//                                   required with prospecting_stage\n//                                   Disqualified, and never cleared here\n//   phones                          [{ number, label }], primary first; [] clears\n//   emails                          [{ address, label }], primary first; [] clears\n//     (2026-12-01, on request: \"make the emails have labels, same format as\n//     the phones, and the labels need to push to eclipse\")\n// phones become two HubSpot properties, the same shape \"E Customers → HS\"\n// writes for Eclipse customers:\n//   all_phones  one phone per line, \"<number> (<label>)\" or \"<number>\",\n//               primary first; numbers as ProfitPad CRM shows them\n//               (\"+1 316-213-1089 ext9\"), so it reads well in HubSpot and\n//               splits back on line breaks and the last \"( )\".\n//   phone       the primary as +1XXXXXXXXXX (\" ext9\"), as the sync writes it.\n// emails become HubSpot's email (\"Emails\", user's pick 2026-12-01), as\n// \"E Customers → HS\" writes it: joined with \";\" (as before), each\n// \"<address> (<label>)\" or \"<address>\", lower case, primary first; the\n// label is the Eclipse email's type. The page also reads line breaks.\n// Industry and Project Harvest values are checked by HubSpot itself (an\n// unknown option fails the update).\n// Keep phoneDisplay() and the label rules in step with cuPhoneDisplay() /\n// CU_PHONE_LABELS in docs/order-placement/app.js.\n// The request body comes through Check session (2026-12-10, on request:\n// Read token is gone, speed audit #10).\nconst b = $('Check session').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst id = String(b.hs_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_id.');\nconst inP = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst PLAIN = { description: 5000, industry: 200, project_harvest___new_prospect: 200, prospecting_stage: 40, disqualified_reason: 5000 };\n// HubSpot's Prospecting Stage options (value = label; Prospect became Qualified 2026-12-09).\nconst STAGES = ['New', 'Attempting', 'Connected', 'Nurture', 'Qualified', 'Customer', 'Disqualified'];\nconst out = {};\nfor (const k of Object.keys(inP)) {\n  if (k === 'phones' || k === 'emails') continue;\n  if (!(k in PLAIN)) return bad('Property ' + k + ' cannot be changed here.');\n  const v = inP[k] == null ? '' : String(inP[k]).trim();\n  if (v.length > PLAIN[k]) return bad('Value for ' + k + ' is too long.');\n  if (k === 'prospecting_stage' && v && !STAGES.includes(v)) return bad('Unknown prospecting stage: ' + v + '.');\n  out[k] = v;\n}\n// A company set to Disqualified needs a reason (2026-12-09, on request); the\n// panel asks for it and sends both. The reason cannot be emptied.\nif (out.prospecting_stage === 'Disqualified' && !out.disqualified_reason) return bad('A disqualified reason is required when the stage is Disqualified.');\nif ('disqualified_reason' in out && !out.disqualified_reason) return bad('The disqualified reason cannot be empty.');\n\n// \"+1 316-213-1089 ext9\": 10 digits, or 11 starting with 1, as +1 (NANP);\n// numbers already formatted with a leading + kept; anything else as typed.\n// The page checks numbers with libphonenumber on blur and before saving.\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim().replace(/[×✕✖]/g, ' x ');\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let s;\n  if (d.length === 10 && !main.startsWith('+')) s = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) s = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  // Already formatted with its country code (the page parses numbers with\n  // libphonenumber and sends INTERNATIONAL, e.g. \"+44 20 7946 0958\"): kept.\n  else if (main.startsWith('+')) s = main.replace(/\\s+/g, ' ');\n  else s = main;\n  return s + (ext ? ' ext' + ext : '');\n};\nconst phoneE164 = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;\n  return n + (ext ? ' ext' + ext : '');\n};\nconst phoneKey = (s) => phoneE164(s).toLowerCase().replace(/ext/, 'x').replace(/[^\\dx+]/g, '');\n\nlet phones = null;\nif ('phones' in inP) {\n  const list = Array.isArray(inP.phones) ? inP.phones : null;\n  if (!list) return bad('phones must be a list.');\n  if (list.length > 50) return bad('At most 50 phones.');\n  phones = [];\n  const seen = {};\n  for (const p of list) {\n    const num = String((p && p.number) || '').trim();\n    if (!num) continue;\n    if (num.length > 64) return bad('Phone ' + num.slice(0, 40) + '… is too long.');\n    if (splitExt(num).main.replace(/\\D/g, '').length < 7) return bad(num + ' is not a valid phone number.');\n    // Labels: no line breaks or ( ) ; (they separate phones and labels in\n    // all_phones), spaces collapsed, at most 40 characters.\n    const label = String((p && p.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    const key = phoneKey(num);\n    if (seen[key]) return bad(num + ' is listed twice.');\n    seen[key] = true;\n    phones.push({ number: phoneDisplay(num), label });\n  }\n  out.all_phones = phones.map((p) => (p.label ? p.number + ' (' + p.label + ')' : p.number)).join('\\n');\n  out.phone = phones.length ? phoneE164(phones[0].number) : '';\n}\nlet emails = null;\nif ('emails' in inP) {\n  const list = Array.isArray(inP.emails) ? inP.emails : null;\n  if (!list) return bad('emails must be a list.');\n  if (list.length > 50) return bad('At most 50 emails.');\n  emails = [];\n  const seenE = {};\n  for (const e of list) {\n    const address = String((e && e.address) || '').trim().toLowerCase();\n    if (!address) continue;\n    if (address.length > 254 || !/^[^\\s@;,()]+@[^\\s@;,()]+\\.[^\\s@;,()]+$/.test(address)) return bad(address.slice(0, 60) + ' is not a valid email.');\n    if (seenE[address]) return bad(address + ' is listed twice.');\n    seenE[address] = true;\n    const label = String((e && e.label) || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\n    emails.push({ address, label });\n  }\n  out.email = emails.map((e) => (e.label ? e.address + ' (' + e.label + ')' : e.address)).join(';');\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, update: JSON.stringify(out), changed: Object.keys(out), phones, emails, stage: 'prospecting_stage' in out ? out.prospecting_stage : null, reason64: 'disqualified_reason' in out ? Buffer.from(out.disqualified_reason, 'utf8').toString('base64') : null, e_user_id: $('Check session').first().json.e_user_id } }];\n"
       }
     },
     {
@@ -235,7 +164,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Phones also go to Eclipse (2026-11-27, on request: \"add phones\"): E\n// Customers → HS copies Eclipse's phones into HubSpot phone / all_phones\n// whenever the Eclipse customer changes, so phones saved only in HubSpot\n// were wiped (tested on 58734, execution 401695). For a customer with an\n// Eclipse id, Eclipse is written first and HubSpot only if Eclipse took it.\n// Eclipse numbers are written as Eclipse keeps them (\"316-213-1089\",\n// \" x12\" for an extension); the label is the phone's description.\n// Emails the same way (2026-12-01, on request): Eclipse emails have no\n// description, so the label is the email's type (user's pick). The body is\n// built in \"Eclipse body\", after Eclipse's current emails are read, so\n// each kept address keeps its preference and emailIndex.\n//\n// Auto-qualify (2026-12-09, on request: \"after emails, phones, or address\n// is saved, check if all 3 are populated, and if so, change the\n// prospecting stage to qualified and update HubSpot via n8n\"): when this\n// save changes phones or emails, the company's stage is New, Attempting\n// or Connected, and after the save it has a street address\n// (address), an email (email) and a phone (all_phones, else phone), the\n// same HubSpot update also sets prospecting_stage Qualified and, when it is\n// empty, date_prospect_became_qualified to today (US/Eastern, the portal's\n// time zone). Blank, Nurture, Qualified, Customer and Disqualified are\n// left alone (Nurture, Customer, Disqualified: user, 2026-12-09).\n// update: the HubSpot update body (Validate's, plus the promotion).\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (!v.phones && !v.emails) return [{ json: { eclipse: false, promote: null, update: v.update } }];\nif (r.error) return [{ json: { eclipse: false, stop: true, statusCode: 502, body: { error: 'Could not read the customer from HubSpot: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst upd = JSON.parse(v.update);\nconst after = (k) => s(k in upd ? upd[k] : p[k]).trim();\nconst PROMOTE = ['new', 'attempting', 'connected'];\nlet promote = null;\nif (!('prospecting_stage' in upd) && PROMOTE.includes(s(p.prospecting_stage).trim().toLowerCase()) &&\n    s(p.address).trim() && after('email') && (after('all_phones') || after('phone'))) {\n  promote = { prospecting_stage: 'Qualified' };\n  if (!s(p.date_prospect_became_qualified).trim()) {\n    promote.date_prospect_became_qualified = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\n  }\n}\nconst update = JSON.stringify(Object.assign({}, upd, promote || {}));\nconst eId = s(p.e_customer_id).trim();\nif (!eId) return [{ json: { eclipse: false, promote, update } }];\nreturn [{ json: { eclipse: true, eId, what: v.emails ? 'emails' : 'phones', promote, update } }];\n"
+        "jsCode": "// Phones also go to Eclipse (2026-11-27, on request: \"add phones\"): E\n// Customers → HS copies Eclipse's phones into HubSpot phone / all_phones\n// whenever the Eclipse customer changes, so phones saved only in HubSpot\n// were wiped (tested on 58734, execution 401695). For a customer with an\n// Eclipse id, Eclipse is written first and HubSpot only if Eclipse took it.\n// Eclipse numbers are written as Eclipse keeps them (\"316-213-1089\",\n// \" x12\" for an extension); the label is the phone's description.\n// Emails the same way (2026-12-01, on request): Eclipse emails have no\n// description, so the label is the email's type (user's pick). The body is\n// built in \"Eclipse body\", after Eclipse's current emails are read, so\n// each kept address keeps its preference and emailIndex.\n//\n// Auto-qualify (2026-12-09, on request: \"after emails, phones, or address\n// is saved, check if all 3 are populated, and if so, change the\n// prospecting stage to qualified and update HubSpot via n8n\"): when this\n// save changes phones or emails, the company's stage is New, Attempting\n// or Connected, and after the save it has a street address\n// (address), an email (email) and a phone (all_phones, else phone), the\n// same HubSpot update also sets prospecting_stage Qualified and, when it is\n// empty, date_prospect_became_qualified to today (US/Eastern, the portal's\n// time zone). Blank, Nurture, Qualified, Customer and Disqualified are\n// left alone (Nurture, Customer, Disqualified: user, 2026-12-09).\n// update: the HubSpot update body (Validate's, plus the promotion).\n// Plain-field saves (no phones or emails) skip \"HubSpot: get company\"\n// (2026-12-10, on request: speed audit #2, it was read and never used):\n// \"Read company?\" sends Validate's item straight here, and the first\n// return below answers without reading it.\nconst v = $('Validate').first().json;\nconst r = $input.first().json || {};\nconst s = (x) => (x == null ? '' : String(x));\nif (!v.phones && !v.emails) return [{ json: { eclipse: false, promote: null, update: v.update } }];\nif (r.error) return [{ json: { eclipse: false, stop: true, statusCode: 502, body: { error: 'Could not read the customer from HubSpot: ' + s(r.error.message || r.error).slice(0, 300) } } }];\nconst p = r.properties || {};\nconst upd = JSON.parse(v.update);\nconst after = (k) => s(k in upd ? upd[k] : p[k]).trim();\nconst PROMOTE = ['new', 'attempting', 'connected'];\nlet promote = null;\nif (!('prospecting_stage' in upd) && PROMOTE.includes(s(p.prospecting_stage).trim().toLowerCase()) &&\n    s(p.address).trim() && after('email') && (after('all_phones') || after('phone'))) {\n  promote = { prospecting_stage: 'Qualified' };\n  if (!s(p.date_prospect_became_qualified).trim()) {\n    promote.date_prospect_became_qualified = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\n  }\n}\nconst update = JSON.stringify(Object.assign({}, upd, promote || {}));\nconst eId = s(p.e_customer_id).trim();\nif (!eId) return [{ json: { eclipse: false, promote, update } }];\nreturn [{ json: { eclipse: true, eId, what: v.emails ? 'emails' : 'phones', promote, update } }];\n"
       }
     },
     {
@@ -337,7 +266,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// The phones or emails for Eclipse's customer update (the node merges this\n// over the customer it reads; lists are replaced whole).\n// Emails: { address, type }, plus the preference and emailIndex Eclipse\n// already has for that address. Labels are not saved (2026-12-01, on\n// request): Eclipse refused the type it returns on read ('Invalid Email Type\n// \"AP Email\"', execution 418403), so type is the one Eclipse already has for\n// a kept address and '' for a new one; the label the page sends is ignored.\nconst v = $('Validate').first().json;\nconst plan = $('Eclipse plan').first().json;\nconst res = $input.first().json || {};\nconst cust = Array.isArray(res.results) ? res.results[0] || {} : res;\nconst s = (x) => (x == null ? '' : String(x));\nif (plan.what === 'emails') {\n  const had = {};\n  for (const e of Array.isArray(cust.emails) ? cust.emails : []) had[s(e && e.address).trim().toLowerCase()] = e;\n  const emails = v.emails.map((e) => {\n    const o = had[e.address] || {};\n    const out = { address: e.address, type: s(o.type) };\n    if (s(o.preference)) out.preference = o.preference;\n    if (s(o.emailIndex)) out.emailIndex = o.emailIndex;\n    return out;\n  });\n  return [{ json: { eId: plan.eId, body: JSON.stringify({ emails }) } }];\n}\nconst eclNumber = (n) => {\n  const m = n.match(/^\\+1 (\\d{3}-\\d{3}-\\d{4})(?: ext(\\d+))?$/);\n  return m ? m[1] + (m[2] ? ' x' + m[2] : '') : n;\n};\nconst phones = v.phones.map((p) => ({ number: eclNumber(p.number), description: p.label }));\nreturn [{ json: { eId: plan.eId, body: JSON.stringify({ phones }) } }];\n"
+        "jsCode": "// The phones or emails for Eclipse's customer update (the node merges this\n// over the customer it reads; lists are replaced whole).\n// Emails: { address, type }, plus the preference and emailIndex Eclipse\n// already has for that address. Labels are not saved (2026-12-01, on\n// request): Eclipse refused the type it returns on read ('Invalid Email Type\n// \"AP Email\"', execution 418403), so type is the one Eclipse already has for\n// a kept address and '' for a new one; the label the page sends is ignored.\n// Phone saves skip \"Eclipse: get customer\" (2026-12-10, on request: speed\n// audit #2): only emails need Eclipse's current record (each kept\n// address's type, preference and emailIndex). For phones, \"Read Eclipse?\"\n// sends Eclipse plan's item here, which is not read, and \"Eclipse: update\n// customer\" still reads the customer itself before it merges.\nconst v = $('Validate').first().json;\nconst plan = $('Eclipse plan').first().json;\nconst res = $input.first().json || {};\nconst cust = Array.isArray(res.results) ? res.results[0] || {} : res;\nconst s = (x) => (x == null ? '' : String(x));\nif (plan.what === 'emails') {\n  const had = {};\n  for (const e of Array.isArray(cust.emails) ? cust.emails : []) had[s(e && e.address).trim().toLowerCase()] = e;\n  const emails = v.emails.map((e) => {\n    const o = had[e.address] || {};\n    const out = { address: e.address, type: s(o.type) };\n    if (s(o.preference)) out.preference = o.preference;\n    if (s(o.emailIndex)) out.emailIndex = o.emailIndex;\n    return out;\n  });\n  return [{ json: { eId: plan.eId, body: JSON.stringify({ emails }) } }];\n}\nconst eclNumber = (n) => {\n  const m = n.match(/^\\+1 (\\d{3}-\\d{3}-\\d{4})(?: ext(\\d+))?$/);\n  return m ? m[1] + (m[2] ? ' x' + m[2] : '') : n;\n};\nconst phones = v.phones.map((p) => ({ number: eclNumber(p.number), description: p.label }));\nreturn [{ json: { eId: plan.eId, body: JSON.stringify({ phones }) } }];\n"
       }
     },
     {
@@ -459,50 +388,78 @@
           "name": "fairbank warehouse"
         }
       }
+    },
+    {
+      "id": "6f3a1c52-9b0e-4d7a-8e21-3c5d7b9a0e14",
+      "name": "Read company?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1650,
+        -450
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b2d4f6a8-1c3e-4a5b-9d7f-0e2c4a6b8d10",
+              "leftValue": "={{ $json.changed.includes('all_phones') || $json.changed.includes('email') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "2026-12-10, on request (speed audit #2): HubSpot: get company only when phones or emails change; it feeds Eclipse plan's Eclipse id and auto-qualify. Plain-field saves go straight to Eclipse plan."
+    },
+    {
+      "id": "8c1e5d73-2a4f-4b6c-9e30-5d7f9b1c3e25",
+      "name": "Read Eclipse?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2530,
+        -450
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c3e5a7b9-2d4f-4b6c-8e0a-1f3d5b7c9e21",
+              "leftValue": "={{ $json.what === 'emails' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "2026-12-10, on request (speed audit #2): Eclipse: get customer only for emails (Eclipse body keeps each address's type, preference and emailIndex). Phones go straight to Eclipse body."
     }
   ],
   "connections": {
     "Webhook": {
-      "main": [
-        [
-          {
-            "node": "Read token",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Read token": {
-      "main": [
-        [
-          {
-            "node": "Has token?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has token?": {
-      "main": [
-        [
-          {
-            "node": "Verify session",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Respond",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Verify session": {
       "main": [
         [
           {
@@ -557,7 +514,7 @@
       "main": [
         [
           {
-            "node": "HubSpot: get company",
+            "node": "Read company?",
             "type": "main",
             "index": 0
           }
@@ -615,7 +572,7 @@
       "main": [
         [
           {
-            "node": "Eclipse: get customer",
+            "node": "Read Eclipse?",
             "type": "main",
             "index": 0
           }
@@ -714,6 +671,42 @@
         [
           {
             "node": "Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read company?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: get company",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Eclipse plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Eclipse?": {
+      "main": [
+        [
+          {
+            "node": "Eclipse: get customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Eclipse body",
             "type": "main",
             "index": 0
           }

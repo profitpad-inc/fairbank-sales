@@ -1,0 +1,114 @@
+{
+  "workflowId": "t9cMyVLwlnagtfce",
+  "versionName": "Respond before HubSpot deal sync, no change log read",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "Not printed?"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Check printed"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Eclipse: change log"
+    },
+    {
+      "type": "addConnection",
+      "source": "Cancellable?",
+      "target": "Eclipse: cancel"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Respond (saved)",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          2224,
+          -80
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "responseCode": "={{ $json.statusCode || 200 }}"
+          }
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "Check changelog",
+      "target": "Trigger HubSpot deal sync"
+    },
+    {
+      "type": "removeConnection",
+      "source": "HubSpot: closed lost",
+      "target": "Final"
+    },
+    {
+      "type": "removeConnection",
+      "source": "Final",
+      "target": "Respond"
+    },
+    {
+      "type": "addConnection",
+      "source": "Check changelog",
+      "target": "Final"
+    },
+    {
+      "type": "addConnection",
+      "source": "Final",
+      "target": "Respond (saved)"
+    },
+    {
+      "type": "addConnection",
+      "source": "Respond (saved)",
+      "target": "Trigger HubSpot deal sync"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Final",
+      "path": "/jsCode",
+      "value": "// Answers the page right after the cancel and its change log comments\n// (2026-12-10, on request): Respond (saved) runs next, then the HubSpot deal\n// sync and HubSpot: closed lost (which finds the deal by e_sorder_id, so it\n// stays after the sync) in the same execution. hs_deal_id, hubspot_sync and\n// lost_reason_saved are no longer in the answer; a failed sync or lost reason\n// write shows only in this execution.\nconst c = $('Check status').first().json;\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Cancel',\n} } }];\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Check changelog",
+      "path": "/jsCode",
+      "value": "// A failed comment never fails the cancel (the status is saved); it is kept\n// here for troubleshooting. Final answers the page next (2026-12-10, on\n// request); the deal sync after Respond reads Check cancel.\nconst sent = $('Emit changelog').all();\nconst errors = $input.all().map((it, i) => (it.json.error ? (sent[i] ? sent[i].json.orderId : '?') + ': ' + it.json.error : '')).filter(Boolean);\nreturn [{ json: Object.assign({}, $('Check cancel').first().json, { changelog_error: errors.join('; ') }) }];\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Trigger HubSpot deal sync",
+      "path": "/jsonBody",
+      "value": "={{ JSON.stringify({ e_sorder_ids: $('Check cancel').first().json.e_sorder_ids }) }}"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Final",
+      "position": [
+        1984,
+        -80
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Trigger HubSpot deal sync",
+      "position": [
+        2464,
+        -80
+      ]
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "HubSpot: closed lost",
+      "position": [
+        2704,
+        -80
+      ]
+    }
+  ]
+}

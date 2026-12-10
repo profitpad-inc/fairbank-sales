@@ -58,7 +58,7 @@ agg AS MATERIALIZED (
   FROM links GROUP BY contact_id
 ),
 base AS (
-  SELECT k.hs_id, k.firstname, k.lastname, k.title, k.emails, k.phones, k.email_count, k.owner_id,
+  SELECT k.hs_id, k.firstname, k.lastname, k.title, k.emails, k.phones, to_jsonb(k)->>'all_phones' AS all_phones, k.email_count, k.owner_id,
     coalesce(a.customers, '[]'::json) AS customers, coalesce(a.n_customers, 0) AS n_customers, a.first_customer,
     CASE WHEN a.contact_id IS NOT NULL THEN a.owners
          WHEN k.owner_id IS NOT NULL THEN ARRAY[k.owner_id]
@@ -177,6 +177,7 @@ SELECT json_build_object(
     SELECT json_agg(json_build_object(
       'id', r.hs_id, 'firstname', coalesce(r.firstname, ''), 'lastname', coalesce(r.lastname, ''),
       'title', coalesce(r.title, ''), 'emails', to_json(r.emails), 'phones', to_json(r.phones),
+      'all_phones', coalesce(r.all_phones, ''),
       'email_count', r.email_count, 'owner_id', coalesce(r.owner_id, ''), 'customers', coalesce(pc.customers, '[]'::json),
       'suggest', coalesce(s.suggest, '[]'::json)
     ) ORDER BY r.rn)

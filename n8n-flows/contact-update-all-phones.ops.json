@@ -1,0 +1,111 @@
+{
+  "_about": "contact update, 2026-12-09: HubSpot: current phones + Phones put the edited phone in all_phones line 1 (label kept), phone = first number, Cell sets mobilephone; warehouse row gets all_phones. Draft, not published. Applies on top of contact-update.sdk.js.",
+  "workflowId": "MemHa2wVF86sV1W3",
+  "operations": [
+    {
+      "type": "addNode",
+      "node": {
+        "name": "HubSpot: current phones",
+        "type": "CUSTOM.hubspotApi",
+        "typeVersion": 1,
+        "position": [
+          1980,
+          -520
+        ],
+        "credentials": {
+          "hubspotApi": {
+            "id": "4HKK5aFFmTGesa3H",
+            "name": "fairbank"
+          }
+        },
+        "parameters": {
+          "resource": "objects",
+          "objectType": "0-1",
+          "operation": "get",
+          "objectId": "={{ $json.contact }}",
+          "properties": [
+            "phone",
+            "mobilephone",
+            "all_phones"
+          ]
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "HubSpot: current phones",
+      "settings": {
+        "onError": "continueRegularOutput",
+        "alwaysOutputData": true
+      }
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "Phones",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2200,
+          -520
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "// Phones (2026-12-09, on request: contacts got the customers' all_phones).\n// The panel edits the first phone only, so the change goes into all_phones\n// as its first line (that line's label kept), the other lines stay, and\n// phone is the first number again (E.164). A cleared phone drops the first\n// line, so the next one becomes phone. A first line labelled Cell also sets\n// mobilephone. A contact with no all_phones yet starts from phone and\n// mobilephone (Cell). If HubSpot could not be read, only phone changes, as\n// before.\nconst d = $('Decide').first().json;\nif (!Object.prototype.hasOwnProperty.call(d.props, 'phone')) return d;\nconst r = $input.first().json || {};\nconst typed = String($('Check').first().json.fields.phone || '').trim();\nif (r.error || !r.id) return d;\nconst p = r.properties || {};\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim();\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\nconst phoneE164 = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;\n  return n + (ext ? ' ext' + ext : '');\n};\n// all_phones (2026-12-09, on request: contacts got the customers' property):\n// one per line, \"<number> (<label>)\", primary first, numbers as ProfitPad CRM\n// shows them (\"+1 316-213-1089 ext9\"), as customer-update's phoneDisplay().\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let out;\n  if (d.length === 10 && !main.startsWith('+')) out = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) out = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  else if (main.startsWith('+')) out = main.replace(/\\s+/g, ' ');\n  else out = main;\n  return out + (ext ? ' ext' + ext : '');\n};\nconst key = (v) => { const { main, ext } = splitExt(v); const x = main.replace(/\\D/g, ''); return (x.length === 11 && x[0] === '1' ? x.slice(1) : x) + (ext ? 'x' + ext : ''); };\nconst label = (v) => String(v || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\nlet lines = String(p.all_phones || '').split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean)\n  .map((l) => { const m = l.match(/^(.*?)\\s*\\(([^()]*)\\)\\s*$/); return m ? { number: m[1].trim(), label: label(m[2]) } : { number: l, label: '' }; });\nif (!lines.length) {\n  if (String(p.phone || '').trim()) lines.push({ number: phoneDisplay(p.phone), label: '' });\n  if (String(p.mobilephone || '').trim() && key(p.mobilephone) !== (lines[0] && key(lines[0].number))) lines.push({ number: phoneDisplay(p.mobilephone), label: 'Cell' });\n}\nconst props = Object.assign({}, d.props);\nif (typed) {\n  const n = phoneDisplay(typed);\n  const first = { number: n, label: lines.length ? lines[0].label : '' };\n  lines = [first].concat(lines.slice(1).filter((x) => key(x.number) !== key(n)));\n  if (/^(cell|mobile)$/i.test(first.label)) props.mobilephone = phoneE164(n);\n} else {\n  lines = lines.slice(1);\n}\nprops.all_phones = lines.map((x) => x.number + (x.label ? ' (' + x.label + ')' : '')).join('\\n');\nprops.phone = lines.length ? phoneE164(lines[0].number) : '';\nreturn { \"ok\": true, \"contact\": d.contact, \"props\": props };\n"
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "Allowed?",
+      "target": "HubSpot: update contact",
+      "sourceIndex": 0
+    },
+    {
+      "type": "addConnection",
+      "source": "Allowed?",
+      "target": "HubSpot: current phones",
+      "sourceIndex": 0
+    },
+    {
+      "type": "addConnection",
+      "source": "HubSpot: current phones",
+      "target": "Phones"
+    },
+    {
+      "type": "addConnection",
+      "source": "Phones",
+      "target": "HubSpot: update contact"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "HubSpot: read contact",
+      "path": "/properties",
+      "value": [
+        "firstname",
+        "lastname",
+        "jobtitle",
+        "email",
+        "hs_additional_emails",
+        "alternate_email",
+        "phone",
+        "mobilephone",
+        "all_phones",
+        "hubspot_owner_id"
+      ]
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Build row",
+      "path": "/jsCode",
+      "value": "// The warehouse row, built the way hs contacts sync builds it: emails = email,\n// hs_additional_emails, alternate_email (lower case, no repeats); phones = phone,\n// mobilephone (no repeats by digits); search = names, title, emails, phones, digits.\nconst j = $input.first().json || {};\nconst id = $('HubSpot OK?').first().json.contact;\nconst p = j.properties || {};\nif (j.error || !j.id) return { \"ok\": false, \"id\": id, \"why\": String((j.error && (j.error.message || j.error)) || 'no answer from HubSpot').slice(0, 200),\n  \"params\": ['0', '', '', '', '[]', '[]', '', '', ''] };\nconst t = (x) => String(x == null ? '' : x).trim();\nconst emails = [];\nconst addE = (x) => { const e = t(x).toLowerCase(); if (e && !emails.includes(e)) emails.push(e); };\naddE(p.email);\nt(p.hs_additional_emails).split(';').forEach(addE);\naddE(p.alternate_email);\nconst phones = [];\nconst seen = new Set();\n// all_phones' numbers first, then phone and mobilephone (as hs contacts sync, 2026-12-09).\nconst allNums = t(p.all_phones).split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^(.*?)\\s*\\(([^()]*)\\)\\s*$/); return m ? m[1].trim() : l; });\nconst pkey = (v) => { const m = String(v).match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i); const dd = (m ? m[1] : String(v)).replace(/\\D/g, ''); return (dd.length === 11 && dd[0] === '1' ? dd.slice(1) : dd) + (m ? 'x' + m[2] : ''); };\n[...allNums, p.phone, p.mobilephone].forEach((x) => { const v = t(x); const dg = pkey(v); if (v && !seen.has(dg || v)) { seen.add(dg || v); phones.push(v); } });\nconst firstname = t(p.firstname), lastname = t(p.lastname), title = t(p.jobtitle);\nconst search = [firstname, lastname, title, ...emails, ...phones].filter(Boolean).join(' ').toLowerCase() +\n  ' ' + phones.map((x) => x.replace(/\\D/g, '')).join(' ');\nreturn { \"ok\": true, \"id\": id, \"params\": [id, firstname, lastname, title, JSON.stringify(emails), JSON.stringify(phones), t(p.hubspot_owner_id), search, t(p.all_phones)] };\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Postgres: save",
+      "path": "/query",
+      "value": "-- e-order-placement/contact-update: the changed contact in the warehouse copy.\n-- $1 contact id ('0' = HubSpot read failed, writes nothing), $2 firstname, $3 lastname,\n-- $4 title, $5 emails JSON, $6 phones JSON, $7 owner id, $8 search text, $9 all_phones (2026-12-09).\n-- The next hs contacts sync rewrites it from HubSpot.\nWITH p AS (SELECT $1::text AS id, NULLIF($2::text, '') AS firstname, NULLIF($3::text, '') AS lastname,\n  NULLIF($4::text, '') AS title,\n  ARRAY(SELECT json_array_elements_text($5::json)) AS emails,\n  ARRAY(SELECT json_array_elements_text($6::json)) AS phones,\n  NULLIF($7::text, '') AS owner_id, coalesce($8::text, '') AS search, NULLIF(btrim(coalesce($9::text, '')), '') AS all_phones),\nu AS (\n  UPDATE hs_contacts k SET firstname = p.firstname, lastname = p.lastname, title = p.title,\n    emails = p.emails, phones = p.phones, all_phones = p.all_phones, owner_id = coalesce(p.owner_id, k.owner_id),\n    search = p.search, hs_modified_at = now()\n  FROM p WHERE k.hs_id = p.id\n  RETURNING k.hs_id, k.firstname, k.lastname, k.title, k.emails, k.phones, k.all_phones, k.email_count, k.owner_id\n)\nSELECT json_build_object(\n  'success', true,\n  'contact', (SELECT json_build_object('id', hs_id, 'firstname', firstname, 'lastname', lastname, 'title', title,\n    'emails', to_json(emails), 'phones', to_json(phones), 'all_phones', coalesce(all_phones, ''), 'email_count', email_count, 'owner_id', owner_id) FROM u),\n  'written', (SELECT count(*) FROM u)\n) AS body;\n"
+    }
+  ]
+}

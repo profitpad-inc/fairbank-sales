@@ -30,7 +30,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// GET ?e_sorder_id=S2737684 or S2737684.0001. The change log is read for\n// the whole order (every generation); each entry lists its generations.\nconst q = $input.first().json.query || {};\nconst m = String(q.e_sorder_id || '').trim().toUpperCase().match(/^S?(\\d+)(?:\\.(\\d{1,4}))?$/);\nif (!m) return [{ json: { ok: false, statusCode: 400, body: { success: false, error: 'Missing or invalid e_sorder_id (expected S1234567 or S1234567.0001).', step: 'validate' } } }];\nreturn [{ json: { ok: true, oid: 'S' + m[1] } }];\n"
+        "jsCode": "// GET ?e_sorder_id=S2737684 or S2737684.0001. The change log is read for\n// the whole order (every generation); each entry lists its generations.\n// Older orders carry a letter after the S (SA208685, 2026-12-10).\nconst q = $input.first().json.query || {};\nconst m = String(q.e_sorder_id || '').trim().toUpperCase().match(/^(S[A-Z]?)?(\\d+)(?:\\.(\\d{1,4}))?$/);\nif (!m) return [{ json: { ok: false, statusCode: 400, body: { success: false, error: 'Missing or invalid e_sorder_id (expected S1234567, SA123456 or S1234567.0001).', step: 'validate' } } }];\nreturn [{ json: { ok: true, oid: (m[1] || 'S') + m[2] } }];\n"
       },
       "id": "c1c1a665-f1e6-56a3-bff0-c50117e7221c",
       "name": "Validate",

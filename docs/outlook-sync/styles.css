@@ -59,6 +59,7 @@ html[data-theme="light"] .fairbank-outlook-module {
 
 /* Page title and tab strip (order placement's .fop-top / .fop-switch). */
 .fairbank-outlook-module .fom-top { margin-bottom: 14px; }
+
 .fairbank-outlook-module .fom-switch { margin-bottom: 20px; }
 .fairbank-outlook-module .fom-switch .fop-tab {
   display: inline-flex; align-items: center; gap: 8px;
@@ -731,6 +732,12 @@ html .fairbank-outlook-module .fom-note code {
 .fairbank-outlook-module .fom-emails-frame.busy .fcu-grid { opacity: .5; }
 .fairbank-outlook-module .fcu-grid td.fom-email-subject { max-width: 460px; color: var(--white); }
 .fairbank-outlook-module .fcu-grid td.fom-email-addr { max-width: 240px; }
+/* Customer cell (2026-12-09, on request): grid cells clip overflow, which
+   cut the "N customers" hover list off at the cell. Let it overflow, and
+   open the list to the left, since this is the last column and the frame
+   would clip it on the right. */
+.fairbank-outlook-module .fcu-grid td.fom-email-cust { overflow: visible; }
+.fairbank-outlook-module td.fom-email-cust .fct-multi__pop { left: auto; right: 0; min-width: 200px; }
 .fairbank-outlook-module .fom-email-more { margin-left: 4px; color: var(--muted); font-size: 12px; }
 .fairbank-outlook-module .fom-email-dir {
   display: inline-block; padding: 1px 8px; border-radius: 999px;
@@ -746,7 +753,13 @@ html .fairbank-outlook-module .fom-note code {
   .fairbank-outlook-module select.fop-input.fcu-owner.fom-emails-customer { max-width: none; }
   .fairbank-outlook-module .fom-emails-count { margin-left: 0; }
   .fairbank-outlook-module .fom-emails-frame { max-height: none; }
+  /* Phones: the customer panel's mail rows instead of the table (2026-12-09). */
+  .fairbank-outlook-module .fom-emails-frame .fcu-grid { display: none; }
+  .fairbank-outlook-module .fom-emails-frame .fom-email-cards { display: block; padding: 4px 8px; }
+  .fairbank-outlook-module .fom-email-cards li:last-child { border-bottom: 0; }
+  .fairbank-outlook-module .fom-email-cards li.fcu-picked .fcu-mail__row { background: var(--tint-bg); }
 }
+.fairbank-outlook-module .fom-email-cards { display: none; }
 
 /* ── Inputs ── */
 .fairbank-outlook-module input {

@@ -1,0 +1,17 @@
+[
+  {
+    "type": "setNodeSettings",
+    "nodeName": "HubSpot: start export",
+    "settings": {
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    }
+  },
+  {
+    "type": "setNodeSettings",
+    "nodeName": "read CSV",
+    "settings": {
+      "alwaysOutputData": true
+    }
+  }
+]

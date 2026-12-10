@@ -210,6 +210,7 @@ kjson AS (
   SELECT k.hs_id, json_build_object(
     'id', k.hs_id, 'firstname', coalesce(k.firstname, ''), 'lastname', coalesce(k.lastname, ''),
     'title', coalesce(k.title, ''), 'emails', to_json(k.emails), 'phones', to_json(k.phones),
+    'all_phones', coalesce(to_jsonb(k)->>'all_phones', ''),
     'email_count', k.email_count, 'owner_id', coalesce(k.owner_id, ''),
     'customers', coalesce(kpc.customers, '[]'::json), 'suggest', coalesce(ks.suggest, '[]'::json)) AS contact
   FROM pk

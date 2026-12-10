@@ -9,6 +9,9 @@
 //   whatever the request says.
 //   ?hs_company_id= (a customer panel's Contacts tab) and ?customer_q= (the
 //   customer picker) are open to anyone signed in.
+//   ?pick=1&q= (the New customer / New prospect form's existing-contact
+//   lookup, 2026-12-09, on request: all contacts, for every rep) is open to
+//   anyone signed in too: q of 2+ characters, top 10, minimal fields (Shape).
 const cfg = $('Read token').first().json;
 const r = $input.first().json || {};
 const deny = (status, msg) => ({ "ok": false, "statusCode": status, "body": { "error": msg } });
@@ -25,6 +28,13 @@ const p = cfg.query || {};
 if (p.customer_q != null && String(p.customer_q).trim() !== '') {
   const cq = String(p.customer_q).toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 100);
   return { "ok": true, "mode": "customers", "params": [cq] };
+}
+
+// The existing-contact lookup on the New customer form.
+if (String(p.pick || '') === '1') {
+  const pq = String(p.q || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (pq.length < 2) return deny(400, 'Type at least 2 characters.');
+  return { "ok": true, "mode": "list", "pick": true, "params": [pq, 'all', '', '', 'all', 'email_count', 'desc', '0', '10', ''] };
 }
 
 const company = String(p.hs_company_id || '').trim();

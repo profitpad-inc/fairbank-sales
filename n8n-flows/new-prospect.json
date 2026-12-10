@@ -178,14 +178,14 @@
     },
     {
       "parameters": {
-        "jsCode": "// { success, hs_id, name, warnings } or HubSpot's error (502).\nconst r = $input.first().json || {};\nconst b = $('Build').first().json;\nif (r.error || !r.id) {\n  const m = r.message || r.error || 'HubSpot returned no company id.';\n  return [{ json: { statusCode: 502, body: { success: false, step: 'hubspot', error: 'HubSpot did not create the prospect: ' + String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 500) } } }];\n}\nconst warnings = [];\nif (!b.ownerFound) warnings.push('No HubSpot owner was found for Eclipse user ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so the prospect has no owner.');\nreturn [{ json: { statusCode: 200, body: { success: true, hs_id: String(r.id), name: b.props.name, warnings } } }];\n"
+        "jsCode": "// { success, hs_id, name, warnings, contacts } or HubSpot's error (502).\n// The company is read by name: Run contacts sits between them (2026-12-09).\nconst r = $('HubSpot: create company').first().json || {};\nconst b = $('Build').first().json;\nif (r.error || !r.id) {\n  const m = r.message || r.error || 'HubSpot returned no company id.';\n  return [{ json: { statusCode: 502, body: { success: false, step: 'hubspot', error: 'HubSpot did not create the prospect: ' + String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 500) } } }];\n}\nconst warnings = [];\nif (!b.ownerFound) warnings.push('No HubSpot owner was found for Eclipse user ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so the prospect has no owner.');\n// Contacts (2026-12-09): one result per contact from Run contacts\n// ({ hs_id, name, created, linked, warning }).\nconst runs = $('Run contacts').isExecuted ? $('Run contacts').all().map((i) => i.json || {}) : [];\nconst sent = (($('Webhook').first().json.body || {}).contacts || []).length;\nconst contacts = runs.filter((c) => c.hs_id || c.warning);\nconst runErr = runs.find((c) => c.error);\nif (runErr) warnings.push('The contacts may not all be saved: ' + String(runErr.error.message || runErr.error).slice(0, 200));\nelse if (sent && !contacts.length) warnings.push('The contacts were not saved (no answer from the contact step).');\ncontacts.forEach((c) => { if (c.warning) warnings.push(c.warning); });\nreturn [{ json: { statusCode: 200, body: { success: true, hs_id: String(r.id), name: b.props.name, warnings,\n  contacts: contacts.filter((c) => c.hs_id).map((c) => ({ hs_id: c.hs_id, name: c.name || '', created: !!c.created, linked: !!c.linked })) } } }];\n"
       },
       "id": "117b0f7c-6765-444a-8bd3-a4394ffcf9b7",
       "name": "Shape",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1680,
+        1800,
         0
       ]
     },
@@ -202,7 +202,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        1920,
+        2040,
         160
       ]
     },
@@ -219,7 +219,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        1920,
+        2040,
         400
       ],
       "credentials": {
@@ -230,6 +230,44 @@
       },
       "onError": "continueRegularOutput",
       "notes": "One fairbank_sales_activity row (prospect_created when HubSpot made the company). Continues on error."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Contacts from the form (2026-12-09, on request): one item per contact for\n// Run contacts (sub-workflow XayIsurOy8gQfOBf, \"e-order-placement: new\n// customer contact\"); a prospect sends no e_customer_id, so HubSpot only.\n// With none, or when the company was not made, one { skip } item so Shape\n// still runs.\nconst b = $('Webhook').first().json.body || {};\nconst inp = $('Validate').first().json.input;\nconst jwt = $('Webhook').first().json.jwtPayload || {};\nconst r = $('HubSpot: create company').first().json || {};\nconst ownerId = ($('Build').first().json.props || {}).hubspot_owner_id || '';\nconst list = (Array.isArray(b.contacts) ? b.contacts : []).filter((c) => c && typeof c === 'object').slice(0, 20);\nif (r.error || !r.id || !list.length) return [{ json: { skip: true } }];\nreturn list.map((contact) => ({ json: {\n  contact, company_hs_id: String(r.id), e_customer_id: '', owner_id: ownerId,\n  e_user_id: inp.eUserId, login_e_user_id: jwt.e_user_id || '', login_email: jwt.email || '',\n} }));\n"
+      },
+      "id": "2cdea1a7-9472-4d02-b48f-498f623c1ecf",
+      "name": "Contacts in",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "XayIsurOy8gQfOBf"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "5c98f8f3-16a4-46dd-af09-e30fe386f8f8",
+      "name": "Run contacts",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        220
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -310,7 +348,7 @@
       "main": [
         [
           {
-            "node": "Shape",
+            "node": "Contacts in",
             "type": "main",
             "index": 0
           }
@@ -327,6 +365,28 @@
           },
           {
             "node": "Postgres: log activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contacts in": {
+      "main": [
+        [
+          {
+            "node": "Run contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run contacts": {
+      "main": [
+        [
+          {
+            "node": "Shape",
             "type": "main",
             "index": 0
           }

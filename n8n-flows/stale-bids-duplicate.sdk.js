@@ -146,13 +146,17 @@ const buildUpdates = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// Newest later order per bill-to, then every bid whose bill-to has an order created after the bid.
+// With limit 1 the search node returns HubSpot's raw answer ({ total, results, paging }), one item per bill-to.
 const latest = {};
 for (const it of $input.all()) {
-  const p = it.json.properties || it.json;
-  const billTo = String(p.e_bill_to_id || '').trim();
-  if (!billTo || !p.createdate) continue;
-  const ms = Date.parse(p.createdate);
-  if (!latest[billTo] || ms > latest[billTo].ms) latest[billTo] = { ms, order: p.e_sorder_id || p.dealname || it.json.id };
+  const rows = Array.isArray(it.json.results) ? it.json.results : [it.json];
+  for (const r of rows) {
+    const p = r.properties || r;
+    const billTo = String(p.e_bill_to_id || '').trim();
+    if (!billTo || !p.createdate) continue;
+    const ms = Date.parse(p.createdate);
+    if (!latest[billTo] || ms > latest[billTo].ms) latest[billTo] = { ms, order: p.e_sorder_id || p.dealname || r.id };
+  }
 }
 const closing = [];
 for (const it of $('HubSpot: old bids').all()) {
@@ -209,10 +213,114 @@ const closeBids = node({
   output: [{ status: 'COMPLETE' }]
 });
 
+const cancelEvents = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Cancel events',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// One HubSpot-style deal.propertyChange event per deal the batch update changed, for HS Deal → E.
+// Its "Stage is Lost/Cancel" branch sets the Eclipse order to Cancel, then re-syncs the deal.
+const ids = [];
+for (const it of $input.all()) {
+  for (const r of (it.json.results || [])) {
+    if (r && r.id) ids.push(String(r.id));
+  }
+}
+return ids.map(id => ({ json: {
+  "eventId": 'stale-bids-' + $execution.id + '-' + id,
+  "objectId": id,
+  "propertyName": 'dealstage',
+  "propertyValue": '1334929261',
+  "changeSource": 'n8n: stale bids: lost as duplicate',
+  "sourceId": '09DMxBwGy8i91mIf',
+  "subscriptionType": 'deal.propertyChange'
+} }));`
+    },
+    position: [1552, 0]
+  },
+  output: [{ eventId: 'stale-bids-1-60939125605', objectId: '60939125605', propertyName: 'dealstage', propertyValue: '1334929261', changeSource: 'n8n: stale bids: lost as duplicate', sourceId: '09DMxBwGy8i91mIf', subscriptionType: 'deal.propertyChange' }]
+});
+
+const cancelInEclipse = node({
+  type: 'n8n-nodes-base.executeWorkflow',
+  version: 1.3,
+  config: {
+    name: 'HS Deal → E: cancel in Eclipse',
+    parameters: {
+      mode: 'each',
+      source: 'database',
+      workflowId: { __rl: true, value: 'lT8zzFaOFdR9Vyri', mode: 'list', cachedResultName: 'HS Deal → E' },
+      options: { waitForSubWorkflow: true }
+    },
+    onError: 'continueRegularOutput',
+    position: [1776, 0]
+  },
+  output: [{}]
+});
+
+const changeLogComments = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Change log comments',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// One Eclipse change log comment per closed bid: the same lost reason and note the deal got in HubSpot,
+// in the cancel-order format ("Cancel reason: <lost_reason>. <details>"). Only deals the batch update returned.
+const closed = new Set();
+for (const it of $('HubSpot: close as Lost (Duplicate)').all()) {
+  for (const r of (it.json.results || [])) {
+    if (r && r.id) closed.add(String(r.id));
+  }
+}
+const out = [];
+for (const it of $('Bids to close').all()) {
+  const byId = {};
+  for (const d of (it.json.deals || [])) byId[String(d.id)] = d;
+  const inputs = (it.json.body && it.json.body.inputs) || [];
+  for (const inp of inputs) {
+    const d = byId[String(inp.id)];
+    if (!closed.has(String(inp.id)) || !d || !d.e_sorder_id) continue;
+    out.push({ json: {
+      "dealId": String(inp.id),
+      "orderId": d.e_sorder_id,
+      "comment": 'Cancel reason: ' + inp.properties.lost_reason + '. ' + inp.properties.closed_lost_reason
+    } });
+  }
+}
+return out;`
+    },
+    position: [2000, 0]
+  },
+  output: [{ dealId: '60947520365', orderId: 'S2698552.0001', comment: 'Cancel reason: Duplicate. Automatic: still a bid 6 months after it was created, and bill-to 59820 has a later order (S2745836.0001).' }]
+});
+
+const addChangeLogComment = node({
+  type: 'CUSTOM.eclipseApi',
+  version: 1,
+  config: {
+    name: 'Eclipse: add change log comment',
+    parameters: {
+      resource: 'salesOrder',
+      operation: 'addOrderChangeLogComment',
+      changeLogCommentOrderId: '={{ $json.orderId }}',
+      changeLogComment: '={{ $json.comment }}'
+    },
+    credentials: { eclipseApi: { id: 'PVIgwtzRL74PSVft', name: 'Eclipse account' } },
+    onError: 'continueRegularOutput',
+    position: [2224, 0]
+  },
+  output: [{}]
+});
+
 const note = sticky(
   '## Stale bids → Lost (Duplicate)\n' +
   'Daily. A deal in Eclipse - New / Bid whose create date is 6 months ago (checked for 7 days after that) is moved to **Lost** with Lost Reason **Duplicate** when its bill-to (e_bill_to_id) has an Open, Invoiced or Delivered deal created after the bid.\n\n' +
-  'HubSpot only. The existing HubSpot cancellation flow (HubSpot → Eclipse) cancels the bid in Eclipse once the deal is Lost; keep that flow on.\n\n' +
+  'Then calls HS Deal → E once per closed deal (dealstage = Lost event), which cancels the order in Eclipse and re-syncs the deal.\n\n' +
   'Bids created before 2026-06-08 are skipped on purpose (START in Window). Cash / counter bill-tos are skipped (Order searches).\n\n' +
   'Repo: n8n-flows/stale-bids-duplicate.sdk.js',
   [windowNode, findBids, orderSearches],
@@ -227,4 +335,8 @@ export default workflow('stale-bids-duplicate', 'stale bids: lost as duplicate')
   .to(findOrders)
   .to(buildUpdates)
   .to(closeBids)
+  .to(cancelEvents)
+  .to(cancelInEclipse)
+  .to(changeLogComments)
+  .to(addChangeLogComment)
   .add(note);

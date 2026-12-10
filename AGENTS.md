@@ -36,7 +36,8 @@ Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does
 - Yes: `n8n-flows/*`
 - Yes: `docs/archive/order-placement-v1/*`
 - Yes: `docs/order-placement/*`
-- Yes: `docs/outlook-integration/*`
+- Yes: `docs/outlook-sync/*` (was `docs/outlook-integration/`, moved 2026-12-09, on request; that folder now holds only a redirect page)
+- Yes: `docs/outlook-integration/index.html` (redirect to `../outlook-sync/`)
 - Yes: `docs/product-lookup/*` (added 2026-10-23, on request)
 - Yes: `docs/sales-outreach/*` (added 2026-10-29, on request)
 - Yes: `docs/sales-blitz/*` (added 2026-12-03, on request)

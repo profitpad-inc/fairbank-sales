@@ -2271,6 +2271,16 @@ html[data-theme="light"] .fop-tabst--open { color: #1f6fbf; border-color: rgba(3
 .fop-nc__sum { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 12px 0 16px; font-size: 14px; }
 .fop-nc__sum dt { color: var(--muted); }
 .fop-nc__sum dd { margin: 0; color: var(--white); overflow-wrap: anywhere; }
+/* Contacts (2026-12-09): one block per contact, a line between them; a
+   picked HubSpot contact shows as a party card. */
+.fop-nc__contact + .fop-nc__contact { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.fop-nc__contact { margin-bottom: 12px; }
+.fop-nc__chead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.fop-nc__cnum { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.fop-nc__or { margin: 10px 0 8px; font-size: 13px; }
+.fop-nc__picked { margin: 0; }
+.fop-nc__picked .fop-party__name, .fop-nc__picked .fop-party__addr { overflow-wrap: anywhere; }
+.fop-nc__carry { margin: 12px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .fop-nc__f2, .fop-nc__f3, .fop-nc__f4 { grid-column: 1 / -1; }
   .fop-nc__rowin { flex-wrap: wrap; }
@@ -2743,6 +2753,8 @@ html .fcu-ed__btns .fop-btn { min-height: 0; padding: 4px 14px; font-size: 13px;
 /* Emails editor: the label as read-only text (2026-12-01). */
 .fcu-em__label { flex: 0 0 auto; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .fcu-mv__label { padding-left: 12px !important; font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+/* Contacts table: a phone's all_phones label after the number (2026-12-09). */
+.fct-val__lbl { font-size: 12px; color: var(--muted); }
 .fcu-mv__primary {
   display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
   font-size: 11px; line-height: 18px; vertical-align: 1px;
@@ -2805,13 +2817,6 @@ body.fcu-panel-wide .fcu-panel { overscroll-behavior: contain; }
   background: color-mix(in srgb, var(--warning) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
 }
-.fop-nc__flag-sm { display: none; }
-/* At 360px and under (2026-12-09, on request): 3 lines, not 4, with the shorter
-   wording at the same size. */
-@media (max-width: 360px) {
-  .fop-nc__flag-lg { display: none; }
-  .fop-nc__flag-sm { display: inline; }
-}
 .fop-nc--embed .fop-nc__ehead {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
   margin: 0 -20px; padding: 16px 20px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
@@ -2833,8 +2838,9 @@ body.fcu-panel-wide .fcu-panel { overscroll-behavior: contain; }
   .fcu-nc { padding: 0 16px; }
   .fop-nc--embed .fop-nc__ehead, .fop-nc--embed .fop-nc__actions { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
 }
-/* At 360px and under, Create says just "Create" (2026-12-09, on request). */
-@media (max-width: 360px) { .fop-nc__what { display: none; } }
+/* Under 425px, Create says just "Create" (2026-12-09, on request; was 360px
+   and under, which missed 393px phones). */
+@media (max-width: 424.98px) { .fop-nc__what { display: none; } }
 
 /* Customers pills (2026-11-26, on request, colours from the user's
    screenshot): Bill To teal, Ship To purple, both solid with white text in
@@ -3065,16 +3071,16 @@ body.fcu-panel-wide .fcu-panel { overscroll-behavior: contain; }
    page as another sidebar to its right"). .fcu-orders holds order
    placement in a frame; while it is open the customer panel moves left by
    its width. Phones: the orders panel covers the whole screen. */
-/* --fcu-panel-w: the customer (and user) panel's width, 480px since
-   2026-11-27 (was 400px; on request, "make this panel a bit wider" for the
-   phone editor). The orders panel leaves it that much room right of the
+/* --fcu-panel-w: the customer (and user) panel's width, 528px since
+   2026-12-10 (10% wider, on request; was 480px from 2026-11-27, and 400px
+   before that, "make this panel a bit wider" for the phone editor). The orders panel leaves it that much room right of the
    left menu (2026-12-04; it used to leave the panel's width plus 40px from
    the window's edge, so on a narrow window the panel slid under the menu).
    While the orders panel is open the customer panel takes at most the room
    between the menu and the orders panel, so it is never cut off; under
    1024px that is 320px. */
 :root {
-  --fcu-panel-w: 480px;
+  --fcu-panel-w: 528px;
   --fcu-orders-w: min(960px, calc(100vw - var(--fop-rail-w) - var(--fcu-panel-w)));
 }
 .fcu-panel { transition: right .25s ease, width .25s ease; }
@@ -3549,6 +3555,57 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
   .fcu-tabs { padding: 0 16px; }
   .fcu-mail { padding: 8px 16px 24px; }
 }
+/* Sales summary above the tabs (2026-12-09): HubSpot's sales_summary, read-only. */
+.fcu-summary {
+  margin: 0 20px 10px; padding: 8px 12px 8px 28px; list-style: disc;
+  font-size: 13.5px; line-height: 1.45; color: var(--tint-text);
+  background: var(--tint-bg); border-radius: 8px; overflow-wrap: anywhere;
+}
+.fcu-summary li + li { margin-top: 2px; }
+.fcu-summary li::marker { color: var(--gold); }
+.fcu-summary__p { list-style: none; margin-left: -16px; }
+.fcu-summary strong { color: var(--white); }
+/* Purchases tab (2026-12-09): GL switch, tiles, $ by GL, equipment and lines. */
+.fpu-pane { padding: 0 20px 24px; }
+.fpu-gls { margin: 12px 0 10px; }
+/* Full width switch (2026-12-10, on request): buttons share the row. */
+.fpu-gls .fcu-toggle { display: flex; width: 100%; flex-wrap: wrap; }
+.fpu-gls .fcu-toggle button { flex: 1 1 0; padding: 0 8px; }
+.fpu-gls .fcu-toggle button.fpu-gl--none { opacity: .5; }
+.fpu-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 6px; }
+.fpu-tile { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-width: 0; }
+.fpu-tile__lbl { font-size: 12px; color: var(--muted); }
+.fpu-tile__val { font: 600 15px 'Barlow', sans-serif; color: var(--white); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpu-h { margin: 16px 0 6px; font: 600 15px 'Barlow Condensed', sans-serif; letter-spacing: .02em; color: var(--white); }
+.fpu-gl-list { list-style: none; margin: 0; padding: 0; }
+.fpu-gl-list button, .fpu-gl-list__row {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%;
+  padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text);
+  font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.fpu-gl-list__row { cursor: default; }
+.fpu-gl-list button:hover { background: var(--row-hover); }
+.fpu-gl-list__k { font-weight: 600; }
+.fpu-gl-list__bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.fpu-gl-list__bar span { display: block; height: 100%; background: var(--gold); }
+.fpu-gl-list__v { font-variant-numeric: tabular-nums; }
+.fpu-list { list-style: none; margin: 0; padding: 0; }
+.fpu-row { padding: 8px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.fpu-row__top { display: flex; align-items: baseline; gap: 10px; }
+.fpu-row__name { flex: 1; min-width: 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.fpu-row__amt { flex: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--white); }
+.fpu-row__sub { margin-top: 2px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.fpu-serial {
+  display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 4px;
+  font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--white); background: var(--chip-bg); border: 1px solid var(--steel);
+}
+.fpu-serial--none { font-family: inherit; font-weight: 500; color: var(--muted); }
+.fpu-empty, .fpu-more { padding: 6px 0; font-size: 13px; }
+.fpu-note { margin-top: 14px; font-size: 12px; }
+@media (max-width: 767px) {
+  .fcu-summary { margin: 0 16px 10px; }
+  .fpu-pane { padding: 0 16px 24px; }
+}
 /* Threads, iOS Gmail style (2026-12-07): the list's count badge, then the
    reader's stack of message cards. Collapsed: avatar, sender, date and a
    one-line preview. Expanded: "to Chris, Dave" with a caret that opens the
@@ -3617,6 +3674,8 @@ button.fcu-msg__head:hover { background: var(--row-hover); }
 .fcu-msg__older span { position: relative; padding: 3px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .fcu-msg__older:hover span { color: var(--text); border-color: var(--steel); }
 .fcu-panel__actions:has(+ .fcu-tabs) { border-bottom: 0; padding-bottom: 8px; }
+/* No line between the buttons and the sales summary (2026-12-10, on request). */
+.fcu-panel__actions:has(+ .fcu-summary) { border-bottom: 0; padding-bottom: 12px; }
 
 /* ── Sales Blitz (docs/sales-blitz/, 2026-12-03): map on the left, the
    stops along the drive on the right. Desktop only. ── */
@@ -3987,6 +4046,9 @@ html.fop-rail-peek .fop-rail__item { padding-top: 10px; padding-bottom: 10px; }
 .fct-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 .fct-form label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--muted); }
 .fct-form label.fct-form__wide { grid-column: 1 / -1; }
+/* Contact forms' phone rows (2026-12-09): full width, the Customers panel's editor. */
+.fct-form div.fct-form__wide { grid-column: 1 / -1; }
+.fct-phones { margin-top: 0; }
 .fct-form .fop-input { width: 100%; }
 .fct-form__acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fct-tool__err { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--danger-text); }

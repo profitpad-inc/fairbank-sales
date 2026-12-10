@@ -275,8 +275,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5040,
-        0
+        12688,
+        1728
       ],
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
@@ -284,15 +284,15 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const res = $('Resolve').first().json;\nlet r = $('Trigger HubSpot deal sync').first().json || {};\n// A non-JSON content type lands the body in `data` as text; parse it.\nif (!r.orders && typeof r.data === 'string') { try { r = JSON.parse(r.data); } catch (e) {} }\n// update-hs-deal answers { message, source, orders: [{ <hs_deal_id>: <e_sorder_id> }] }.\nconst pairs = [];\nfor (const o of (Array.isArray(r.orders) ? r.orders : [])) {\n  for (const [dealId, soId] of Object.entries(o || {})) pairs.push([String(dealId), String(soId)]);\n}\nconst id = res.openId;\nconst base = (x) => String(x || '').split('.')[0].toUpperCase();\nconst hit = pairs.find((p) => p[1] === id) || pairs.find((p) => base(p[1]) === base(id)) || (pairs.length === 1 ? pairs[0] : null);\n// update-hs-deal's error is an object when the HTTP node fails (n8n's\n// { message, status, ... }); String() of it gave \"[object Object]\".\n// The inner message of a '500 - \"{...\\\"message\\\":\\\"...\\\"}\"' answer when there is one.\nconst syncErr = (e) => {\n  const m = String(e && typeof e === 'object' ? (e.message || JSON.stringify(e)) : e);\n  const inner = m.replace(/\\\\\"/g, '\"').match(/\"message\":\"([^\"]+)\"/);\n  const status = e && typeof e === 'object' && e.status ? 'update-hs-deal answered ' + e.status + ': ' : '';\n  return (status + (inner ? inner[1] : m)).substring(0, 300);\n};\nconst hubspotSync = r.error ? { ok: false, error: syncErr(r.error) } : { ok: true, orders: r.orders || null };\n// price_change_record on the HubSpot line items (Price records).\nconst pr = $('Price records').first().json;\nlet priceRecords = { ok: true, sent: pr.count };\nif (pr.count) {\n  const h = $('HubSpot: price change records').first().json || {};\n  if (h.error) priceRecords = { ok: false, sent: pr.count, error: String(h.error) + ' ' + JSON.stringify(h.message || '').substring(0, 300) };\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  // The generation to show next: the one that was open, or where its lines\n  // went when it was cancelled.\n  e_sorder_id: id,\n  order_id: id.split('.')[0],\n  e_sorder_ids: res.syncIds,\n  hs_deal_id: hit ? hit[0] : '',\n  changes: res.changes,\n  hubspot_sync: hubspotSync,\n  price_records: priceRecords,\n} } }];\n"
+        "jsCode": "// Answers the page right after the Eclipse writes and the change log comments\n// (2026-12-10, on request): Respond (saved) runs next, then the HubSpot deal\n// sync, 'Deal Updated → Update Quote' and the price change records in the\n// same execution, so the rep no longer waits for them. hs_deal_id,\n// hubspot_sync and price_records are no longer in the answer; a failure\n// there shows only in this execution.\nconst res = $('Resolve').first().json;\nconst id = res.openId;\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  // The generation to show next: the one that was open, or where its lines\n  // went when it was cancelled.\n  e_sorder_id: id,\n  order_id: id.split('.')[0],\n  e_sorder_ids: res.syncIds,\n  changes: res.changes,\n} } }];\n"
       },
       "id": "23b27777-1801-516b-962a-10f7e730c556",
       "name": "Final",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        6000,
-        0
+        12208,
+        1728
       ]
     },
     {
@@ -1552,11 +1552,12 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        5280,
-        -208
+        12928,
+        1520
       ],
       "id": "66b606f2-8e18-4d48-a53e-8639c4a580ea",
-      "name": "set"
+      "name": "set",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -1582,8 +1583,8 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.3,
       "position": [
-        5520,
-        -208
+        13168,
+        1520
       ],
       "id": "c82ceaef-60b7-414e-bac8-ff2865845f9e",
       "name": "Call 'Deal Updated → Update Quote'"
@@ -1597,8 +1598,8 @@
       "typeVersion": 2,
       "id": "047fb4c3-a319-4bde-8d0b-f66a1ade6ba8",
       "position": [
-        5280,
-        208
+        12928,
+        1936
       ]
     },
     {
@@ -1630,8 +1631,8 @@
       "typeVersion": 2,
       "id": "dc4d20e5-6f78-4037-bafb-e1b072f79441",
       "position": [
-        5520,
-        208
+        13168,
+        1936
       ]
     },
     {
@@ -1646,8 +1647,8 @@
       "typeVersion": 1,
       "id": "0364a5e8-171f-4db3-9997-a72a38d1d3e5",
       "position": [
-        5760,
-        208
+        13408,
+        1936
       ],
       "credentials": {
         "hubspotApi": {
@@ -1789,6 +1790,23 @@
         1080,
         200
       ]
+    },
+    {
+      "name": "Respond (saved)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        12448,
+        1728
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "b8c19e9e-28bf-4d67-91fa-526b64323a10"
     }
   ],
   "connections": {
@@ -2640,7 +2658,7 @@
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Respond (saved)",
             "type": "main",
             "index": 0
           }
@@ -2673,7 +2691,7 @@
       "main": [
         [
           {
-            "node": "Trigger HubSpot deal sync",
+            "node": "Final",
             "type": "main",
             "index": 0
           }
@@ -2707,24 +2725,6 @@
         [
           {
             "node": "HubSpot: price change records",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Final",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "HubSpot: price change records": {
-      "main": [
-        [
-          {
-            "node": "Final",
             "type": "main",
             "index": 0
           }
@@ -2805,6 +2805,17 @@
         [
           {
             "node": "Planned?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond (saved)": {
+      "main": [
+        [
+          {
+            "node": "Trigger HubSpot deal sync",
             "type": "main",
             "index": 0
           }

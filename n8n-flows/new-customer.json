@@ -499,14 +499,14 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// The customer exists in Eclipse by now, so anything after the create that\n// fails is a warning, not an error.\nconst k = $('Check create').first().json;\nconst warnings = [];\nif (!$('Build').first().json.ownerFound) warnings.push('No HubSpot user has Eclipse id ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so home branch and sales source used the defaults.');\n// Create in Eclipse (hs_id): the existing company could not take the new\n// Eclipse id, so the sync may have made a second HubSpot company.\nif ($('HubSpot: link company').isExecuted) {\n  const lk = $('HubSpot: link company').first().json || {};\n  if (lk.error) warnings.push('The Eclipse id could not be saved on the existing HubSpot company (' + String(lk.error.message || lk.error).slice(0, 200) + '); HubSpot may now have a second company for this customer.');\n}\n// Plan bill-to link, not Link to bill-to?: the IF runs on every create\n// (its false branch too), so it is executed even when Plan never ran\n// (2026-12-01: every bill-to create crashed here, execution 420341).\nif ($('Plan bill-to link').isExecuted) {\n  const l = $('Plan bill-to link').first().json;\n  if (l.warning) warnings.push(l.warning);\n  if (l.update && $('Eclipse: add to bill-to').isExecuted) {\n    const u = $('Eclipse: add to bill-to').first().json || {};\n    if (u.error) warnings.push('The ship-to was created but could not be added to bill-to ' + l.billToId + \"'s ship-to list: \" + u.error);\n  }\n}\nconst sync = $('HubSpot sync (E Customers → HS)').first().json || {};\nif (sync.error) warnings.push('HubSpot sync failed (' + String(sync.error.message || sync.error).slice(0, 200) + '); the company should still show in HubSpot within a few minutes.');\nconst hs = $('HubSpot: set company fields').first().json || {};\nlet hsId = '';\nif (hs.error) warnings.push('HubSpot domain, industry, description, propane, owner and map location were not saved: ' + String(hs.error).slice(0, 300));\nelse hsId = String(hs.id || '');\nreturn [{ json: { statusCode: 200, body: Object.assign({ success: true, hs_id: hsId, warnings }, k.created) } }];\n"
+        "jsCode": "// The customer exists in Eclipse by now, so anything after the create that\n// fails is a warning, not an error.\nconst k = $('Check create').first().json;\nconst warnings = [];\nif (!$('Build').first().json.ownerFound) warnings.push('No HubSpot user has Eclipse id ' + ($('Validate').first().json.input.eUserId || '(none)') + ', so home branch and sales source used the defaults.');\n// Create in Eclipse (hs_id): the existing company could not take the new\n// Eclipse id, so the sync may have made a second HubSpot company.\nif ($('HubSpot: link company').isExecuted) {\n  const lk = $('HubSpot: link company').first().json || {};\n  if (lk.error) warnings.push('The Eclipse id could not be saved on the existing HubSpot company (' + String(lk.error.message || lk.error).slice(0, 200) + '); HubSpot may now have a second company for this customer.');\n}\n// Plan bill-to link, not Link to bill-to?: the IF runs on every create\n// (its false branch too), so it is executed even when Plan never ran\n// (2026-12-01: every bill-to create crashed here, execution 420341).\nif ($('Plan bill-to link').isExecuted) {\n  const l = $('Plan bill-to link').first().json;\n  if (l.warning) warnings.push(l.warning);\n  if (l.update && $('Eclipse: add to bill-to').isExecuted) {\n    const u = $('Eclipse: add to bill-to').first().json || {};\n    if (u.error) warnings.push('The ship-to was created but could not be added to bill-to ' + l.billToId + \"'s ship-to list: \" + u.error);\n  }\n}\nconst sync = $('HubSpot sync (E Customers → HS)').first().json || {};\nif (sync.error) warnings.push('HubSpot sync failed (' + String(sync.error.message || sync.error).slice(0, 200) + '); the company should still show in HubSpot within a few minutes.');\nconst hs = $('HubSpot: set company fields').first().json || {};\nlet hsId = '';\nif (hs.error) warnings.push('HubSpot domain, industry, description, propane, owner and map location were not saved: ' + String(hs.error).slice(0, 300));\nelse hsId = String(hs.id || '');\n// Contacts (2026-12-09): one result per contact from Run contacts\n// ({ hs_id, e_contact_id, name, created, linked, warning }).\nconst runs = $('Run contacts').isExecuted ? $('Run contacts').all().map((i) => i.json || {}) : [];\nconst sent = (($('Webhook').first().json.body || {}).contacts || []).length;\nconst contacts = runs.filter((c) => c.hs_id || c.warning);\nconst runErr = runs.find((c) => c.error);\nif (runErr) warnings.push('The contacts may not all be saved: ' + String(runErr.error.message || runErr.error).slice(0, 200));\nelse if (sent && !contacts.length) warnings.push('The contacts were not saved (no answer from the contact step).');\ncontacts.forEach((c) => { if (c.warning) warnings.push(c.warning); });\nreturn [{ json: { statusCode: 200, body: Object.assign({ success: true, hs_id: hsId, warnings,\n  contacts: contacts.filter((c) => c.hs_id).map((c) => ({ hs_id: c.hs_id, e_contact_id: c.e_contact_id || '', name: c.name || '', created: !!c.created, linked: !!c.linked })) }, k.created) } }];\n"
       },
       "id": "a5b3841e-1b21-5195-9553-c91b2e0ded89",
       "name": "Shape",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        4320,
+        4440,
         0
       ]
     },
@@ -640,6 +640,44 @@
           "name": "Fairbank Webtool"
         }
       }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Contacts from the form (2026-12-09, on request): one item per contact for\n// Run contacts (sub-workflow XayIsurOy8gQfOBf, \"e-order-placement: new\n// customer contact\"). With none, one { skip } item so Shape still runs (the\n// sub-workflow does nothing with it).\nconst b = $('Webhook').first().json.body || {};\nconst inp = $('Validate').first().json.input;\nconst jwt = $('Webhook').first().json.jwtPayload || {};\nconst hs = $('HubSpot: set company fields').first().json || {};\n// The HubSpot company: the one E Customers → HS made (set company fields\n// answers with it), else the existing one (Create in Eclipse).\nconst company = String((!hs.error && hs.id) || inp.hsId || '');\nconst ow = $('HubSpot: owner id').first().json || {};\nconst ownerId = inp.hsOwnerId || (!ow.error && ow.objectFound !== false && ow.id ? String(ow.id) : '');\nconst list = (Array.isArray(b.contacts) ? b.contacts : []).filter((c) => c && typeof c === 'object').slice(0, 20);\nif (!list.length) return [{ json: { skip: true } }];\nreturn list.map((contact) => ({ json: {\n  contact, company_hs_id: company, e_customer_id: $('Check create').first().json.id, owner_id: ownerId,\n  e_user_id: inp.eUserId, login_e_user_id: jwt.e_user_id || '', login_email: jwt.email || '',\n} }));\n"
+      },
+      "id": "bbffa254-35d9-4ad1-8f43-1307bb4b737e",
+      "name": "Contacts in",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "XayIsurOy8gQfOBf"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "d7fed511-cc27-44ad-877e-89be63a9ec41",
+      "name": "Run contacts",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        4320,
+        220
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -876,7 +914,7 @@
       "main": [
         [
           {
-            "node": "Shape",
+            "node": "Contacts in",
             "type": "main",
             "index": 0
           }
@@ -944,6 +982,28 @@
         [
           {
             "node": "Link to bill-to?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contacts in": {
+      "main": [
+        [
+          {
+            "node": "Run contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run contacts": {
+      "main": [
+        [
+          {
+            "node": "Shape",
             "type": "main",
             "index": 0
           }

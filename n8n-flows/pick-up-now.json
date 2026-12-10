@@ -254,7 +254,7 @@
         "url": "https://n8n.fairbankequipment.com/webhook/update-hs-deal",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ e_sorder_ids: $json.e_sorder_ids }) }}",
+        "jsonBody": "={{ JSON.stringify({ e_sorder_ids: $('Check invoice').first().json.e_sorder_ids }) }}",
         "options": {}
       },
       "id": "012b898f-d6b0-5fed-80e6-9e3696b61bc7",
@@ -262,8 +262,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2400,
-        -120
+        4560,
+        -128
       ],
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
@@ -271,15 +271,15 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const c = $('Check status').first().json;\nconst v = { eSorderId: c.eSorderId };\nlet r = $input.first().json || {};\n// A non-JSON content type lands the body in `data` as text; parse it.\nif (!r.orders && typeof r.data === 'string') { try { r = JSON.parse(r.data); } catch (e) {} }\n// update-hs-deal answers { message, source, orders: [{ <hs_deal_id>: <e_sorder_id> }] }.\nconst pairs = [];\nfor (const o of (Array.isArray(r.orders) ? r.orders : [])) {\n  for (const [dealId, soId] of Object.entries(o || {})) pairs.push([String(dealId), String(soId)]);\n}\nconst base = (id) => String(id || '').split('.')[0].toUpperCase();\nconst hit = pairs.find((p) => p[1] === v.eSorderId) || pairs.find((p) => base(p[1]) === base(v.eSorderId)) || (pairs.length === 1 ? pairs[0] : null);\n// update-hs-deal's error is an object when the HTTP node fails (n8n's\n// { message, status, ... }); String() of it gave \"[object Object]\".\n// The inner message of a '500 - \"{...\\\"message\\\":\\\"...\\\"}\"' answer when there is one.\nconst syncErr = (e) => {\n  const m = String(e && typeof e === 'object' ? (e.message || JSON.stringify(e)) : e);\n  const inner = m.replace(/\\\\\"/g, '\"').match(/\"message\":\"([^\"]+)\"/);\n  const status = e && typeof e === 'object' && e.status ? 'update-hs-deal answered ' + e.status + ': ' : '';\n  return (status + (inner ? inner[1] : m)).substring(0, 300);\n};\nconst hubspotSync = r.error ? { ok: false, error: syncErr(r.error) } : { ok: true, orders: r.orders || null };\n// Printed in this run when the page sent printer_id (Note print ran).\nlet print = null;\nif (c.printAfter) {\n  try { print = $('Note print').first().json.print; } catch (e) { print = { sent: false, error: 'The print step did not run.' }; }\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'invoice',\n  e_sorder_id: v.eSorderId,\n  order_id: v.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Invoice',\n  hs_deal_id: hit ? hit[0] : '',\n  hubspot_sync: hubspotSync,\n  print,\n} } }];\n"
+        "jsCode": "// Answers the page once the invoice is done and, when the page sent\n// printer_id, the print call has answered (Note print), since the rep needs\n// the print outcome (2026-12-10, on request). Respond (saved) runs next, then\n// the HubSpot deal sync in the same execution. hs_deal_id and hubspot_sync\n// are no longer in the answer; a failed sync shows only in this execution.\nconst c = $('Check status').first().json;\n// Printed in this run when the page sent printer_id (Note print ran).\nlet print = null;\nif (c.printAfter) {\n  try { print = $('Note print').first().json.print; } catch (e) { print = { sent: false, error: 'The print step did not run.' }; }\n}\nreturn [{ json: { statusCode: 200, body: {\n  success: true,\n  action: 'invoice',\n  e_sorder_id: c.eSorderId,\n  order_id: c.eSorderId.split('.')[0],\n  previous_status: c.previousStatus,\n  status: 'Invoice',\n  print,\n} } }];\n"
       },
       "id": "9fa088be-2c83-53d8-a956-f653a5f5aaf7",
       "name": "Final invoice",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2640,
-        -120
+        4080,
+        -128
       ]
     },
     {
@@ -501,6 +501,23 @@
         3360,
         -704
       ]
+    },
+    {
+      "name": "Respond (saved)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4320,
+        -128
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "34356cc2-79fd-4c8e-b6a0-b5e725822e95"
     }
   ],
   "connections": {
@@ -642,22 +659,11 @@
         ]
       ]
     },
-    "Trigger HubSpot deal sync": {
-      "main": [
-        [
-          {
-            "node": "Final invoice",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Final invoice": {
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Respond (saved)",
             "type": "main",
             "index": 0
           }
@@ -697,7 +703,7 @@
         ],
         [
           {
-            "node": "Trigger HubSpot deal sync",
+            "node": "Final invoice",
             "type": "main",
             "index": 0
           }
@@ -730,7 +736,7 @@
       "main": [
         [
           {
-            "node": "Trigger HubSpot deal sync",
+            "node": "Final invoice",
             "type": "main",
             "index": 0
           }
@@ -771,6 +777,17 @@
         [
           {
             "node": "Note print",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond (saved)": {
+      "main": [
+        [
+          {
+            "node": "Trigger HubSpot deal sync",
             "type": "main",
             "index": 0
           }

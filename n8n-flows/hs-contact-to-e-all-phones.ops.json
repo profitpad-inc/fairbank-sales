@@ -1,0 +1,83 @@
+{
+  "_about": "HS Contact -> E, 2026-12-09: get_hs_contact reads all_phones; eclipse_body Code node builds the bodies; update_e_contact and create_e_contact in JSON mode so phones carry labels as Eclipse descriptions. Draft, not published. No full repo copy of this flow.",
+  "workflowId": "I9jWXLGFRcSuTA7W",
+  "operations": [
+    {
+      "type": "setNodeParameter",
+      "nodeName": "get_hs_contact",
+      "path": "/properties",
+      "value": [
+        "email",
+        "firstname",
+        "lastname",
+        "e_contact_id",
+        "salutation",
+        "address",
+        "street_address_2",
+        "city",
+        "state",
+        "zip",
+        "jobtitle",
+        "website",
+        "phone",
+        "all_phones",
+        "create_in_eclipse",
+        "hubspot_owner_id",
+        "hs_additional_emails"
+      ]
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "eclipse_body",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          784,
+          -256
+        ],
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "language": "javaScript",
+          "jsCode": "// The Eclipse contact bodies (2026-12-09, on request: contacts got the\n// customers' all_phones). Same fields the update and create nodes used to\n// fill one by one, but phones now come from all_phones with their labels as\n// the Eclipse phone description (falls back to phone when all_phones is\n// empty), numbers as Eclipse holds them (\"316-213-1089 x9\", as\n// customer-update's Eclipse body does).\nconst p = ($('get_hs_contact').item.json.properties) || {};\nconst assoc = ($('get_assoc_customers').item.json.results) || [];\nconst s = (v) => String(v == null ? '' : v).trim();\nconst splitExt = (raw) => {\n  const t = String(raw || '').trim();\n  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);\n  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };\n};\n// all_phones (2026-12-09, on request: contacts got the customers' property):\n// one per line, \"<number> (<label>)\", primary first, numbers as ProfitPad CRM\n// shows them (\"+1 316-213-1089 ext9\"), as customer-update's phoneDisplay().\nconst phoneDisplay = (raw) => {\n  const { main, ext } = splitExt(raw);\n  const d = main.replace(/\\D/g, '');\n  let out;\n  if (d.length === 10 && !main.startsWith('+')) out = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);\n  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) out = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);\n  else if (main.startsWith('+')) out = main.replace(/\\s+/g, ' ');\n  else out = main;\n  return out + (ext ? ' ext' + ext : '');\n};\nconst eclNumber = (n) => {\n  const m = n.match(/^\\+1 (\\d{3}-\\d{3}-\\d{4})(?: ext(\\d+))?$/);\n  return m ? m[1] + (m[2] ? ' x' + m[2] : '') : n;\n};\nconst label = (v) => s(v).replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);\nconst lines = s(p.all_phones).split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean)\n  .map((l) => { const m = l.match(/^(.*?)\\s*\\(([^()]*)\\)\\s*$/); return m ? { number: m[1].trim(), description: label(m[2]) } : { number: l, description: '' }; });\nif (!lines.length && s(p.phone)) lines.push({ number: s(p.phone), description: '' });\nconst seen = {};\nconst phones = [];\nfor (const x of lines) {\n  const number = eclNumber(phoneDisplay(x.number));\n  const k = number.replace(/\\D/g, '');\n  if (!k || seen[k]) continue;\n  seen[k] = 1;\n  phones.push(x.description ? { number, description: x.description } : { number });\n}\nconst emails = [p.email].concat(s(p.hs_additional_emails).split(';')).map(s).filter(Boolean).map((address) => ({ address }));\nconst entities = [...new Set(assoc.map((r) => s((r.properties || {}).e_customer_id)).filter(Boolean))]\n  .map((id) => ({ entityId: parseInt(id, 10) }));\nconst update = {\n  addressLine1: s(p.address), city: s(p.city), emails, entities,\n  firstName: s(p.firstname), lastName: s(p.lastname), phones,\n  postalCode: s(p.zip), salutation: s(p.salutation), state: s(p.state),\n  title: s(p.jobtitle), website: s(p.website),\n};\nconst create = { firstName: s(p.firstname), lastName: s(p.lastname), useEntityAddress: false, state: s(p.state) };\nif (s(p.address)) create.addressLine1 = s(p.address);\nif (s(p.street_address_2)) create.addressLine2 = s(p.street_address_2);\nif (s(p.city)) create.city = s(p.city);\nif (s(p.zip)) create.postalCode = s(p.zip);\nif (s(p.salutation)) create.salutation = s(p.salutation);\nif (s(p.jobtitle)) create.title = s(p.jobtitle);\nif (s(p.website)) create.website = s(p.website);\nif (entities.length) create.entities = entities;\nif (emails.length) create.emails = emails;\nif (phones.length) create.phones = phones;\nreturn { \"update\": update, \"create\": create };\n"
+        }
+      }
+    },
+    {
+      "type": "removeConnection",
+      "source": "get_assoc_customers",
+      "target": "switch"
+    },
+    {
+      "type": "addConnection",
+      "source": "get_assoc_customers",
+      "target": "eclipse_body"
+    },
+    {
+      "type": "addConnection",
+      "source": "eclipse_body",
+      "target": "switch"
+    },
+    {
+      "type": "updateNodeParameters",
+      "nodeName": "update_e_contact",
+      "replace": true,
+      "parameters": {
+        "operation": "update",
+        "contactId": "={{ $('get_hs_contact').item.json.properties.e_contact_id }}",
+        "inputMode": "json",
+        "updateCustomJson": "={{ JSON.stringify($('eclipse_body').item.json.update) }}"
+      }
+    },
+    {
+      "type": "updateNodeParameters",
+      "nodeName": "create_e_contact",
+      "replace": true,
+      "parameters": {
+        "operation": "create",
+        "inputMode": "json",
+        "customJson": "={{ JSON.stringify($('eclipse_body').item.json.create) }}"
+      }
+    }
+  ]
+}

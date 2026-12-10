@@ -5,7 +5,7 @@
    One builder for the left rail, its Settings panel and the phone bottom
    bar, loaded before the page script on every page that has the rail:
    order placement (index, side, details), new-customer/, customers/,
-   users/ (all through app.js's initHeader()), ../outlook-integration/
+   users/ (all through app.js's initHeader()), ../outlook-sync/
    (index.js) and ../product-lookup/ (app.js). Styles are in order-placement/styles.css (.fop-rail*,
    .fop-tabbar*, .fop-sheet-backdrop), which all of those pages load.
 
@@ -16,7 +16,7 @@
                   (aria-current)
      base         the path from this page to order-placement/ ("" there,
                   "../" one folder down, "../order-placement/" from
-                  outlook-integration/)
+                  outlook-sync/)
    Returns { rail, tabbar, panel }. Built once per page: FbRail.mount()
    builds it right after <body> (an inline script on each page, so it is
    there from the first paint), and the page script's build() call then
@@ -251,7 +251,7 @@
     var prospecting = link(base + "../prospecting/");
     var executive = link(base + "../executive/");
     var blitz = link(base + "../sales-blitz/");
-    var outlook = link(base + "../outlook-integration/");
+    var outlook = link(base + "../outlook-sync/");
     var productLookup = link(base + "../product-lookup/");
     var opPage = current === "order-placement" || current === "new-customer";
     var admin = isAdmin(user);
@@ -334,7 +334,7 @@
       // contacts table"), for contactsOn(): also while acting as a rep.
       (contactsOn(user) ? '<a class="fop-umenu__link" href="' + esc(contacts) + '">Contacts</a>' : "") +
       (admin ? '<a class="fop-umenu__link" href="' + esc(users) + '">Users</a>' +
-        '<a class="fop-umenu__link" href="' + esc(outlook) + '">Outlook integration</a>' : "") +
+        '<a class="fop-umenu__link" href="' + esc(outlook) + '">Outlook Sync</a>' : "") +
       // "Sign in as coxdav" (2026-11-30, on request: "to my user
       // specifically, add a button in the settings menu"): only when the
       // real login is BECCHR (acting_for holds it while acting as a rep),

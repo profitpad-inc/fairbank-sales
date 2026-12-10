@@ -213,8 +213,19 @@
       third;
   }
 
+  // Left out of Emails by User (chart and table) only; tiles and Emails
+  // over Time still count them. Matched on mailbox or HubSpot name
+  // (2026-12-09, on request: hide Lirjon).
+  var HIDE_FROM_BY_USER = ['lirjon'];
+
+  function hiddenFromByUser(u) {
+    var hay = (u.email + ' ' + ownerLabel(u.email)).toLowerCase();
+    return HIDE_FROM_BY_USER.some(function (s) { return hay.indexOf(s) !== -1; });
+  }
+
   function sortedUsers() {
-    return infoUsers.slice().sort(CHART_SORTS[chartSort] || CHART_SORTS.sent);
+    return infoUsers.filter(function (u) { return !hiddenFromByUser(u); })
+      .sort(CHART_SORTS[chartSort] || CHART_SORTS.sent);
   }
 
   function renderChart() {
@@ -690,12 +701,18 @@
     var set = whoSet();
     var r = curRange();
     var daily = infoDaily || [];
-    var first = r.from || (daily.length ? parseYmd(daily[0][0]) : null);
+    // An open start (All time) begins at the first day with an email for the
+    // owners in the filter, not at the first day of any mailbox's data.
+    var keep = daily.filter(function (row) {
+      if (set !== null && !set[String(row[1]).toLowerCase()]) return false;
+      return (Number(row[2]) || 0) + (Number(row[3]) || 0) > 0;
+    });
+    var firstDay = keep.reduce(function (m, row) { return !m || row[0] < m ? row[0] : m; }, null);
+    var first = r.from || (firstDay ? parseYmd(firstDay) : null);
     var last = r.to || today();
     if (!first || first > last) return [];
     var sums = {};
-    daily.forEach(function (row) {
-      if (set !== null && !set[String(row[1]).toLowerCase()]) return;
+    keep.forEach(function (row) {
       var k = ymd(bucketStart(parseYmd(row[0]), timeGrain));
       var s = sums[k] || (sums[k] = [0, 0]);
       s[0] += Number(row[2]) || 0;
@@ -1101,8 +1118,43 @@
         '<td class="fom-email-subject" title="' + escHtml(e.subject || '') + '">' + (e.subject ? escHtml(e.subject) : '<span class="fom-muted">(no subject)</span>') + '</td>' +
         '<td class="fom-email-addr" title="' + escHtml(e.from_email || '') + '">' + escHtml(e.from_email || '') + '</td>' +
         '<td class="fom-email-addr" title="' + escHtml(to.join(', ')) + '">' + escHtml(toText) + '</td>' +
-        '<td>' + custCellHtml(e, i) + '</td>' +
+        '<td class="fom-email-cust">' + custCellHtml(e, i) + '</td>' +
       '</tr>';
+  }
+
+  // Phones (under 768px; 2026-12-09, on request: "on mobile, it should use
+  // the same email format as used in the email tab on customers"): the
+  // customer panel's mail rows (order-placement's .fcu-mail__*): a received
+  // or sent arrow, subject and date, then "sender → owner" or "owner →
+  // recipient (+N)". The table is hidden there and this list shown (CSS).
+  var ARROW_IN  = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg>';
+  var ARROW_OUT = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
+
+  function fmtMailDate(iso, withTime) {
+    var d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d)) return '';
+    var o = { month: 'short', day: 'numeric', year: 'numeric' };
+    if (withTime) { o.hour = 'numeric'; o.minute = '2-digit'; }
+    return d.toLocaleString('en-US', o);
+  }
+
+  function emailCardHtml(e, i) {
+    var inc = e.direction !== 'outgoing';
+    var rep = ownerLabel(e.mailbox_email);
+    var to = splitAddrs(e.to_emails).concat(splitAddrs(e.cc_emails));
+    var who = inc
+      ? [e.from_email, rep].filter(Boolean).join(' \u2192 ')
+      : [rep, to.length ? to[0] + (to.length > 1 ? ' +' + (to.length - 1) : '') : ''].filter(Boolean).join(' \u2192 ');
+    return '<li data-i="' + i + '"' + (i === emailPicked ? ' class="fcu-picked"' : '') + '>' +
+      '<button type="button" class="fcu-mail__row">' +
+        '<span class="fcu-mail__dir fcu-mail__dir--' + (inc ? 'in' : 'out') + '" title="' + (inc ? 'Received' : 'Sent') + '">' +
+          (inc ? ARROW_IN : ARROW_OUT) + '</span>' +
+        '<span class="fcu-mail__main">' +
+          '<span class="fcu-mail__top"><span class="fcu-mail__subj">' + escHtml(e.subject || '(no subject)') + '</span>' +
+            '<span class="fcu-mail__date" title="' + escHtml(fmtMailDate(e.at, true)) + '">' + escHtml(fmtMailDate(e.at)) + '</span></span>' +
+          '<span class="fcu-mail__who">' + escHtml(who) + '</span>' +
+        '</span>' +
+      '</button></li>';
   }
 
   function renderEmailList() {
@@ -1120,6 +1172,7 @@
       box.innerHTML = '<table class="fcu-grid"><thead><tr>' +
           '<th class="fcu-lead">Date</th><th>Owner</th><th></th><th>Subject</th><th>From</th><th>To / Cc</th><th>Customer</th>' +
         '</tr></thead><tbody>' + emailsRows.map(emailRowHtml).join('') + '</tbody></table>' +
+        '<ul class="fcu-mail__list fom-email-cards">' + emailsRows.map(emailCardHtml).join('') + '</ul>' +
         '<div class="fcu-foot">' + shown + '</div>';
     }
     $('fom-emails-meta').textContent = fmtNum(emailsTotal) + (emailsTotal === 1 ? ' email' : ' emails');
@@ -1172,7 +1225,7 @@
     panel.hidden = false;
     document.body.classList.add('fcu-panel-open');
     setUrlParam('email', e.ms_email_id);
-    $('fom-emails-table').querySelectorAll('tbody tr').forEach(function (tr) {
+    $('fom-emails-table').querySelectorAll('tbody tr, .fom-email-cards li').forEach(function (tr) {
       tr.classList.toggle('fcu-picked', Number(tr.dataset.i) === i);
     });
     loadEmailBody(e.ms_email_id, i);
@@ -1293,7 +1346,7 @@
     emailPicked = -1;
     $('fom-email-panel').hidden = true;
     document.body.classList.remove('fcu-panel-open');
-    $('fom-emails-table').querySelectorAll('tr.fcu-picked').forEach(function (tr) { tr.classList.remove('fcu-picked'); });
+    $('fom-emails-table').querySelectorAll('tr.fcu-picked, .fom-email-cards li.fcu-picked').forEach(function (tr) { tr.classList.remove('fcu-picked'); });
   }
 
   // append: the next page (Load more); otherwise a fresh first page.
@@ -1404,7 +1457,7 @@
     if (ev.target.closest('.fct-multi')) return;
     b = ev.target.closest('[data-suggested]');
     if (b) { openRow(Number(b.dataset.suggested), 'customers'); return; }
-    var row = ev.target.closest('tbody tr[data-i]');
+    var row = ev.target.closest('tbody tr[data-i], .fom-email-cards [data-i]');
     if (!row) return;
     var i = Number(row.dataset.i);
     var e = emailsRows[i];
