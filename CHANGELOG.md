@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-10, ?tab=purchases opens the Purchases tab** (user: "having tab=purchases in the url doesn't actually open the purchases tab"). `kit.restore()` in `docs/order-placement/app.js` only restored emails and contacts, and the Purchases tab appears only after its own request answers. It now waits for that answer (`pu.want`, `puReady()`) and switches then; the param comes off if the customer has no orders. Not checked in a browser. Details in `handoff/pages.md`.
+
 **2026-12-10, hs contacts sync full sweep through a HubSpot export** (on request). Same export pattern as hs customers sync, with guards against wrong headers or dates and a failing check for an incomplete sweep; `alternate_email` dropped (not a contact property). Run once as execution 471067: 41,233 contacts in 4 minutes (was capped at 40,000), 0 archived. Details in `handoff/speed-audit.md`.
 
 **2026-12-10, stale bids: lost as duplicate is live** (published by the user). Runs daily at 6 AM: closes the stale bids in HubSpot, cancels them in Eclipse, and adds the lost reason to the change log.

@@ -11457,7 +11457,8 @@
     var PU_MAIN = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR"];
     var PU_EXTRA = ["FTTK", "OTHE", "OTPT"];
     var PU_EQUIP = { FTHE: 1, LPHE: 1, OTHE: 1, FTTK: 1, TRLR: 1 };
-    var pu = { id: "", data: null, gl: "ALL", seq: 0 };
+    // want: the customer a ?tab=purchases link is waiting on (kit.restore()).
+    var pu = { id: "", data: null, gl: "ALL", seq: 0, want: null };
     function puBox() { return panel.querySelector('[data-pane="purchases"]'); }
     function puHas(r) {
       return !!(r && r.hs_id && r.e_customer_id && pu.id === String(r.e_customer_id) && pu.data && Number(pu.data.orders) > 0);
@@ -11479,15 +11480,21 @@
         pu.id = id;
         pu.data = d || null;
         if (kit.selected === r) puReady(r);
-      }).catch(function () { /* no answer: no Purchases tab */ });
+      }).catch(function () { if (seq === pu.seq) puGiveUp(r); /* no answer: no Purchases tab */ });
     }
     // The answer is in: show the tab (repaint the tab strip) when there are orders.
     function puReady(r) {
-      if (!puHas(r) || panel.querySelector('[data-action="mail-tab"][data-tab="purchases"]')) return;
-      var tabs = panel.querySelector(".fcu-tabs");
-      if (tabs) tabs.outerHTML = mailTabsHtml(r);
-      if (mailTab === "purchases") puPaint();
+      if (!puHas(r)) { puGiveUp(r); return; }
+      if (!panel.querySelector('[data-action="mail-tab"][data-tab="purchases"]')) {
+        var tabs = panel.querySelector(".fcu-tabs");
+        if (tabs) tabs.outerHTML = mailTabsHtml(r);
+      }
+      // ?tab=purchases (2026-12-10): switch once the tab exists.
+      if (pu.want === r && kit.selected === r) mailSetTab("purchases");
+      else if (mailTab === "purchases") puPaint();
     }
+    // No orders or no answer: stop waiting, so ?tab=purchases comes off.
+    function puGiveUp(r) { if (pu.want === r) { pu.want = null; syncUrl(); } }
     function puPaint() {
       var box = puBox();
       var d = pu.data;
@@ -11584,6 +11591,8 @@
     function mailSetTab(key) {
       var r = kit.selected;
       if (!r || !r.hs_id) return;
+      if (key === "purchases" && !puHas(r)) return;
+      pu.want = null;
       mailTab = key === "emails" || key === "contacts" || (key === "purchases" && puHas(r)) ? key : "details";
       panel.querySelectorAll('[data-action="mail-tab"]').forEach(function (b) {
         var on = b.getAttribute("data-tab") === mailTab;
@@ -13410,7 +13419,8 @@
       // Emails tab and the email open in it (2026-11-30).
       var tabOn = !!(kit.selected && kit.selected.hs_id && mailTab !== "details");
       var mailOn = tabOn && mailTab === "emails";
-      setUrlParam("tab", tabOn ? mailTab : null);
+      var puWait = !!(kit.selected && pu.want === kit.selected);
+      setUrlParam("tab", tabOn ? mailTab : puWait ? "purchases" : null);
       setUrlParam("email", mailOn && mailReading ? mailReading : null);
       // ?contact= (2026-12-07): Emails filtered to one contact.
       setUrlParam("contact", mailOn && mailContact ? mailContact.id : null);
@@ -13832,6 +13842,7 @@
       var keepEmail = String(params.get("email") || "").trim();
       var keepTab = params.get("tab") === "emails";
       var keepContacts = params.get("tab") === "contacts";
+      var keepPurchases = params.get("tab") === "purchases";
       var keepContact = String(params.get("contact") || "").trim();
       function dropKeep() {
         setUrlParam("hs_customer_id", null);
@@ -13862,6 +13873,11 @@
         if (keepTab && keepEmail && /^\d{1,20}$/.test(keepEmail)) kit.mailOpen(r, keepEmail);
         else if (keepTab) mailSetTab("emails");
         else if (keepContacts) mailSetTab("contacts");
+        else if (keepPurchases) {
+          // Purchases shows only once its own answer is in (puReady()).
+          if (puHas(r)) mailSetTab("purchases");
+          else if (r.hs_id && r.e_customer_id) { pu.want = r; syncUrl(); }
+        }
         if (keepOrders && r.e_customer_id) openOrders(r, keepOrders === "shipto" ? "shipto" : "", keepOrders === "shipto" ? "" : keepOrder);
       }).catch(function () { if (panel.hidden) dropKeep(); /* the plain list stays */ });
     };
