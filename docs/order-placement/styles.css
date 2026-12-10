@@ -3572,14 +3572,23 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
 .fpu-gls .fcu-toggle { display: flex; width: 100%; flex-wrap: wrap; }
 .fpu-gls .fcu-toggle button { flex: 1 1 0; padding: 0 8px; }
 .fpu-gls .fcu-toggle button.fpu-gl--none { opacity: .5; }
-.fpu-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 6px; }
-.fpu-tile { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-width: 0; }
-.fpu-tile__lbl { font-size: 12px; color: var(--muted); }
-.fpu-tile__val { font: 600 15px 'Barlow', sans-serif; color: var(--white); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Tiles size to their content and share one row (2026-12-10, on request: all
+   four on one line at 393px); they wrap only when the row is too narrow. */
+.fpu-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.fpu-tile { flex: 1 1 auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+/* Desktop: equal widths (2026-12-10, on request); phones keep content sizing. */
+@media (min-width: 768px) { .fpu-tile { flex: 1 1 0; min-width: 0; } }
+.fpu-tile__lbl { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.fpu-tile__val { font: 600 14px 'Barlow', sans-serif; color: var(--white); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fpu-h { margin: 16px 0 6px; font: 600 15px 'Barlow Condensed', sans-serif; letter-spacing: .02em; color: var(--white); }
 .fpu-gl-list { list-style: none; margin: 0; padding: 0; }
+/* One grid for the whole list (2026-12-10, on request): the amount column is
+   as wide as the widest amount, so every bar is the same length with no spare
+   space. Each li and its row take the list's columns through subgrid. */
+.fpu-gl-list { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; }
+.fpu-gl-list li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .fpu-gl-list button, .fpu-gl-list__row {
-  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%;
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; gap: 10px; width: 100%;
   padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text);
   font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
 }
@@ -3588,7 +3597,7 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
 .fpu-gl-list__k { font-weight: 600; }
 .fpu-gl-list__bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .fpu-gl-list__bar span { display: block; height: 100%; background: var(--gold); }
-.fpu-gl-list__v { font-variant-numeric: tabular-nums; }
+.fpu-gl-list__v { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .fpu-list { list-style: none; margin: 0; padding: 0; }
 .fpu-row { padding: 8px 0; border-bottom: 1px solid var(--line); min-width: 0; }
 .fpu-row__top { display: flex; align-items: baseline; gap: 10px; }
@@ -3601,10 +3610,31 @@ a.fcu-mail__file:hover, a.fcu-mail__file:focus-visible { border-color: var(--gol
 }
 .fpu-serial--none { font-family: inherit; font-weight: 500; color: var(--muted); }
 .fpu-empty, .fpu-more { padding: 6px 0; font-size: 13px; }
+/* An empty section with no heading keeps the gap a heading would leave. */
+.fpu-empty--lone { margin-top: 10px; }
+/* Lines sort and "Show all" (2026-12-10): heading and Date / Amount toggle share a row. */
+.fpu-h-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 16px 0 6px; }
+.fpu-h-row .fpu-h { margin: 0; }
+.fpu-sort button { height: 26px; padding: 0 10px; }
+.fpu-all {
+  display: block; width: 100%; margin-top: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-head); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer;
+}
+.fpu-all:hover { background: var(--row-hover); color: var(--white); }
 .fpu-note { margin-top: 14px; font-size: 12px; }
 @media (max-width: 767px) {
   .fcu-summary { margin: 0 16px 10px; }
   .fpu-pane { padding: 0 16px 24px; }
+  /* Customer / Contacts / Emails / Purchases on one line (2026-12-10, on
+     request, 393px phones): tighter padding, the tabs share the row. */
+  .fcu-tabs { flex-wrap: nowrap; gap: 2px; }
+  .fcu-tabs .fop-tab { flex: 1 1 auto; padding: 8px 6px; text-align: center; }
+  /* Sort toggle stays beside its heading (the phone rule makes toggles full width). */
+  .fpu-h-row .fcu-toggle { flex: none; }
+  .fpu-h-row .fcu-toggle button { flex: none; }
+}
+@media (max-width: 359px) {
+  .fcu-tabs .fop-tab { padding: 8px 3px; font-size: 13px; }
 }
 /* Threads, iOS Gmail style (2026-12-07): the list's count badge, then the
    reader's stack of message cards. Collapsed: avatar, sender, date and a

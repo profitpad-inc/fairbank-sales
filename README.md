@@ -42,8 +42,8 @@ The workflow exports are in `n8n-flows/`. Import each one into n8n (Workflows â†
 | `update-bid.json` | `POST update-bid` | order placement (Update Bid) |
 | `cancel-order.json` | `POST cancel-order` | order placement (Cancel) |
 | `pick-up-now.json` | `POST pick-up-now` | order placement (Pick Up Now: invoice and print; branch `printing-on-demand`) |
-| `v1-inventory-lookup.json` | `POST v1/inventory-lookup` | order placement v1 |
-| `v1-place-order.json` | `POST v1/place-order` | order placement v1 |
+| `archive/v1-inventory-lookup.json` (moved 2026-12-10) | `POST v1/inventory-lookup` | order placement v1 |
+| `archive/v1-place-order.json` (moved 2026-12-10) | `POST v1/place-order` | order placement v1 |
 
 Customer search, product search and pricing reuse the existing `fairbank-product-inquiry` workflow, which is not stored in this repo.
 

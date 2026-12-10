@@ -1,0 +1,43 @@
+{
+  "workflowId": "Sy6ilKGU1dxjIQ6r",
+  "versionName": "One session check (jwtPayload, shared lib/session.js)",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "Read token"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Has token?"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Verify session"
+    },
+    {
+      "type": "addConnection",
+      "source": "Webhook",
+      "target": "Check admin"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Check admin",
+      "path": "/jsCode",
+      "value": "// One session check (2026-12-10 (on request): speed audit #10, shared\n// lib/session.js): the Webhook's JWT auth already checked the token, so Read\n// token, Has token? and Verify session are gone and the claims are read here.\n// Admins: the token's roles claim, from the 'roles' row of\n// fairbank_sales_settings (added by session refresh). No claim: not an admin.\n// reqBody: the request body, for Validate.\n// <lib:session>\n// Shared session check from n8n-flows/lib/session.js (2026-12-10 (on request)); edit it there,\n// then run tools/lib-sync.js (lib/README.md). Only for a Webhook with jwtAuth, which has\n// already verified the token: this reads its claims (jwtPayload, else the header token).\n// sessionCheck(item, { roles: ['admin'], denied: '...' }) passes { ok: true, claims, me,\n// roles, body, query } or fails { ok: false, statusCode: 401 | 403, body: { error } }.\nfunction sessionClaims(item) {\n  let c = item && item.jwtPayload && typeof item.jwtPayload === 'object' ? item.jwtPayload : null;\n  if (!c) {\n    try {\n      const tok = String(((item && item.headers) || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n      const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n      c = part ? JSON.parse(Buffer.from(part, 'base64').toString('utf8')) : null;\n    } catch (e) {\n      c = null;\n    }\n  }\n  if (!c || typeof c !== 'object' || String(c.hub_id || '') !== '43793456' || c.iss !== 'fairbank-sales') return null;\n  return c;\n}\nfunction sessionBody(item) {\n  let b = (item && item.body) || {};\n  if (typeof b === 'string') {\n    try { b = JSON.parse(b); } catch (e) { b = {}; }\n  }\n  return b && typeof b === 'object' ? b : {};\n}\nfunction sessionCheck(item, opts) {\n  const o = opts || {};\n  const c = sessionClaims(item);\n  if (!c) return { ok: false, statusCode: 401, body: { error: 'Session is not valid. Sign in again.' } };\n  const roles = Array.isArray(c.roles) ? c.roles.map((r) => String(r)) : [];\n  const need = Array.isArray(o.roles) ? o.roles : [];\n  if (need.length && !need.some((r) => roles.includes(r))) return { ok: false, statusCode: 403, body: { error: o.denied || 'You do not have access to this.' } };\n  return { ok: true, claims: c, me: String(c.e_user_id || '').trim().toUpperCase(), roles, body: sessionBody(item), query: (item && item.query) || {} };\n}\n// </lib:session>\nconst s = sessionCheck($input.first().json || {}, { roles: ['admin'], denied: 'Only admins can manage users.' });\nif (!s.ok) return [{ json: s }];\nreturn [{ json: { ok: true, admin: s.me, reqBody: s.body } }];\n"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Check admin",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Validate",
+      "path": "/jsCode",
+      "value": "// Body: { hs_user_id, hs_internal_user_id, properties: { <name>: <value>, ... } }.\n// The update matches on HubSpot's userId, which is hs_internal_user_id (the\n// id in the user's settings URL); hs_user_id (the users-object record id)\n// got \"The resource you are requesting could not be found\" (2026-12-02,\n// execution 423680), so it is only echoed back. Only the\n// properties below can be written; e_user_all_territories may be an array\n// (joined with ';'). Values are trimmed; '' clears the property. The\n// Eclipse ID (e_user_id) is read-only (2026-11-26, on request): it is what\n// sign-in matches a rep on, so it is refused here.\nconst PROPS = [\"e_user_default_sales_source_id\", \"e_user_default_territory\", \"e_user_all_territories\", \"e_user_default_branch\", \"maximum_price_decrease\", \"branch_region\",\n  // 2026-12-02, on request: editable on the Users page.\n  \"mobile_phone\", \"email_signature_html\"];\n// Longest value per property (500 when not listed); a signature is HTML.\nconst MAX = { email_signature_html: 65000 };\n// The body comes through Check admin (2026-12-10 (on request): Read token is gone).\nconst b = $('Check admin').first().json.reqBody || {};\nconst bad = (msg) => [{ json: { ok: false, statusCode: 400, body: { error: msg } } }];\nconst recordId = String(b.hs_user_id || '').trim();\nconst id = String(b.hs_internal_user_id || '').trim();\nif (!/^\\d{1,20}$/.test(id)) return bad('Missing or bad hs_internal_user_id. Reload the Users page and try again.');\nconst inProps = b.properties && typeof b.properties === 'object' ? b.properties : {};\nconst out = {};\nfor (const k of Object.keys(inProps)) {\n  if (!PROPS.includes(k)) return bad('Property ' + k + ' cannot be changed here.');\n  let v = inProps[k];\n  if (Array.isArray(v)) v = v.map((x) => String(x).trim()).filter((x, i, a) => x && a.indexOf(x) === i).join(';');\n  v = v == null ? '' : String(v).trim();\n  if (v.length > (MAX[k] || 500)) return bad('Value for ' + k + ' is too long.');\n  out[k] = v;\n}\nif (!Object.keys(out).length) return bad('Nothing to change.');\nreturn [{ json: { ok: true, id, recordId, update: JSON.stringify(out), changed: Object.keys(out) } }];\n"
+    }
+  ]
+}

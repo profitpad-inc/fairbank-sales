@@ -69,9 +69,13 @@ docs/
 n8n-flows/
   tools/pull.py                   read-only pull of live workflows into n8n-flows/live/ (GET only; needs N8N_API_KEY in the environment; drops pinData / staticData; skips any workflow that looks like it holds a secret, since the repo is public). Added 2026-12-07, not run yet (no key on this machine)
   live/                           output of tools/pull.py: the live copy of each workflow, by name; prefer it over the older hand-kept .json / .sdk.js / .ops.json files once it exists
+  archive/                        repo-only copies kept for history (see archive/README.md):
+    v1-inventory-lookup.json      POST e-order-placement/v1/inventory-lookup (live v1 flow stays, docs/archive/order-placement-v1 calls it)
+    v1-place-order.json           POST e-order-placement/v1/place-order (same)
+    backup-2026-10-19-before-hubspot-login.json   live workflow ids and versions before the webhook auth switch
+    ops/                          update_workflow ops files confirmed applied to the live active versions (moved 2026-12-10)
   auth-hubspot.json               GET  e-order-placement/auth/hubspot   (HubSpot OAuth redirect URI, live workflow GwJbTHp6sQAN8EQT)
   auth-refresh.json               GET  e-order-placement/auth/refresh   (sliding 48 h session renewal, live workflow ySZs7NS0ka2Mvwnh)
-  backup-2026-10-19-before-hubspot-login.json   live workflow ids and versions before the webhook auth switch
   user-lookup.json                GET  e-order-placement/user
   customer-lookup.json            GET  e-order-placement/customer
   create-order.json               POST e-order-placement/create-order   (one generation per ship branch, custom lines as 15680; live workflow 7CTuJDaU94slnEH3, published 2026-10-19)
@@ -113,8 +117,6 @@ n8n-flows/
   webtool-created-by-property.sdk.js  one-off: HubSpot property webtool_created_by on deals, contacts, companies (Hx05KXUp1pQL3L7n, run 2026-12-08)
   admin-users-list.json           GET  e-order-placement/admin/users        (Users page: every HubSpot user + property options; admins only; live workflow o3Bs8lVlNzV65Jk6, published 2026-11-26)
   admin-user-update.json          POST e-order-placement/admin/user-update  (Users page: change one user's settings; admins only; live workflow Sy6ilKGU1dxjIQ6r, published 2026-11-26)
-  v1-inventory-lookup.json        POST e-order-placement/v1/inventory-lookup
-  v1-place-order.json             POST e-order-placement/v1/place-order
   eclipse_n8n_node.md, hs_n8n_node.md   custom node references
 ```
 

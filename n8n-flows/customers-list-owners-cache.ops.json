@@ -1,0 +1,71 @@
+{
+  "workflowId": "UA8kNlEbznoj2x26",
+  "versionName": "Owners from the warehouse cache (lib/owners.sql)",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "HubSpot: find user"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "HubSpot: owners"
+    },
+    {
+      "type": "addNode",
+      "node": {
+        "name": "cache: owners",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.6,
+        "position": [
+          660,
+          -100
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "-- The rep's owner and the owner list from the warehouse cache, not HubSpot\n-- (2026-12-10 (on request): speed audit #9; was HubSpot: find user and\n-- HubSpot: owners on every request). $1 = Validate's eUserId ('-' when none,\n-- as the find user search sent).\n-- <lib:owners>\n-- Shared owner lookup, copied from n8n-flows/lib/owners.sql (2026-12-10 (on request)).\n-- Do not edit a copy inside a Postgres node: edit lib/owners.sql, then run\n-- node n8n-flows/tools/lib-sync.js ops <workflow.json> (see lib/README.md).\n-- The rep's HubSpot owner and the owner list from the warehouse cache that\n-- workflow `hs owners cache` (u5SVRjv80Z53Lkl4) refills every 15 minutes from\n-- the same HubSpot owners and users lists the flows used to call per request.\n-- $1 = the rep's Eclipse user id. A brand-new rep or owner appears after the\n-- next cache refresh (up to 15 minutes).\n-- owners: [{ id, userId, firstName, lastName, email, archived }] (the fields\n-- of HubSpot's owners list); my_owner_id: the owner whose userId is the\n-- hs_internal_user_id of the HubSpot user with that e_user_id, else null.\n-- When more than one owner matches, the pick is fixed (2026-12-10 (on\n-- request)): a non-archived owner first, then the lowest id.\nSELECT\n  (SELECT coalesce(json_agg(json_build_object('id', id, 'userId', user_id, 'firstName', first_name,\n     'lastName', last_name, 'email', email, 'archived', archived) ORDER BY id), '[]') FROM hs_owners) AS owners,\n  (SELECT o.id FROM hs_users u JOIN hs_owners o ON o.user_id = u.hs_internal_user_id\n   WHERE upper(btrim(u.e_user_id)) = upper(btrim($1))\n   ORDER BY coalesce(o.archived, false), o.id LIMIT 1) AS my_owner_id,\n  (SELECT max(refreshed_at) FROM hs_owners) AS owners_refreshed_at\n-- </lib:owners>",
+          "options": {
+            "queryReplacement": "={{ [$('Validate').first().json.eUserId || '-'] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "wiJjdZBJJ71KnbxL",
+            "name": "fairbank warehouse"
+          }
+        }
+      }
+    },
+    {
+      "type": "setNodeSettings",
+      "nodeName": "cache: owners",
+      "settings": {
+        "onError": "continueRegularOutput",
+        "alwaysOutputData": true,
+        "executeOnce": true
+      }
+    },
+    {
+      "type": "addConnection",
+      "source": "Valid?",
+      "sourceIndex": 0,
+      "target": "cache: owners"
+    },
+    {
+      "type": "addConnection",
+      "source": "cache: owners",
+      "target": "Build"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Build",
+      "path": "/jsCode",
+      "value": "// The rep's HubSpot owner: user (by e_user_id) -> hs_internal_user_id ->\n// the owner with that userId. The page's hs_owner_id is blank for every rep\n// (see HANDOFF, new-customer), so it is not used.\nconst v = $('Validate').first().json;\n// The owner now comes from the warehouse owners cache (2026-12-10 (on\n// request): speed audit #9, lib/owners.sql in \"cache: owners\"), the same\n// user -> hs_internal_user_id -> owner userId match the HubSpot find user and\n// owners calls made. A brand-new rep appears after the next cache refresh\n// (hs owners cache, every 15 minutes).\nconst myOwnerId = String(($('cache: owners').first().json || {}).my_owner_id || '');\nconst filters = [];\n// No owner found for \"mine\": an owner id no record has, so the list is empty\n// (Shape explains why) instead of showing everyone's customers.\n// One owner picked on the page (2026-11-26, on request: \"enable filtering\n// by a specific owner\"); none = no owner. Validate drops mine then.\nif (v.ownerId === 'none') filters.push({ propertyName: 'hubspot_owner_id', operator: 'NOT_HAS_PROPERTY' });\nelse if (v.ownerId) filters.push({ propertyName: 'hubspot_owner_id', operator: 'EQ', value: v.ownerId });\nif (v.mine) filters.push({ propertyName: 'hubspot_owner_id', operator: 'EQ', value: myOwnerId || '0' });\nif (v.id) filters.push({ propertyName: 'e_customer_id', operator: 'EQ', value: v.id });\nlet search;\nif (v.hsId) {\n  // One customer by HubSpot id (?hs_customer_id= on the page, 2026-11-26).\n  search = { filterGroups: [{ filters: [{ propertyName: 'hs_object_id', operator: 'EQ', value: v.hsId }] }] };\n} else if (v.billTo) {\n  // A bill-to and its ship-tos: ship-tos carry e_bill_to_id; the bill-to's\n  // e_ship_to_ids (ids) also covers a ship-to whose e_bill_to_id is blank.\n  const groups = [\n    { filters: [{ propertyName: 'e_bill_to_id', operator: 'EQ', value: v.billTo }] },\n    { filters: [{ propertyName: 'e_customer_id', operator: 'EQ', value: v.billTo }] },\n  ];\n  // HubSpot takes at most 100 values per IN and 5 filter groups: up to\n  // three IN groups of 100 (2026-12-09).\n  for (let i = 0; i < v.ids.length; i += 100) {\n    groups.push({ filters: [{ propertyName: 'e_customer_id', operator: 'IN', values: v.ids.slice(i, i + 100) }] });\n  }\n  search = { filterGroups: groups, sorts: [{ propertyName: 'name', direction: 'ASCENDING' }] };\n  if (v.after) search.after = v.after;\n} else {\n  search = {\n    filterGroups: filters.length ? [{ filters }] : [],\n    sorts: [{ propertyName: v.sortProp, direction: v.dir }],\n  };\n  if (v.q) search.query = v.q;\n  if (v.after) search.after = v.after;\n}\nreturn [{ json: { search: JSON.stringify(search), myOwnerId } }];\n"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Shape",
+      "path": "/jsCode",
+      "value": "// { success, customers: [...], total, next, my_owner_id, warnings }.\n// next is HubSpot's cursor for the following 100; HubSpot search stops at\n// 10,000 results, so next is null from there on (capped: true).\nconst r = $input.first().json || {};\nif (r.error) return [{ json: { statusCode: 502, body: { error: 'HubSpot search failed: ' + String(r.error.message || r.error).slice(0, 300) } } }];\nconst b = $('Build').first().json;\nconst v = $('Validate').first().json;\nconst warnings = [];\n// Owners from the warehouse cache (2026-12-10 (on request): speed audit #9,\n// \"cache: owners\", lib/owners.sql): the same fields HubSpot's owners list\n// gave (id, userId, firstName, lastName, email, archived), as one list.\nconst ownerItems = $('cache: owners').all().map((i) => {\n  const j = i.json || {};\n  if (j.error || !('owners' in j)) return { json: { error: j.error || 'no answer from the warehouse' } };\n  const list = typeof j.owners === 'string' ? JSON.parse(j.owners || '[]') : j.owners;\n  return { json: { results: Array.isArray(list) ? list : [] } };\n});\nif (ownerItems.some((i) => i.json.error)) warnings.push('Owner names could not be read from HubSpot.');\nconst ownerName = {};\nconst owners = [];\nfor (const it of ownerItems) {\n  for (const o of (Array.isArray(it.json.results) ? it.json.results : (it.json.id ? [it.json] : []))) {\n    ownerName[String(o.id)] = [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email || '';\n    if (!o.archived && ownerName[String(o.id)]) owners.push({ id: String(o.id), name: ownerName[String(o.id)] });\n  }\n}\nif (v.mine && !b.myOwnerId) warnings.push('No HubSpot owner was found for Eclipse user ' + v.eUserId + ', so My customers is empty.');\n// The page's owner picker, A to Z.\nowners.sort((a, b) => a.name.localeCompare(b.name));\nconst s = (x) => (x == null ? '' : String(x));\nconst customers = (r.results || []).map((c) => {\n  const p = c.properties || {};\n  const ownerId = s(p.hubspot_owner_id);\n  const deals = Number(p.num_associated_deals);\n  return {\n    hs_id: s(c.id),\n    e_customer_id: s(p.e_customer_id),\n    name: s(p.name),\n    owner_id: ownerId,\n    owner_name: ownerId ? (ownerName[ownerId] || '') : '',\n    deals: isFinite(deals) && p.num_associated_deals !== null && p.num_associated_deals !== '' ? deals : 0,\n    billto_shipto_flag: s(p.billto_shipto_flag),\n    price_class: s(p.e_default_price_class),\n    modified: s(p.hs_lastmodifieddate),\n    created: s(p.createdate),\n    address: s(p.address),\n    address2: s(p.address2),\n    city: s(p.city),\n    state: s(p.state),\n    zip: s(p.zip),\n    bill_to_id: s(p.e_bill_to_id),\n    ship_to_ids: s(p.e_ship_to_ids).split(/[\\s,;]+/).filter(Boolean),\n    home_branch: s(p.e_home_branch).trim(),\n    ph_notes: s(p.ph_notes),\n    ph_notes_equipment: s(p.ph_prospect_notes___equipment),\n    ph_notes_parts: s(p.ph_prospect_notes___parts),\n    ph_type: s(p.project_harvest___new_prospect),\n    description: s(p.description),\n    industry: s(p.industry),\n    all_phones: s(p.all_phones),\n    email: s(p.email),\n    // Prospecting page panel (2026-12-09, on request): editable stage above Owner.\n    prospecting_stage: s(p.prospecting_stage),\n    // Shown above Description while the stage is Disqualified (2026-12-09, on request).\n    disqualified_reason: s(p.disqualified_reason),\n    // Read-only summary above the panel tabs, written daily by `sales summary: daily` (2026-12-09).\n    sales_summary: s(p.sales_summary),\n  };\n});\nconst total = Number(r.total);\nlet next = (r.paging && r.paging.next && r.paging.next.after) ? String(r.paging.next.after) : null;\nconst capped = next != null && Number(next) >= 10000;\nif (capped) next = null;\nreturn [{ json: { statusCode: 200, body: {\n  success: true, customers, total: isFinite(total) ? total : customers.length, next, capped,\n  my_owner_id: b.myOwnerId, owners, warnings,\n} } }];\n"
+    }
+  ]
+}

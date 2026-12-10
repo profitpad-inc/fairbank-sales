@@ -1,6 +1,7 @@
 -- hs contacts sync (CoD2JFx22F6Qm2bA): incremental every 15 min plus a nightly
 -- full sweep (2026-12-10, on request: speed audit B1). Saved as an unpublished
--- draft; ops in hs-contacts-sync-incremental.ops.json.
+-- draft; ops in archive/ops/hs-contacts-sync-incremental.ops.json (moved there
+-- 2026-12-10 (on request), with hs-contacts-sync-incremental-fixes.ops.json).
 --
 -- Nothing here has to be run before publishing. The watermark lives in the
 -- existing fairbank_sales_settings table (setting_id 'hs_contacts_sync'), and

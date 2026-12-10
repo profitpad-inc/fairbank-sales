@@ -11454,13 +11454,21 @@
     var PURCHASES_API = N8N + "e-order-placement/customer-purchases";
     var PU_MAIN = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR"];
     var PU_EXTRA = ["FTTK", "OTHE", "OTPT"];
+    // Extras that get a switch button when present. OTHE and OTPT have none
+    // (2026-12-10, on request); they still count in All and show as a plain
+    // row in By GL type.
+    var PU_SWITCH_EXTRA = ["FTTK"];
     var PU_EQUIP = { FTHE: 1, LPHE: 1, OTHE: 1, FTTK: 1, TRLR: 1 };
     // Plain names for the section heading when one GL is picked (2026-12-10,
     // on request: "FTPT lines" should say "Fertilizer parts"). Codes without a
     // name here keep "<code> lines" / "Equipment"; the switch keeps the codes.
     var PU_NAMES = { FTHE: "Fertilizer equipment", FTPT: "Fertilizer parts", LPHE: "Propane equipment", LPPT: "Propane parts", TRLR: "Trailers" };
     // want: the customer a ?tab=purchases link is waiting on (kit.restore()).
-    var pu = { id: "", data: null, gl: "ALL", seq: 0, want: null };
+    // sort / dir: the lines list's order (2026-12-10, on request: date or
+    // amount, either way; default date, newest first). all: show lines under
+    // PU_MIN too (hidden by default; resets with the GL or the customer).
+    var pu = { id: "", data: null, gl: "ALL", seq: 0, want: null, sort: "date", dir: "desc", all: false };
+    var PU_MIN = 100;
     function puBox() { return panel.querySelector('[data-pane="purchases"]'); }
     function puHas(r) {
       return !!(r && r.hs_id && r.e_customer_id && pu.id === String(r.e_customer_id) && pu.data && Number(pu.data.orders) > 0);
@@ -11505,7 +11513,7 @@
       var present = {};
       byGl.forEach(function (g) { present[puKey(g.gl)] = true; });
       // No Other button (2026-12-10, on request); Other stays a row in By GL type.
-      var keys = ["ALL"].concat(PU_MAIN, PU_EXTRA.filter(function (k) { return present[k]; }));
+      var keys = ["ALL"].concat(PU_MAIN, PU_SWITCH_EXTRA.filter(function (k) { return present[k]; }));
       var gl = keys.indexOf(pu.gl) >= 0 ? pu.gl : "ALL";
       pu.gl = gl;
       function inGl(x) { return gl === "ALL" || puKey(x.gl) === gl; }
@@ -11532,8 +11540,8 @@
           return '<button type="button" data-action="mail-pu-gl" data-gl="' + k + '" aria-pressed="' + (k === gl ? "true" : "false") + '"' +
             (k !== "ALL" && !present[k] ? ' class="fpu-gl--none" title="No ' + esc(PU_NAMES[k] || label) + ' purchases"' : PU_NAMES[k] ? ' title="' + esc(PU_NAMES[k]) + '"' : "") + ">" + esc(label) + "</button>";
         }).join("") + "</div></div>" +
-        '<div class="fpu-tiles">' + tile("Amount", esc(money(amount))) +
-        tile("Orders", orders == null ? "--" : esc(String(orders))) + tile("Lines", esc(String(lineCount))) +
+        '<div class="fpu-tiles">' + tile("Amount", esc(money(Math.round(amount)).replace(/\.\d+$/, ""))) +
+        tile("Orders", orders == null ? "--" : esc(String(orders))) +
         tile("Last order", esc(puDate(d.last_order) || "--")) + "</div>";
       // $ by GL type (All only): each row switches to that GL.
       if (gl === "ALL" && byGl.length) {
@@ -11543,19 +11551,27 @@
         html += '<h3 class="fpu-h">By GL type</h3><ul class="fpu-gl-list">' +
           Object.keys(sums).sort(function (a, b) { return sums[b] - sums[a]; }).map(function (k) {
             var pct = total > 0 ? Math.round(sums[k] / total * 100) : 0;
-            var tag = k === "OTHER" ? "span" : "button";
-            return "<li><" + tag + (k === "OTHER" ? ' class="fpu-gl-list__row"' : ' type="button" data-action="mail-pu-gl" data-gl="' + k + '"') + ">" +
+            // Rows with no switch button (Other, OTHE, OTPT) are plain.
+            var plain = keys.indexOf(k) < 0;
+            var tag = plain ? "span" : "button";
+            return "<li><" + tag + (plain ? ' class="fpu-gl-list__row"' : ' type="button" data-action="mail-pu-gl" data-gl="' + k + '"') + ">" +
               '<span class="fpu-gl-list__k">' + esc(k === "OTHER" ? "Other" : k) + "</span>" +
               '<span class="fpu-gl-list__bar"><span style="width:' + Math.max(0, Math.min(100, pct)) + '%"></span></span>' +
-              '<span class="fpu-gl-list__v">' + esc(money(sums[k])) + "</span></" + tag + "></li>";
+              // Whole dollars (2026-12-10, on request: no cents in the bars).
+              '<span class="fpu-gl-list__v">' + esc(money(Math.round(sums[k])).replace(/\.\d+$/, "")) + "</span></" + tag + "></li>";
           }).join("") + "</ul>";
       }
       // Equipment by serial (equipment GL types: FTHE, LPHE, OTHE, FTTK, TRLR).
       if (gl === "ALL" || PU_EQUIP[gl]) {
-        var eq = (d.equipment || []).filter(inGl);
-        html += '<h3 class="fpu-h">' + esc(PU_NAMES[gl] || "Equipment") + (eq.length ? " <span class=\"fop-muted\">(" + esc(String(eq.length)) + ")</span>" : "") + "</h3>";
-        if (!eq.length) html += '<div class="fop-muted fpu-empty">No equipment purchases.</div>';
+        // Highest amount first, newest first on a tie (2026-12-10, on request).
+        var eq = (d.equipment || []).filter(inGl).map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) {
+          return ((Number(b.x.amount) || 0) - (Number(a.x.amount) || 0)) || a.i - b.i;
+        }).map(function (o) { return o.x; });
+        // One GL picked with nothing in it: "No purchases." (2026-12-10, on request).
+        // Nothing: the sentence alone, no heading (2026-12-10, on request).
+        if (!eq.length) html += '<div class="fop-muted fpu-empty fpu-empty--lone">' + (gl === "ALL" ? "No equipment purchases." : "No purchases.") + "</div>";
         else {
+          html += '<h3 class="fpu-h">' + esc(PU_NAMES[gl] || "Equipment") + ' <span class="fop-muted">(' + esc(String(eq.length)) + ")</span></h3>";
           html += '<ul class="fpu-list">' + eq.map(function (x) {
             return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' +
               (x.serial ? '<span class="fpu-serial">' + esc(x.serial) + "</span>" : '<span class="fpu-serial fpu-serial--none">No serial</span>') +
@@ -11570,15 +11586,40 @@
       // Every line for the GL, newest first (equipment GLs show only the list above).
       if (!PU_EQUIP[gl]) {
         var lines = (d.lines || []).filter(inGl);
-        html += '<h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : PU_NAMES[gl] ? esc(PU_NAMES[gl]) : esc(gl === "OTHER" ? "Other" : gl) + " lines") + "</h3>";
-        if (!lines.length) html += '<div class="fop-muted fpu-empty">No lines.</div>';
+        // Sort (2026-12-10): date then amount break ties; the list arrives newest first.
+        var sgn = pu.dir === "asc" ? 1 : -1;
+        lines = lines.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) {
+          var da = String(a.x.date || ""), db = String(b.x.date || "");
+          var aa = Number(a.x.amount) || 0, ab = Number(b.x.amount) || 0;
+          var c = pu.sort === "amount" ? (aa - ab) || (da < db ? -1 : da > db ? 1 : 0) : (da < db ? -1 : da > db ? 1 : 0) || (aa - ab);
+          return c ? c * sgn : a.i - b.i;
+        }).map(function (o) { return o.x; });
+        // Lines under $100 hidden until "Show all" (2026-12-10, on request).
+        var small = lines.filter(function (x) { return (Number(x.amount) || 0) < PU_MIN; }).length;
+        var shown = pu.all ? lines : lines.filter(function (x) { return (Number(x.amount) || 0) >= PU_MIN; });
+        function sortBtn(k, label) {
+          var on = pu.sort === k;
+          return '<button type="button" data-action="mail-pu-sort" data-pu-sort="' + k + '" aria-pressed="' + (on ? "true" : "false") + '" title="' +
+            (on ? "Sorted " + (k === "date" ? (pu.dir === "desc" ? "newest first" : "oldest first") : (pu.dir === "desc" ? "highest first" : "lowest first")) + ". Click to reverse." : "Sort by " + label.toLowerCase()) + '">' +
+            label + (on ? (pu.dir === "desc" ? " &darr;" : " &uarr;") : "") + "</button>";
+        }
+        html += '<div class="fpu-h-row"><h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : PU_NAMES[gl] ? esc(PU_NAMES[gl]) : esc(gl === "OTHER" ? "Other" : gl) + " lines") +
+          // Line count beside the heading, like Equipment (2026-12-10, on request; was a Lines tile).
+          (lineCount ? ' <span class="fop-muted">(' + esc(String(lineCount)) + ")</span>" : "") + "</h3>" +
+          (lines.length > 1 ? '<div class="fcu-toggle fpu-sort" role="group" aria-label="Sort lines">' + sortBtn("date", "Date") + sortBtn("amount", "Amount") + "</div>" : "") + "</div>";
+        if (!lines.length) html += '<div class="fop-muted fpu-empty">' + (gl === "ALL" ? "No lines." : "No purchases.") + "</div>";
         else {
-          html += '<ul class="fpu-list">' + lines.map(function (x) {
+          if (!shown.length) html += '<div class="fop-muted fpu-empty">No lines of ' + "$" + PU_MIN + " or more.</div>";
+          html += '<ul class="fpu-list">' + shown.map(function (x) {
             return '<li class="fpu-row"><div class="fpu-row__top"><span class="fpu-row__name">' + esc(x.name || "") + "</span>" +
               '<span class="fpu-row__amt">' + esc(money(Number(x.amount) || 0)) + "</span></div>" +
               '<div class="fpu-row__sub">' + esc(puDate(x.date)) + " &middot; " + orderLink(x) +
               (x.serial ? " &middot; " + esc(x.serial) : "") + " &middot; " + esc(x.gl) + " &middot; " + qtyPrice(x) + "</div></li>";
           }).join("") + "</ul>";
+          if (small) {
+            html += '<button type="button" class="fpu-all" data-action="mail-pu-all">' +
+              (pu.all ? "Hide lines under " + "$" + PU_MIN : "Show all (" + esc(String(small)) + " under " + "$" + PU_MIN + ")") + "</button>";
+          }
           if (Number(d.line_count) > (d.lines || []).length) {
             html += '<div class="fop-muted fpu-more">Newest ' + esc(String((d.lines || []).length)) + " of " + esc(String(d.line_count)) + " lines" +
               (gl === "ALL" ? "" : " (filtered from those)") + ".</div>";
@@ -12136,7 +12177,17 @@
       var act = b.getAttribute("data-action");
       if (!r) return true;
       if (act === "mail-tab") mailSetTab(b.getAttribute("data-tab"));
-      else if (act === "mail-pu-gl") { pu.gl = b.getAttribute("data-gl") || "ALL"; puPaint(); }
+      else if (act === "mail-pu-gl") { pu.gl = b.getAttribute("data-gl") || "ALL"; pu.all = false; puPaint(); }
+      else if (act === "mail-pu-sort") {
+        // The active key flips direction; a new key starts descending.
+        // data-pu-sort, not data-sort: the host tables' click handlers sort on
+        // any [data-sort] inside them, which reloaded the Customers table (2026-12-10).
+        var sk = b.getAttribute("data-pu-sort") === "amount" ? "amount" : "date";
+        if (pu.sort === sk) pu.dir = pu.dir === "desc" ? "asc" : "desc";
+        else { pu.sort = sk; pu.dir = "desc"; }
+        puPaint();
+      }
+      else if (act === "mail-pu-all") { pu.all = !pu.all; puPaint(); }
       else if (act === "mail-open") mailOpen(r, b.getAttribute("data-email"));
       else if (mailThreadClick(b)) { /* a thread card, caret, ••• or older */ }
       else if (act === "mail-back") mailBack();
@@ -13374,7 +13425,7 @@
         (r.hs_id ? '<div class="fcu-pane fcu-mail" data-pane="emails"' + (mailTab === "emails" ? "" : " hidden") + "></div>" : "") +
         // Purchases (2026-12-09): its tab shows once puLoad() finds orders.
         (r.hs_id && hasId ? '<div class="fcu-pane fpu-pane" data-pane="purchases" hidden></div>' : "");
-      if (!pu.data || pu.id !== String(r.e_customer_id || "")) pu.gl = "ALL";
+      if (!pu.data || pu.id !== String(r.e_customer_id || "")) { pu.gl = "ALL"; pu.all = false; }
       mailReset();
       showPanel();
       markPicked(r);

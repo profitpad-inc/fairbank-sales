@@ -188,13 +188,13 @@ Key files: /Users/riipen/Desktop/python/_profitpad/fairbank/fairbank-sales/docs/
 
 | Flow | Workflow | Before (rollback) | Ops files |
 |---|---|---|---|
-| update-po | `SBud8rwAmHXeNq5T` | `94ab1b73-c636-478e-afc5-575d63d3e986` | `update-po-respond-first.ops.json` |
-| update-bid | `bT5AU8qHTdZ7aWiT` | `32b2d3d7-d838-459a-84d9-541cfc1b4977` | `update-bid-respond-first.ops.json`, `update-bid-set-continue.ops.json` |
-| cancel-order | `t9cMyVLwlnagtfce` | `1daf2597-be2b-4c2e-a9e8-02d41cca71b3` | `cancel-order-respond-first.ops.json` |
-| pick-up-now | `S7JTSa6TR0zz3963` | `7f5243ce-8aa8-4bd5-901a-5701e081a2e8` | `pick-up-now-respond-first.ops.json` |
-| customer-update | `sDzx1mv1fUTvdv3V` | `25333e8b-70c6-4657-be2e-9ae42c726928` | `customer-update-skip-reads.ops.json` |
-| contact-update | `MemHa2wVF86sV1W3` | `b8114c50-4e41-4078-bce1-d9d3119c3bec` | `contact-update-skip-reads.ops.json` |
-| hs contacts sync | `CoD2JFx22F6Qm2bA` | `40951c54-4ec0-4967-af21-9e9d938f4144` | `hs-contacts-sync-incremental.ops.json`, `hs-contacts-sync-incremental-fixes.ops.json`, `hs-contacts-sync-incremental.sql` |
+| update-po | `SBud8rwAmHXeNq5T` | `94ab1b73-c636-478e-afc5-575d63d3e986` | `archive/ops/update-po-respond-first.ops.json` |
+| update-bid | `bT5AU8qHTdZ7aWiT` | `32b2d3d7-d838-459a-84d9-541cfc1b4977` | `archive/ops/update-bid-respond-first.ops.json`, `archive/ops/update-bid-set-continue.ops.json` |
+| cancel-order | `t9cMyVLwlnagtfce` | `1daf2597-be2b-4c2e-a9e8-02d41cca71b3` | `archive/ops/cancel-order-respond-first.ops.json` |
+| pick-up-now | `S7JTSa6TR0zz3963` | `7f5243ce-8aa8-4bd5-901a-5701e081a2e8` | `archive/ops/pick-up-now-respond-first.ops.json` |
+| customer-update | `sDzx1mv1fUTvdv3V` | `25333e8b-70c6-4657-be2e-9ae42c726928` | `archive/ops/customer-update-skip-reads.ops.json` |
+| contact-update | `MemHa2wVF86sV1W3` | `b8114c50-4e41-4078-bce1-d9d3119c3bec` | `archive/ops/contact-update-skip-reads.ops.json` |
+| hs contacts sync | `CoD2JFx22F6Qm2bA` | `40951c54-4ec0-4967-af21-9e9d938f4144` | `archive/ops/hs-contacts-sync-incremental.ops.json`, `archive/ops/hs-contacts-sync-incremental-fixes.ops.json`, `hs-contacts-sync-incremental.sql` |
 
 **Order writes (update-po, update-bid, cancel-order, pick-up-now).** New node `Respond (saved)` right after `Final` (pick-up-now: after the print outcome, `Final invoice`); `Trigger HubSpot deal sync` and everything that reads its answer run after it in the same execution (update-bid: `set` → `Deal Updated → Update Quote`, `Price records` → `HubSpot: price change records`; cancel-order: `HubSpot: closed lost`, which finds the deal by `e_sorder_id`, so it stays after the sync). The original `Respond` keeps the error and unchanged paths, which never sync. Success bodies lose `hs_deal_id`, `hubspot_sync`, `price_records` (bid) and `lost_reason_saved` (cancel); every other field and every error body is unchanged. The page treats the missing fields as no warning; the done screen (shown only when a reload fails) no longer has the HS Deal button. cancel-order: `Eclipse: change log`, `Check printed` and `Not printed?` removed (their result never blocked a cancel); `Cancellable?` goes straight to `Eclipse: cancel`. update-bid `set` now continues on error, so a failed sync no longer stops the price change records. Repo exports `update-po.json`, `update-bid.json`, `cancel-order.json`, `pick-up-now.json` updated to match. create-order untouched (its done screen needs `hs_deal_id`). Open: none of the four sets an error workflow, so a HubSpot failure after the answer shows only in that execution. Stale comment left in cancel-order `Check status` ("Check printed (next) ...").
 
@@ -220,5 +220,36 @@ Key files: /Users/riipen/Desktop/python/_profitpad/fairbank/fairbank-sales/docs/
 Before this, the full sweep paged the contacts list endpoint (the old flow's method); it now uses the same CRM export as hs customers sync (`cqgb1t1fk4tKso0K`): `HubSpot: start export` (VIEW, CSV, CONTACT, internal names and values) → `Wait 15s` / `HubSpot: export status` loop (up to 80 polls, 3 tries each) → `download export` → `zip?` / `unzip` → `export files` (one item per CSV in the zip; the customers flow reads only the first file) → `read CSV` → `to pages` → the same association reads and upsert. `HubSpot: contacts` (list) removed. Both `Nightly 2 AM` (2:07 Chicago) and `Run setup and load` use it; the 15-minute incremental path is unchanged.
 - Guards: `to pages` stops before writing if the CSV headers are not internal property names or any date is not ISO; contacts in a failed association batch are left out of the upsert (so their company links are kept) and the sweep counts as not complete; new `full sweep check` fails the run when a full sweep was not complete (nothing archived, watermark unchanged).
 - `alternate_email` removed from the export properties: HubSpot refused it ("not a part of the object", run 471063, stopped before writing). The CRM search had ignored it silently, so it never held data.
-- Ops: `n8n-flows/hs-contacts-sync-export.ops.json`, `-2`, `-3` (guards), `-4` (properties). Published, active `cf287ce5-e3bd-4d5e-af8a-fd6a48f7b3ef`.
+- Ops: `n8n-flows/archive/ops/hs-contacts-sync-export.ops.json`, `-2`, `-3` (guards), `-4` (properties). Published, active `cf287ce5-e3bd-4d5e-af8a-fd6a48f7b3ef`.
 - **Run once on request: execution 471067**, 10:37:45 to 10:41:44 UTC (4 min), 1 CSV file, **41,233 contacts** (the table had 40,219 before: the old list read stopped at its 40,000 cap), 0 archived, 13,699 with HubSpot emails (201,632 email links), 29,231 with no company, watermark set to 10:32:45 UTC, `full sweep check` passed.
+
+### Consolidation round (2026-12-10, on request: "#1 and #4", shared helpers, repo cleanup)
+
+**Drafts, NOT published yet** (each workflow's versionId differs from activeVersionId; publish ships the whole draft):
+
+| Workflow | Id | Draft | Active (rollback) | What |
+|---|---|---|---|---|
+| contact-create | BPW30TOUEWBgC4de | 8e2c3926 | 0a43b081 | Eclipse contact created after Respond when the customer has an Eclipse id, e_contact_id / e_customer_ids written back, HubSpot task on error; session check from lib (token nodes removed) |
+| contact-update | MemHa2wVF86sV1W3 | 4a2b5a97 | 1225a182 | Eclipse contact updated after Respond (only changed fields, only when e_contact_id is set), HubSpot task on error; Check / Decide / Phones use lib phones |
+| new customer contact | XayIsurOy8gQfOBf | 6cf6eef7 | 6c2ac994 | Plan and Contact regenerated from the shared source |
+| contact-link | 9N2n8dnnJvNaI9PV | 06742d8b | 2c8237a6 | lib session check |
+| contacts | 6HHrcRukUoNyMkT0 | d962f66a | 6f9ecfa1 | lib session check |
+| customer purchases | 5LB8EA4InYMEUnJE | 658f699a | c60cadce | lib session check |
+| admin users list | o3Bs8lVlNzV65Jk6 | 4edf8359 | 8eb01850 | lib session check |
+| admin user update | Sy6ilKGU1dxjIQ6r | feb2bde9 | 2f55d14d | lib session check |
+| admin dashboard | xh5BU4ksQ85m8Ed2 | fa282c6c | 83243f93 | lib session check |
+| customers list | UA8kNlEbznoj2x26 | 67ba0c9b | 675b6ae4 | owners from the warehouse (`cache: owners`) instead of 2 HubSpot calls |
+| deals list | 9bYJRApdEU5meibv | 0001f5fa | 4ca349e8 | same owners change |
+| customer update | sDzx1mv1fUTvdv3V | a6f400db | b796c153 | Validate / Eclipse body phone helpers from lib |
+
+- **One source for contacts:** `n8n-flows/new-customer-contact/contact-lib.js` (shared contact rules, phones from `lib/phones.js`) and `contact-ops.js`; `node n8n-flows/new-customer-contact/build.js` regenerates `new-customer-contact.sdk.js` and the contact ops files. Ops order: contact-create-session then contact-create-eclipse; contact-update-eclipse then contact-update-shared-phones.
+- **Shared helpers:** `n8n-flows/lib/` (session.js, phones.js, order-id.js, owners.sql, README.md) and `n8n-flows/tools/lib-sync.js` (`check` for drift, `ops` to sync marker blocks `// <lib:x>` / `-- <lib:x>`). Not yet converted: order flows' parseId, sync flows' phones, owner lookups in customer-emails / new-prospect / new-customer, contact-update's own `me` owner query and Check session.
+- **create_in_eclipse:** webtool creates always create in Eclipse when the customer has an Eclipse id; the property is neither set nor read (setting it would make HS Contact -> E create a duplicate while webhooks are on). Prospects stay HubSpot only. Edits never create Eclipse contacts.
+- **Behaviour changes:** phone extension marks × ✕ ✖ now accepted in contact flows; phones de-duped by phoneKey (+1 / leading + ignored); Eclipse phone format "613-222-0328"; new customer contact splits a picked contact's all_phones on newlines only; contact-update puts an edited `phone` first in Eclipse when all_phones was not sent; owners list order by id then name; a new rep shows in owner lists after the 15-minute owners cache refresh; the unreachable "No session token." 401 text is gone.
+- **Until the HubSpot webhooks go off:** a webtool contact edit updates Eclipse twice (here and through HS Contact -> E), same data; the e_contact_id write-back fires one echo.
+- **Unverified (needs real saves):** whether Eclipse replaces or merges a contact's phones / emails on update (a removed phone may stay in Eclipse); `e_customer_ids` separator (HS Contact -> E writes `,`, others `;`).
+- **Tests after publish:** create a contact on a customer with an Eclipse id (same answer speed, Eclipse contact exists with labels, e_contact_id set, no duplicate); create on a prospect (no Eclipse); edit name / phones / email on a contact with e_contact_id and check Eclipse; edit one without (skipped); force a failure (HubSpot task, execution errored); New customer with a picked and a new contact; contact-link / contacts / purchases / admin pages with a valid and an expired session, rep gets 403 on admin; customers and deals lists owner names and "My customers"; customer update phones with extensions.
+
+**Archive (#4): nothing archived by Claude.** 16 candidates have MCP access off and n8n keeps about 1 day of executions, so "unused for 30 days" could not be proven. The user is archiving them by hand from the list (My workflow 2, 11 to 14, Shopify tests, retro gl types, Retro update sorder property, changelog for shipdate issue, shipdate_issue, dupe deals, lines product sku, send outlook email, OLD Outlook emails -> HubSpot, update_salespeople, create quote rKtgRCgpcqfC4uF9, quote lookup 19VIdJfegfHuaqBD). Check before archiving: no Execute Workflow Trigger in dupe deals / lines product sku / OLD Outlook; Deal Updated -> Update Quote qUK6790gaYNOjFRK does not call the quote flows.
+
+**Repo cleanup:** 40 applied ops files moved to `n8n-flows/archive/ops/`; v1-inventory-lookup.json, v1-place-order.json and backup-2026-10-19-before-hubspot-login.json to `n8n-flows/archive/` (see archive/README.md). Kept in place (live changed since, no ops file records it): outlook-settings-move, hs-contacts-sync-paged, customer-emails. `tools/pull.py` now reads the key from N8N_API_KEY or `~/.config/fairbank/n8n-api-key`; not run yet (no key on this machine). Side note: hs customers sync cqgb1t1fk4tKso0K has an unauthenticated GET webhook `newtab-start` that starts the incremental path; worth reviewing.

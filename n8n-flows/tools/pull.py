@@ -6,6 +6,13 @@ Usage:
   /usr/bin/python3 n8n-flows/tools/pull.py            # every workflow
   /usr/bin/python3 n8n-flows/tools/pull.py S8xezHAa0hqBT7M2 HMLo9rwLW11HbiKv   # some
 
+The API key (2026-12-10, on request): N8N_API_KEY when it is set, else the
+contents of a key file: N8N_API_KEY_FILE when set, else
+~/.config/fairbank/n8n-api-key (whitespace stripped). Keep the file outside
+the repo, readable only by you:
+  mkdir -p ~/.config/fairbank && chmod 700 ~/.config/fairbank
+  (paste the key into ~/.config/fairbank/n8n-api-key) && chmod 600 ~/.config/fairbank/n8n-api-key
+
 Writes one file per workflow: n8n-flows/live/<name-slug>.json with the live
 id, name, active flag, versionId / activeVersionId, nodes, connections and
 settings. pinData and staticData are dropped (they can hold customer data,
@@ -24,7 +31,23 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("N8N_BASE_URL", "https://n8n.fairbankequipment.com").rstrip("/")
-KEY = os.environ.get("N8N_API_KEY", "")
+DEFAULT_KEY_FILE = "~/.config/fairbank/n8n-api-key"
+
+
+def read_key():
+  # 2026-12-10 (on request): the environment wins; otherwise the key file.
+  key = os.environ.get("N8N_API_KEY", "").strip()
+  if key:
+    return key, "N8N_API_KEY"
+  path = os.path.expanduser(os.environ.get("N8N_API_KEY_FILE", "").strip() or DEFAULT_KEY_FILE)
+  try:
+    with open(path, encoding="utf-8") as f:
+      return f.read().strip(), path
+  except OSError:
+    return "", path
+
+
+KEY, KEY_SOURCE = read_key()
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "live")
 KEEP = ["id", "name", "active", "versionId", "activeVersionId", "updatedAt",
         "settings", "nodes", "connections"]
@@ -67,7 +90,8 @@ def all_ids():
 
 def main():
   if not KEY:
-    sys.exit("Set N8N_API_KEY first (n8n > Settings > n8n API).")
+    sys.exit("No n8n API key: set N8N_API_KEY, or put the key in %s"
+             " (or point N8N_API_KEY_FILE at a file). Keys: n8n > Settings > n8n API." % KEY_SOURCE)
   os.makedirs(OUT, exist_ok=True)
   ids = sys.argv[1:] or all_ids()
   written, skipped, names = [], [], {}

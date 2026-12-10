@@ -1,0 +1,37 @@
+{
+  "workflowId": "6HHrcRukUoNyMkT0",
+  "versionName": "One session check (jwtPayload, shared lib/session.js)",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "Read token"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Has token?"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Verify session"
+    },
+    {
+      "type": "addConnection",
+      "source": "Webhook",
+      "target": "Check"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Check",
+      "path": "/jsCode",
+      "value": "// Contacts (2026-12-07): the Contacts table (admins) and a customer panel's\n// Contacts tab (anyone signed in). Reads the warehouse only.\n//   ?hs_company_id=123   one customer's contacts (the panel tab)\n//   ?q=&owner=mine|all&owner_id=N|none&e_user_id=X&match=all|matched|unmatched\n//   &sort=firstname|lastname|title|customers|email_count&dir=asc|desc&offset=0&limit=100\n// One session check (2026-12-10 (on request): speed audit #10, shared\n// lib/session.js): the Webhook's JWT auth already checked the token, so Read\n// token, Has token? and Verify session are gone and the claims are read here.\n// Who sees what (2026-12-07, on request: \"build it for every rep, own only.\n// for the admins (lon, darrin, etc.), they should be able to see everyone\"):\n//   admin or exec in the token's roles claim (the 'roles' row of\n//   fairbank_sales_settings, added by session refresh):\n//   every contact, any owner filter. An admin may also ask as another rep\n//   (e_user_id=, the page's \"acting as\").\n//   Everyone else: only their own contacts (owner=mine as the token's rep),\n//   whatever the request says.\n//   ?hs_company_id= (a customer panel's Contacts tab) and ?customer_q= (the\n//   customer picker) are open to anyone signed in.\n//   ?pick=1&q= (the New customer / New prospect form's existing-contact\n//   lookup, 2026-12-09, on request: all contacts, for every rep) is open to\n//   anyone signed in too: q of 2+ characters, top 10, minimal fields (Shape).\n// <lib:session>\n// Shared session check from n8n-flows/lib/session.js (2026-12-10 (on request)); edit it there,\n// then run tools/lib-sync.js (lib/README.md). Only for a Webhook with jwtAuth, which has\n// already verified the token: this reads its claims (jwtPayload, else the header token).\n// sessionCheck(item, { roles: ['admin'], denied: '...' }) passes { ok: true, claims, me,\n// roles, body, query } or fails { ok: false, statusCode: 401 | 403, body: { error } }.\nfunction sessionClaims(item) {\n  let c = item && item.jwtPayload && typeof item.jwtPayload === 'object' ? item.jwtPayload : null;\n  if (!c) {\n    try {\n      const tok = String(((item && item.headers) || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n      const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n      c = part ? JSON.parse(Buffer.from(part, 'base64').toString('utf8')) : null;\n    } catch (e) {\n      c = null;\n    }\n  }\n  if (!c || typeof c !== 'object' || String(c.hub_id || '') !== '43793456' || c.iss !== 'fairbank-sales') return null;\n  return c;\n}\nfunction sessionBody(item) {\n  let b = (item && item.body) || {};\n  if (typeof b === 'string') {\n    try { b = JSON.parse(b); } catch (e) { b = {}; }\n  }\n  return b && typeof b === 'object' ? b : {};\n}\nfunction sessionCheck(item, opts) {\n  const o = opts || {};\n  const c = sessionClaims(item);\n  if (!c) return { ok: false, statusCode: 401, body: { error: 'Session is not valid. Sign in again.' } };\n  const roles = Array.isArray(c.roles) ? c.roles.map((r) => String(r)) : [];\n  const need = Array.isArray(o.roles) ? o.roles : [];\n  if (need.length && !need.some((r) => roles.includes(r))) return { ok: false, statusCode: 403, body: { error: o.denied || 'You do not have access to this.' } };\n  return { ok: true, claims: c, me: String(c.e_user_id || '').trim().toUpperCase(), roles, body: sessionBody(item), query: (item && item.query) || {} };\n}\n// </lib:session>\nconst s = sessionCheck($input.first().json || {});\nif (!s.ok) return s;\nconst deny = (status, msg) => ({ \"ok\": false, \"statusCode\": status, \"body\": { \"error\": msg } });\nconst me = s.me;\nconst admin = s.roles.includes('admin');\nconst everyone = admin || s.roles.includes('exec');\nconst p = s.query;\n\n// The customer picker.\nif (p.customer_q != null && String(p.customer_q).trim() !== '') {\n  const cq = String(p.customer_q).toLowerCase().replace(/\\s+/g, ' ').trim().slice(0, 100);\n  return { \"ok\": true, \"mode\": \"customers\", \"params\": [cq] };\n}\n\n// The existing-contact lookup on the New customer form.\nif (String(p.pick || '') === '1') {\n  const pq = String(p.q || '').toLowerCase().replace(/\\s+/g, ' ').trim().slice(0, 100);\n  if (pq.length < 2) return deny(400, 'Type at least 2 characters.');\n  return { \"ok\": true, \"mode\": \"list\", \"pick\": true, \"params\": [pq, 'all', '', '', 'all', 'email_count', 'desc', '0', '10', ''] };\n}\n\nconst company = String(p.hs_company_id || '').trim();\nif (company && !/^\\d{1,20}$/.test(company)) return deny(400, 'Bad hs_company_id');\nconst q = String(p.q || '').toLowerCase().replace(/\\s+/g, ' ').trim().slice(0, 100);\nlet owner = String(p.owner || '').toLowerCase() === 'mine' ? 'mine' : 'all';\nlet ownerId = String(p.owner_id || '').trim().toLowerCase();\nif (ownerId && !/^(\\d{1,15}|none)$/.test(ownerId)) return deny(400, 'Bad owner_id');\nlet eUserId = String(p.e_user_id || '').trim().toUpperCase();\nif (eUserId && !/^[A-Z0-9._-]{1,30}$/.test(eUserId)) return deny(400, 'Bad e_user_id');\nif (!company && !everyone) {\n  // a rep: their own contacts only\n  if (!me) return deny(403, 'Your session has no Eclipse user id, so your contacts cannot be found.');\n  owner = 'mine'; ownerId = ''; eUserId = me;\n} else if (!company && !admin && eUserId && eUserId !== me) {\n  // only admins ask as another rep\n  eUserId = me;\n}\nif (!company && owner === 'mine' && !ownerId && !eUserId) return deny(400, 'My contacts needs your Eclipse user id (e_user_id).');\nconst MATCH = ['all', 'matched', 'unmatched'];\nconst match = MATCH.includes(String(p.match)) ? String(p.match) : 'all';\nconst SORTS = ['firstname', 'lastname', 'title', 'customers', 'email_count'];\nconst sort = SORTS.includes(String(p.sort)) ? String(p.sort) : 'email_count';\nconst dirIn = String(p.dir || '').toLowerCase();\nconst dir = dirIn === 'asc' || dirIn === 'desc' ? dirIn : (sort === 'email_count' ? 'desc' : 'asc');\nconst off = Math.min(Math.max(parseInt(p.offset, 10) || 0, 0), 100000);\nconst lim = company ? 500 : Math.min(Math.max(parseInt(p.limit, 10) || 100, 1), 500);\nreturn { \"ok\": true, \"mode\": \"list\", \"params\": [q, owner, ownerId, eUserId, match, sort, dir, String(off), String(lim), company] };\n"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Check",
+      "position": [
+        220,
+        0
+      ]
+    }
+  ]
+}

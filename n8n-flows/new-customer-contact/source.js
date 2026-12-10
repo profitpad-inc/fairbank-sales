@@ -22,6 +22,9 @@ import { workflow, node, trigger, ifElse, switchCase, expr } from '@n8n/workflow
 // Then: associate to the company (type 279), warehouse rows, activity log, and
 // for a customer: link its Eclipse contact to the customer (entities), or
 // create one and write e_contact_id / e_customer_ids back to HubSpot.
+// The cleaning rules, HubSpot properties and Eclipse body are in
+// contact-lib.js, shared with contact-create and contact-update (2026-12-10
+// (on request)); build.js copies them into the Code nodes.
 // Eclipse contact shape (id, entities[].entityId = e_customer_id) as the live
 // "HS Contact → E" (I9jWXLGFRcSuTA7W) and "E Contacts → HS" (zzGNy7S3BG6oYV8K)
 // flows read it.
@@ -38,74 +41,31 @@ const start = trigger({ type: 'n8n-nodes-base.executeWorkflowTrigger', version: 
 
 const plan = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Plan', position: [220, 0],
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// One contact from the New customer / New prospect form.
+// The cleaning rules and HubSpot properties come from
+// n8n-flows/new-customer-contact/contact-lib.js (2026-12-10 (on request): one
+// source with contact-create and contact-update).
+// @lib clean digitsId readEmails readPhones contactProps
 const j = $input.first().json || {};
 const c = j.contact || {};
-const s = (v, max) => String(v == null ? '' : v).replace(/[\\u0000-\\u001f]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, max || 200);
-const digits = (v) => /^\\d{1,20}$/.test(s(v, 30)) ? s(v, 30) : '';
-const company = digits(j.company_hs_id);
-const eCustomerId = digits(j.e_customer_id);
-const ownerId = digits(j.owner_id);
-const picked = digits(c.hs_id);
-const emails = [...new Set((Array.isArray(c.emails) ? c.emails : []).map((e) => s(e, 200).toLowerCase())
-  .filter((e) => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(e)))].slice(0, 10);
-const phones = (Array.isArray(c.phones) ? c.phones : []).map((p) => ({ number: s(p && p.number, 64), description: s(p && p.description, 40) }))
-  .filter((p) => p.number.replace(/\\D/g, '').length >= 7).slice(0, 10);
-const f = { firstname: s(c.firstname, 100), lastname: s(c.lastname, 100), title: s(c.title, 150), emails, phones };
-const base = { company, eCustomerId, ownerId, e_user_id: s(j.e_user_id, 20).toUpperCase(),
-  login_e_user_id: s(j.login_e_user_id, 20).toUpperCase(), login_email: s(j.login_email, 200).toLowerCase() };
+const company = digitsId(j.company_hs_id);
+const eCustomerId = digitsId(j.e_customer_id);
+const ownerId = digitsId(j.owner_id);
+const picked = digitsId(c.hs_id);
+const emails = readEmails(c.emails);
+// phones [{ number, description }] from the form become [{ number, label }];
+// numbers with fewer than 7 digits are dropped.
+const phones = readPhones(c.phones).filter((p) => p.number.replace(/\\D/g, '').length >= 7);
+const f = { firstname: clean(c.firstname, 100), lastname: clean(c.lastname, 100), title: clean(c.title, 150), emails, phones };
+const base = { company, eCustomerId, ownerId, e_user_id: clean(j.e_user_id, 20).toUpperCase(),
+  login_e_user_id: clean(j.login_e_user_id, 20).toUpperCase(), login_email: clean(j.login_email, 200).toLowerCase() };
 if (picked) return { ...base, mode: 'picked', picked, f, props: {}, name: '' };
 if (!f.firstname && !f.lastname && !f.title && !emails.length && !phones.length) return { ...base, mode: 'skip' };
-
-// HubSpot wants E.164 phones ("+16132220328", " ext9" kept; contact update
-// flow, execution 454076, refused the display format).
-const splitExt = (raw) => {
-  const t = String(raw || '').trim();
-  const m = t.match(/^(.*?)\\s*(?:ext\\.?|extension|x|#)\\s*(\\d{1,10})\\s*$/i);
-  return m ? { main: m[1].trim(), ext: m[2] } : { main: t, ext: '' };
-};
-const phoneE164 = (raw) => {
-  const { main, ext } = splitExt(raw);
-  const d = main.replace(/\\D/g, '');
-  const n = d.length === 10 && !main.startsWith('+') ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : main.startsWith('+') ? '+' + d : main;
-  return n + (ext ? ' ext' + ext : '');
-};
-// all_phones (2026-12-09, on request: contacts got the customers' property):
-// one per line, "<number> (<label>)", primary first, numbers as ProfitPad CRM
-// shows them ("+1 316-213-1089 ext9"); same as customer-update's
-// phoneDisplay(). phone stays the first number (E.164).
-const phoneDisplay = (raw) => {
-  const { main, ext } = splitExt(raw);
-  const d = main.replace(/\\D/g, '');
-  let out;
-  if (d.length === 10 && !main.startsWith('+')) out = '+1 ' + d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);
-  else if (d.length === 11 && d[0] === '1' && (!main.startsWith('+') || !/[\\s-]/.test(main))) out = '+1 ' + d.slice(1, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7);
-  else if (main.startsWith('+')) out = main.replace(/\\s+/g, ' ');
-  else out = main;
-  return out + (ext ? ' ext' + ext : '');
-};
-const phoneLabel = (raw) => String(raw || '').replace(/[()\\r\\n;]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 40);
-const props = {};
-if (f.firstname) props.firstname = f.firstname;
-if (f.lastname) props.lastname = f.lastname;
-if (f.title) props.jobtitle = f.title;
-if (emails.length) props.email = emails[0];
-if (emails.length > 1) props.hs_additional_emails = emails.slice(1).join(';');
-if (phones.length) props.phone = phoneE164(phones[0].number);
-if (phones.length) props.all_phones = phones.map((x) => phoneDisplay(x.number) + (phoneLabel(x.description) ? ' (' + phoneLabel(x.description) + ')' : '')).join('\\n');
-// A phone labelled Cell also goes to mobilephone (the first one).
-const cell = phones.find((p) => /^(cell|mobile)$/i.test(p.description));
-if (cell) props.mobilephone = phoneE164(cell.number);
-
-// Eclipse needs a name: with none, the part of the email before the @, else
-// the first phone (2026-12-09, on request).
-const fallback = emails.length ? emails[0].split('@')[0] : phones.length ? phones[0].number : 'Contact';
-const eFirst = f.firstname || (f.lastname ? '' : fallback);
+const props = contactProps(f);
 const name = [f.firstname, f.lastname].filter(Boolean).join(' ') || emails[0] || (phones[0] && phones[0].number) || '';
 const search = [f.firstname, f.lastname, f.title].concat(emails, phones.map((p) => p.number)).filter(Boolean).join(' ').toLowerCase() +
   ' ' + phones.map((p) => p.number.replace(/\\D/g, '')).join(' ');
-return { ...base, mode: emails.length ? 'email' : 'plain', f, props, eFirst, eLast: f.lastname, name, search };
+return { ...base, mode: emails.length ? 'email' : 'plain', f, props, name, search };
 ` } } });
-
 const kind = switchCase({ version: 3.2, config: { name: 'Kind?', position: [440, 0],
   parameters: { rules: { values: [modeRule('picked', 'k-picked'), modeRule('email', 'k-email'), modeRule('plain', 'k-plain')] }, options: {} } } });
 
@@ -147,6 +107,9 @@ const createPlain = node({ type: 'CUSTOM.hubspotApi', version: 1, config: { name
 
 const contact = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Contact', position: [1320, 0],
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Whichever HubSpot branch ran: the contact id, its Eclipse id, new or not.
+// The Eclipse body comes from n8n-flows/new-customer-contact/contact-lib.js
+// (2026-12-10 (on request): the same body contact-create sends).
+// @lib parseAllPhones hubspotEmails eclipseCreateBody
 const p = $('Plan').first().json;
 const ex = (n) => ($(n).isExecuted ? ($(n).first().json || {}) : null);
 const msg = (r) => String((r && r.error && (r.error.message || r.error.description || r.error)) || (r && r.message) || 'no answer').slice(0, 300);
@@ -165,41 +128,24 @@ if (p.mode === 'picked') {
   if (r.error || !r.id) err = 'HubSpot did not create contact ' + p.name + ': ' + msg(r);
   else { id = String(r.id); created = true; }
 }
-const name = p.mode === 'picked' ? ([existing.firstname, existing.lastname].filter(Boolean).join(' ') || existing.email || id) : p.name;
+const picked = p.mode === 'picked';
+const name = picked ? ([existing.firstname, existing.lastname].filter(Boolean).join(' ') || existing.email || id) : p.name;
 const eId = /^\\d+$/.test(String(existing.e_contact_id || '').trim()) ? String(existing.e_contact_id).trim() : '';
-const emails = p.mode === 'picked' ? [] : p.f.emails;
-const phones = p.mode === 'picked' ? [] : p.f.phones.map((x) => x.number);
-// all_phones lines back to { number, description } ("<number> (<label>)").
-const parseAll = (t) => String(t || '').split(/\\r?\\n|;/).map((l) => l.trim()).filter(Boolean)
-  .map((l) => { const m = l.match(/^(.*?)\\s*\\(([^()]*)\\)\\s*$/); return m ? { number: m[1].trim(), description: m[2].trim() } : { number: l, description: '' }; });
+const emails = picked ? [] : p.f.emails;
+const phones = picked ? [] : p.f.phones.map((x) => x.number);
 // The Eclipse contact to create when it has none: the form's values, else
-// (a picked or existing contact) what HubSpot holds.
-const eEmails = p.mode === 'picked'
-  ? [existing.email].concat(String(existing.hs_additional_emails || '').split(';')).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
-  : emails;
-// Phones with their labels as the Eclipse phone description; a picked
-// contact's from all_phones, else its phone and mobilephone.
-const ePhones = p.mode !== 'picked' ? p.f.phones.map((x) => ({ number: x.number, description: x.description || '' }))
-  : existing.all_phones ? parseAll(existing.all_phones)
-  : [existing.phone, existing.mobilephone].map((x) => String(x || '').trim()).filter(Boolean).map((number) => ({ number, description: '' }));
-const fallback = eEmails.length ? eEmails[0].split('@')[0] : ePhones.length ? ePhones[0].number : 'Contact';
-const first = (p.f.firstname || existing.firstname || '').trim();
-const last = (p.f.lastname || existing.lastname || '').trim();
-const eBody = { firstName: first || (last ? '' : fallback), lastName: last, useEntityAddress: true,
-  entities: p.eCustomerId ? [{ entityId: Number(p.eCustomerId) }] : [] };
-const title = p.f.title || existing.jobtitle || '';
-if (title) eBody.title = title;
-if (eEmails.length) eBody.emails = [...new Set(eEmails)].map((address) => ({ address }));
-const seenPh = {};
-const ePh = ePhones.filter((x) => { const k = x.number.replace(/\\D/g, ''); if (!k || seenPh[k]) return false; seenPh[k] = 1; return true; })
-  .map((x) => (x.description ? { number: x.number, description: x.description } : { number: x.number }));
-if (ePh.length) eBody.phones = ePh;
+// (a picked or existing contact) what HubSpot holds. A picked contact's
+// phones come from all_phones, else its phone and mobilephone.
+const ePhones = !picked ? p.f.phones
+  : existing.all_phones ? parseAllPhones(existing.all_phones)
+  : [existing.phone, existing.mobilephone].map((x) => String(x || '').trim()).filter(Boolean).map((number) => ({ number, label: '' }));
+const eBody = eclipseCreateBody({ firstname: p.f.firstname || existing.firstname || '', lastname: p.f.lastname || existing.lastname || '',
+  title: p.f.title || existing.jobtitle || '', emails: picked ? hubspotEmails(existing) : emails, phones: ePhones, eCustomerId: p.eCustomerId });
 return { ok: !!id, id, eId, created, err, name, eBody,
   assoc: { inputs: [{ from: { id }, to: { id: p.company || '0' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 279 }] }] },
-  params: [id, p.mode === 'picked' ? '' : p.f.firstname, p.mode === 'picked' ? '' : p.f.lastname, p.mode === 'picked' ? '' : p.f.title,
-    JSON.stringify(emails), JSON.stringify(phones), created ? p.ownerId : '', p.company, p.search || '', p.mode, p.mode === 'picked' ? '' : (p.props.all_phones || '')] };
+  params: [id, picked ? '' : p.f.firstname, picked ? '' : p.f.lastname, picked ? '' : p.f.title,
+    JSON.stringify(emails), JSON.stringify(phones), created ? p.ownerId : '', p.company, p.search || '', p.mode, picked ? '' : (p.props.all_phones || '')] };
 ` } } });
-
 const saved = ifElse({ version: 2, config: { name: 'Saved?', position: [1540, 0], parameters: cond('s-ok', '{{ $json.ok }}') } });
 
 const associate = node({ type: 'CUSTOM.hubspotApi', version: 1, config: { name: 'HubSpot: associate', position: [1760, -100], credentials: HS,

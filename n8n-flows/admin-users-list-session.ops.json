@@ -1,0 +1,37 @@
+{
+  "workflowId": "o3Bs8lVlNzV65Jk6",
+  "versionName": "One session check (jwtPayload, shared lib/session.js)",
+  "operations": [
+    {
+      "type": "removeNode",
+      "nodeName": "Read token"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Has token?"
+    },
+    {
+      "type": "removeNode",
+      "nodeName": "Verify session"
+    },
+    {
+      "type": "addConnection",
+      "source": "Webhook",
+      "target": "Check admin"
+    },
+    {
+      "type": "setNodeParameter",
+      "nodeName": "Check admin",
+      "path": "/jsCode",
+      "value": "// One session check (2026-12-10 (on request): speed audit #10, shared\n// lib/session.js): the Webhook's JWT auth already checked the token, so Read\n// token, Has token? and Verify session are gone and the claims are read here.\n// Admins: the token's roles claim, from the 'roles' row of\n// fairbank_sales_settings (added by session refresh). No claim: not an admin.\n// <lib:session>\n// Shared session check from n8n-flows/lib/session.js (2026-12-10 (on request)); edit it there,\n// then run tools/lib-sync.js (lib/README.md). Only for a Webhook with jwtAuth, which has\n// already verified the token: this reads its claims (jwtPayload, else the header token).\n// sessionCheck(item, { roles: ['admin'], denied: '...' }) passes { ok: true, claims, me,\n// roles, body, query } or fails { ok: false, statusCode: 401 | 403, body: { error } }.\nfunction sessionClaims(item) {\n  let c = item && item.jwtPayload && typeof item.jwtPayload === 'object' ? item.jwtPayload : null;\n  if (!c) {\n    try {\n      const tok = String(((item && item.headers) || {}).authorization || '').replace(/^Bearer\\s+/i, '');\n      const part = String(tok.split('.')[1] || '').replace(/-/g, '+').replace(/_/g, '/');\n      c = part ? JSON.parse(Buffer.from(part, 'base64').toString('utf8')) : null;\n    } catch (e) {\n      c = null;\n    }\n  }\n  if (!c || typeof c !== 'object' || String(c.hub_id || '') !== '43793456' || c.iss !== 'fairbank-sales') return null;\n  return c;\n}\nfunction sessionBody(item) {\n  let b = (item && item.body) || {};\n  if (typeof b === 'string') {\n    try { b = JSON.parse(b); } catch (e) { b = {}; }\n  }\n  return b && typeof b === 'object' ? b : {};\n}\nfunction sessionCheck(item, opts) {\n  const o = opts || {};\n  const c = sessionClaims(item);\n  if (!c) return { ok: false, statusCode: 401, body: { error: 'Session is not valid. Sign in again.' } };\n  const roles = Array.isArray(c.roles) ? c.roles.map((r) => String(r)) : [];\n  const need = Array.isArray(o.roles) ? o.roles : [];\n  if (need.length && !need.some((r) => roles.includes(r))) return { ok: false, statusCode: 403, body: { error: o.denied || 'You do not have access to this.' } };\n  return { ok: true, claims: c, me: String(c.e_user_id || '').trim().toUpperCase(), roles, body: sessionBody(item), query: (item && item.query) || {} };\n}\n// </lib:session>\nconst s = sessionCheck($input.first().json || {}, { roles: ['admin'], denied: 'Only admins can manage users.' });\nif (!s.ok) return [{ json: s }];\nreturn [{ json: { ok: true, admin: s.me } }];\n"
+    },
+    {
+      "type": "setNodePosition",
+      "nodeName": "Check admin",
+      "position": [
+        220,
+        0
+      ]
+    }
+  ]
+}
