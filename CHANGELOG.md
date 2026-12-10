@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-10, Purchases headings use plain GL names** (on request: "FTPT lines" should say "Fertilizer parts"). `PU_NAMES` in `docs/order-placement/app.js`: FTHE Fertilizer equipment, FTPT Fertilizer parts, LPHE Propane equipment, LPPT Propane parts, TRLR Trailers, as the heading when that GL is picked and as the switch tooltip. The switch keeps the codes. Not checked in a browser. Details in `handoff/pages.md`.
+
 **2026-12-10, Purchases loads with the customer** (user: "can't we just load that at the same time as the rest of the customer?"). `openPanel()` in `docs/order-placement/app.js` now calls `puLoad(r)` directly instead of inside `preload()`'s 250 ms debounce, so the Purchases tab can appear about a quarter second sooner. Clicking down the list now starts one purchases request per customer opened (cached 5 minutes, older answers ignored). Not checked in a browser. Details in `handoff/pages.md`.
 
 **2026-12-10, ?tab=purchases opens the Purchases tab** (user: "having tab=purchases in the url doesn't actually open the purchases tab"). `kit.restore()` in `docs/order-placement/app.js` only restored emails and contacts, and the Purchases tab appears only after its own request answers. It now waits for that answer (`pu.want`, `puReady()`) and switches then; the param comes off if the customer has no orders. Not checked in a browser. Details in `handoff/pages.md`.

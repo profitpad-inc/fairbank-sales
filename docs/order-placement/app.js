@@ -11455,6 +11455,10 @@
     var PU_MAIN = ["FTHE", "FTPT", "LPHE", "LPPT", "TRLR"];
     var PU_EXTRA = ["FTTK", "OTHE", "OTPT"];
     var PU_EQUIP = { FTHE: 1, LPHE: 1, OTHE: 1, FTTK: 1, TRLR: 1 };
+    // Plain names for the section heading when one GL is picked (2026-12-10,
+    // on request: "FTPT lines" should say "Fertilizer parts"). Codes without a
+    // name here keep "<code> lines" / "Equipment"; the switch keeps the codes.
+    var PU_NAMES = { FTHE: "Fertilizer equipment", FTPT: "Fertilizer parts", LPHE: "Propane equipment", LPPT: "Propane parts", TRLR: "Trailers" };
     // want: the customer a ?tab=purchases link is waiting on (kit.restore()).
     var pu = { id: "", data: null, gl: "ALL", seq: 0, want: null };
     function puBox() { return panel.querySelector('[data-pane="purchases"]'); }
@@ -11526,7 +11530,7 @@
         keys.map(function (k) {
           var label = k === "ALL" ? "All" : k === "OTHER" ? "Other" : k;
           return '<button type="button" data-action="mail-pu-gl" data-gl="' + k + '" aria-pressed="' + (k === gl ? "true" : "false") + '"' +
-            (k !== "ALL" && !present[k] ? ' class="fpu-gl--none" title="No ' + esc(label) + ' purchases"' : "") + ">" + esc(label) + "</button>";
+            (k !== "ALL" && !present[k] ? ' class="fpu-gl--none" title="No ' + esc(PU_NAMES[k] || label) + ' purchases"' : PU_NAMES[k] ? ' title="' + esc(PU_NAMES[k]) + '"' : "") + ">" + esc(label) + "</button>";
         }).join("") + "</div></div>" +
         '<div class="fpu-tiles">' + tile("Amount", esc(money(amount))) +
         tile("Orders", orders == null ? "--" : esc(String(orders))) + tile("Lines", esc(String(lineCount))) +
@@ -11549,7 +11553,7 @@
       // Equipment by serial (equipment GL types: FTHE, LPHE, OTHE, FTTK, TRLR).
       if (gl === "ALL" || PU_EQUIP[gl]) {
         var eq = (d.equipment || []).filter(inGl);
-        html += '<h3 class="fpu-h">Equipment' + (eq.length ? " <span class=\"fop-muted\">(" + esc(String(eq.length)) + ")</span>" : "") + "</h3>";
+        html += '<h3 class="fpu-h">' + esc(PU_NAMES[gl] || "Equipment") + (eq.length ? " <span class=\"fop-muted\">(" + esc(String(eq.length)) + ")</span>" : "") + "</h3>";
         if (!eq.length) html += '<div class="fop-muted fpu-empty">No equipment purchases.</div>';
         else {
           html += '<ul class="fpu-list">' + eq.map(function (x) {
@@ -11566,7 +11570,7 @@
       // Every line for the GL, newest first (equipment GLs show only the list above).
       if (!PU_EQUIP[gl]) {
         var lines = (d.lines || []).filter(inGl);
-        html += '<h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : esc(gl === "OTHER" ? "Other" : gl) + " lines") + "</h3>";
+        html += '<h3 class="fpu-h">' + (gl === "ALL" ? "All lines" : PU_NAMES[gl] ? esc(PU_NAMES[gl]) : esc(gl === "OTHER" ? "Other" : gl) + " lines") + "</h3>";
         if (!lines.length) html += '<div class="fop-muted fpu-empty">No lines.</div>';
         else {
           html += '<ul class="fpu-list">' + lines.map(function (x) {
