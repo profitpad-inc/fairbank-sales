@@ -11394,6 +11394,12 @@
       p.set("e_customer_id", r.e_customer_id || "");
       p.set("customer_name", cuPlainName(r.name));
       p.set("current_price_class", r.price_class || "");
+      // The signed-in rep (2026-12-17, on request): the flow emails the
+      // approved / declined result to submitter_email (a hidden form field),
+      // and Your Fullname starts filled in.
+      var me = window.FB_USER || {};
+      if (me.email) p.set("submitter_email", me.email);
+      if (me.name) p.set("submitter_name", me.name);
       return PRICE_CLASS_FORM + "?" + p.toString().replace(/\+/g, "%20");
     }
 
