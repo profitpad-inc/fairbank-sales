@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-17, price class change form prefills Customer Name** (user: name not prefilled). The panel's "Price class change form" link now sends `customer_name` instead of `e_customer_name`; the n8n form only fills Customer Name from `customer_name` (checked with GETs on the live form). The form has no field for `e_customer_id`, so that value likely does not reach the workflow (unverified; the workflow is not open to MCP). Not checked in a browser. Details in `handoff/pages.md`.
+
 **2026-12-17, Not Qualified note on New customer for Eclipse customers too** (on request). The orange "Not Qualified until it has an email, phone and address." note beside Create now shows for Customer (Eclipse and HubSpot) and new ship-tos as well as Prospects. Not checked in a browser. Details in `handoff/pages.md`.
 
 **2026-12-10, # contacts column on Prospecting; counts on the panel's Contacts and Emails tabs** (on request). Prospecting has a sortable # contacts column right of City on every tab; a count opens the company's Contacts tab. The flow change (`n8n-flows/prospecting/build-flow.py`, regenerated `prospecting.json`) is published (`bwYkkgaPficKtkTb` version `5836ad57`, rollback `77715fce`), tested with manual runs. The customer panel (every page) shows the number of contacts, emails and orders beside the Contacts, Emails and Purchases tab names, hidden at 360px and narrower. Not checked in a browser. Details in `handoff/dashboards.md` and `handoff/pages.md`.

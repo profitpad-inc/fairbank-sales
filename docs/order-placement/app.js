@@ -11392,7 +11392,7 @@
       var p = new URLSearchParams();
       p.set("hs_customer_id", r.hs_id || "");
       p.set("e_customer_id", r.e_customer_id || "");
-      p.set("e_customer_name", cuPlainName(r.name));
+      p.set("customer_name", cuPlainName(r.name));
       p.set("current_price_class", r.price_class || "");
       return PRICE_CLASS_FORM + "?" + p.toString().replace(/\+/g, "%20");
     }
