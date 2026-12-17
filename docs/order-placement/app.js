@@ -8820,7 +8820,9 @@
     function createBlocked() { return st.checking || st.creating || !st.options || stillNeeded().length > 0; }
     var flagOn = null;
     function flagWanted() {
-      return !stillNeeded().length && prospect() && !(cleanEmails().length && cleanPhones().length && fullAddress());
+      // Prospects and, since 2026-12-17 (on request), customers created in
+      // Eclipse too.
+      return !stillNeeded().length && !!f.kind && !(cleanEmails().length && cleanPhones().length && fullAddress());
     }
     // "Still needed" only adds items on blur or a choice, like the bubble
     // (2026-12-09, on request); an item the rep fixes drops off as they type.
@@ -8829,7 +8831,7 @@
       var live = stillNeeded();
       if (needShown === null) needShown = live;
       var need = needShown = needShown.filter(function (x) { return live.indexOf(x) !== -1; });
-      // Prospects (2026-12-09, on request): in orange next to Create until
+      // Prospects and customers (2026-12-09 / 2026-12-17, on request): in orange next to Create until
       // it has what Qualified needs (an email, a phone and a full address).
       // Only once nothing required is missing (2026-12-09, on request: "don't
       // show the orange until name and industry are filled").

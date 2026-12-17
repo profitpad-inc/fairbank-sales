@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-17, Not Qualified note on New customer for Eclipse customers too** (on request). The orange "Not Qualified until it has an email, phone and address." note beside Create now shows for Customer (Eclipse and HubSpot) and new ship-tos as well as Prospects. Not checked in a browser. Details in `handoff/pages.md`.
+
 **2026-12-10, # contacts column on Prospecting; counts on the panel's Contacts and Emails tabs** (on request). Prospecting has a sortable # contacts column right of City on every tab; a count opens the company's Contacts tab. The flow change (`n8n-flows/prospecting/build-flow.py`, regenerated `prospecting.json`) is published (`bwYkkgaPficKtkTb` version `5836ad57`, rollback `77715fce`), tested with manual runs. The customer panel (every page) shows the number of contacts, emails and orders beside the Contacts, Emails and Purchases tab names, hidden at 360px and narrower. Not checked in a browser. Details in `handoff/dashboards.md` and `handoff/pages.md`.
 
 **2026-12-10, Project Harvest # contacts filter moved into the table header** (on request: "like how city works"). The Any / 0 / 1+ buttons are now in the `# contacts` header tooltip, as City's state buttons are; the dropdown beside the owner picker is gone. Phone cards have no way to reach it now. Not checked in a browser. Details in `handoff/dashboards.md`.
