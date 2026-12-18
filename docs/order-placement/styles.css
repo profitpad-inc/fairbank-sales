@@ -3267,6 +3267,11 @@ body.fop-frame-modal .fdl-drawer__x::after {
    space under it before the next group (2026-12-09, on request): a full
    38px row with the content at the top, 4px down like the 30px rows. */
 .fcu-grid tbody tr.fpr-ship:not(.fpr-join) td { height: 38px; vertical-align: top; padding-top: 4px; }
+/* A bill-to with ship-tos under it (2026-12-18, on request: "the same gap
+   between the billto and first shipto as between the shiptos"): its full
+   38px row keeps the regular space above, with the content 4px off the
+   bottom, so the gap to the first ship-to matches the gap between ship-tos. */
+.fcu-grid tbody tr.fpr-join:not(.fpr-ship) td { vertical-align: bottom; padding-bottom: 4px; }
 .fcu-cards li.fpr-ship { border-top: 0; }
 .fcu-cards li.fpr-ship .fcu-card { padding-top: 4px; }
 .fcu-cards li.fpr-join .fcu-card { padding-bottom: 6px; }
