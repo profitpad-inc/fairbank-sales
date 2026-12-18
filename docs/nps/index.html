@@ -8,21 +8,27 @@
   <title>Fairbank | NPS Surveys</title>
   <link rel="icon" href="../favicon.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&display=swap">
-  <!-- Order placement's stylesheet for the theme tokens (light / dark), type
-       and alerts; this page's own rules come after. -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=Lexend+Deca:wght@400;500;600&display=swap">
+  <!-- Order placement's stylesheet: theme, sidebar, and the fcu / frp / fex
+       classes the other report pages use; this page's own rules come after. -->
   <link rel="stylesheet" href="../order-placement/styles.css">
   <link rel="stylesheet" href="styles.css">
+  <!-- The shared sidebar (FbRail), the same as every other page. -->
+  <script src="../order-placement/rail.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
+  <!-- The sidebar from the first paint (FbRail.mount(), rail.js). Its NPS
+       Surveys item shows only on this page. -->
+  <script>window.FbRail && FbRail.mount({ current: "nps", base: "../order-placement/" });</script>
   <!--
-    NPS Surveys (2026-12-17, on request): new contacts in the two AskNicely
-    survey segments per week against surveys sent, and recent contacts not
-    surveyed. Not linked from the sidebar or anywhere else: URL only (user,
-    2026-12-17). Data: GET e-order-placement/nps-report (exec and admin roles).
+    NPS Surveys (2026-12-17, on request): contacts added to the two AskNicely
+    survey lists and the surveys AskNicely sent (since 2026-12-18, from the
+    daily asknicely sends sync), per week and for the last 30 days. Not
+    linked from anywhere: URL only (user, 2026-12-17). Data: GET
+    e-order-placement/nps-report (exec and admin roles).
   -->
-  <main id="app" class="fop-app fnps">
+  <main id="app" class="fop-app">
     <noscript>
       <div class="fop-alert fop-alert--error">
         This page requires JavaScript. Enable JavaScript and reload the page.

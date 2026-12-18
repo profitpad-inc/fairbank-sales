@@ -12,7 +12,7 @@
    FbRail.build({ user, current, base }):
      user         window.FB_USER (auth.js)
      current      the page: "order-placement", "new-customer", "customers",
-                  "users", "outlook" or "product-lookup"; marks its item
+                  "users", "outlook", "product-lookup" or "nps"; marks its item
                   (aria-current)
      base         the path from this page to order-placement/ ("" there,
                   "../" one folder down, "../order-placement/" from
@@ -96,6 +96,8 @@
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
     route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+    // NPS Surveys (2026-12-18), Lucide "smile".
+    smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
     circlePlay: '<circle cx="12" cy="12" r="10"/><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/>',
   };
 
@@ -253,6 +255,7 @@
     var blitz = link(base + "../sales-blitz/");
     var outlook = link(base + "../outlook-sync/");
     var productLookup = link(base + "../product-lookup/");
+    var nps = link(base + "../nps/");
     var opPage = current === "order-placement" || current === "new-customer";
     var admin = isAdmin(user);
 
@@ -312,6 +315,11 @@
       // contactsOn() (see there).
       (contactsOn(user) && current === "contacts" ? item("a", "users", "Contacts", 'href="' + esc(contacts) + '"' + currentAttr(true)) : "") +
       (admin && current === "outlook" ? item("a", "mail", "Outlook Sync", 'href="' + esc(outlook) + '"' + currentAttr(true)) : "") +
+      // NPS Surveys (2026-12-18, on request: "I want it to be in the sidebar,
+      // but only if you're actually on that page"): only on its own page, for
+      // execs and admins (the endpoint enforces the same). Nothing else links
+      // to it; the page is reached by URL.
+      ((isExec(user) || admin) && current === "nps" ? item("a", "smile", "NPS Surveys", 'href="' + esc(nps) + '"' + currentAttr(true)) : "") +
       '<div class="fop-rail__links" data-cell="hdr-links"></div>' +
       "</div>" +
       '<div class="fop-rail__bottom">' +

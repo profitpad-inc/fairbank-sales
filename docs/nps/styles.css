@@ -1,50 +1,22 @@
-/* NPS Surveys page (2026-12-17). Theme tokens, fonts and alerts come from
-   ../order-placement/styles.css; these rules are this page's only. */
+/* NPS Surveys page (2026-12-17; restyled 2026-12-18 like the other report
+   pages). Theme, sidebar, header, toolbar, tiles, cards and the table come
+   from ../order-placement/styles.css (fcu-, frp-, fex- classes); these rules
+   are this page's only: the weekly chart and the list heading. */
 
-.fnps { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-
-.fnps-head h1 {
-  margin: 0;
-  font-family: 'Barlow Condensed', sans-serif;
-  font-size: 34px; font-weight: 700; letter-spacing: .02em;
-  color: var(--white);
-}
-.fnps-sub { margin: 2px 0 0; color: var(--muted); }
-
-/* The stall line: plain when a survey went out in the last 2 days, a warning
-   box when the last one is 3 or more days old. */
-.fnps-status { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-bg); }
-.fnps-status.is-stalled { border-color: var(--warning); color: var(--warn-text); background: rgba(240, 196, 106, .12); }
-html[data-theme="light"] .fnps-status.is-stalled { color: var(--warning); background: #fff8eb; }
-.fnps-status strong { color: inherit; }
-.fnps-sum { margin: 0; line-height: 1.5; }
-.fnps-sum strong { color: var(--white); }
-
-.fnps-card { min-width: 0; padding: 16px 18px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card-bg); }
-.fnps-card h2 {
-  margin: 0 0 8px;
-  font-family: 'Barlow Condensed', sans-serif;
-  font-size: 22px; font-weight: 700; color: var(--white);
-}
-.fnps-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
-.fnps-card h2 + .fnps-note { margin: 0 0 10px; }
-.fnps-foot { margin: 0; font-size: 12px; color: var(--muted); }
 .fnps-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 
-/* Chart: two bars per week, new contacts (steel) and surveys sent (gold). */
-.fnps-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
-.fnps-legend li { display: flex; align-items: center; gap: 6px; }
-.fnps-sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.fnps-sw--in, .fnps-bar--in { background: var(--muted); }
-.fnps-sw--sent, .fnps-bar--sent { background: var(--gold); }
-
+/* Weekly chart: two bars per week, added to the lists (navy) and surveys
+   sent (gold), the Executive Dash colours. */
 .fnps-chart { padding: 18px 0 26px 36px; }
-.fnps-plot { position: relative; height: 240px; }
+.fnps-plot { position: relative; height: 220px; }
 .fnps-grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
 .fnps-ytick { position: absolute; left: -36px; width: 30px; transform: translateY(50%); text-align: right; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fnps-cols { position: absolute; inset: 0; display: flex; gap: 2px; }
 .fnps-col { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
-.fnps-bar { position: relative; width: 40%; max-width: 26px; min-height: 0; border-radius: 3px 3px 0 0; }
+.fnps-bar { position: relative; width: 36%; max-width: 24px; border-radius: 3px 3px 0 0; }
+.fnps-bar--added { background: #003057; }
+.fnps-bar--sent { background: #FFC803; }
+html:not([data-theme="light"]) .fnps-bar--added { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); }
 .fnps-bar b {
   position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
   padding-bottom: 2px; font-size: 11px; font-weight: 600; color: var(--text);
@@ -52,32 +24,25 @@ html[data-theme="light"] .fnps-status.is-stalled { color: var(--warning); backgr
 }
 .fnps-x { position: absolute; top: 100%; left: 0; right: 0; padding-top: 6px; text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; }
 
-/* List of contacts not surveyed. */
-.fnps-table { overflow-x: auto; }
-.fnps-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.fnps-table th { padding: 6px 8px; text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
-.fnps-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); color: var(--text); white-space: nowrap; }
-.fnps-table td a { color: var(--gold-lt); text-decoration: none; }
-.fnps-table td a:hover { text-decoration: underline; }
-.fnps-table tbody tr:hover { background: var(--row-hover); }
-.fnps-none td { color: var(--muted); white-space: normal; }
+/* The list: a heading over the shared table frame. The header row is
+   sticky inside .fcu-frame (.fcu-grid th). Rows are not clickable here;
+   the name links to HubSpot. */
+.fnps-list h2 { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 8px; font-size: 15px; font-weight: 600; color: var(--white); }
+.fnps-list .fcu-frame { max-height: calc(100vh - 120px); }
+.fnps-list .fcu-grid tbody tr { cursor: default; }
+.fnps-list a.fcu-name { text-decoration: none; }
+.fnps-list .fex-desc { margin: 0 0 8px; }
+.fnps-num { text-align: right; font-variant-numeric: tabular-nums; }
+/* A send that matches no HubSpot contact by email or phone. */
+.fnps-unmatched { color: var(--warning); font-weight: 600; }
 
 /* Phones: no value labels on the bars (they collide), every other week
-   label, and the list as cards. */
+   label. The table scrolls sideways in its frame, the name column pinned. */
 @media (max-width: 640px) {
-  .fnps-head h1 { font-size: 28px; }
-  .fnps-card { padding: 14px 12px 12px; }
   .fnps-chart { padding-left: 30px; }
   .fnps-ytick { left: -30px; width: 26px; }
-  .fnps-plot { height: 200px; }
+  .fnps-plot { height: 180px; }
   .fnps-bar b { display: none; }
   .fnps-x.is-odd { visibility: hidden; }
   .fnps-x { font-size: 10px; }
-  .fnps-table { overflow: visible; }
-  .fnps-table thead { display: none; }
-  .fnps-table table, .fnps-table tbody, .fnps-table tr, .fnps-table td { display: block; width: 100%; }
-  .fnps-table tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
-  .fnps-table td { display: flex; gap: 10px; padding: 2px 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
-  .fnps-table td::before { content: attr(data-label); flex: 0 0 76px; color: var(--muted); font-size: 12px; }
-  .fnps-none td::before { content: none; }
 }
