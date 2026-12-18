@@ -173,7 +173,7 @@ WITH f AS (SELECT ((now() AT TIME ZONE 'America/New_York')::date - date_trunc('y
 SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(nullif(c.state_2char, ''), c.state) AS state,
   c.owner_id, c.billto_shipto_flag, c.ph_type, c.ph_notes, c.ph_notes_parts, c.ph_notes_equipment,
   c.scale_total, c.scale_parts, c.scale_equipment, c.open_to_team_selling, c.hs_created_at,
-  (coalesce(c.ph_exclude, false) OR ';' || coalesce(c.ph_type, '') || ';' LIKE '%;Exclude from PH;%') AS ph_excluded,
+  (';' || coalesce(c.ph_type, '') || ';' LIKE '%;Exclude from PH;%') AS ph_excluded,
   coalesce(r.ty_ytd, 0) AS ty_ytd, coalesce(r.ty_ytd_parts, 0) AS ty_ytd_parts, coalesce(r.ty_ytd_equipment, 0) AS ty_ytd_equipment,
   coalesce(r.ly_ytd, 0) AS ly_ytd, coalesce(r.ly_ytd_parts, 0) AS ly_ytd_parts, coalesce(r.ly_ytd_equipment, 0) AS ly_ytd_equipment,
   coalesce(r.ly_full, 0) AS ly_full, coalesce(r.ly_full_parts, 0) AS ly_full_parts, coalesce(r.ly_full_equipment, 0) AS ly_full_equipment,
@@ -208,7 +208,7 @@ WITH f AS (SELECT ((now() AT TIME ZONE 'America/New_York')::date - date_trunc('y
 SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(nullif(c.state_2char, ''), c.state) AS state,
   c.owner_id, c.billto_shipto_flag, c.ph_type, c.ph_notes, c.ph_notes_parts, c.ph_notes_equipment,
   c.scale_total, c.scale_parts, c.scale_equipment, c.open_to_team_selling, c.hs_created_at,
-  (coalesce(c.ph_exclude, false) OR ';' || coalesce(c.ph_type, '') || ';' LIKE '%;Exclude from PH;%') AS ph_excluded,
+  (';' || coalesce(c.ph_type, '') || ';' LIKE '%;Exclude from PH;%') AS ph_excluded,
   coalesce(r.ty_ytd, 0) AS ty_ytd, coalesce(r.ty_ytd_parts, 0) AS ty_ytd_parts, coalesce(r.ty_ytd_equipment, 0) AS ty_ytd_equipment,
   coalesce(r.ly_ytd, 0) AS ly_ytd, coalesce(r.ly_ytd_parts, 0) AS ly_ytd_parts, coalesce(r.ly_ytd_equipment, 0) AS ly_ytd_equipment,
   coalesce(r.ly_full, 0) AS ly_full, coalesce(r.ly_full_parts, 0) AS ly_full_parts, coalesce(r.ly_full_equipment, 0) AS ly_full_equipment,
@@ -238,7 +238,7 @@ DROP VIEW IF EXISTS v_ph_new_customers;
 CREATE VIEW v_ph_new_customers AS
 SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(nullif(c.state_2char, ''), c.state) AS state,
   c.owner_id, c.billto_shipto_flag, c.ph_type, c.ph_notes, c.hs_created_at, c.open_to_team_selling,
-  (coalesce(c.ph_exclude, false) OR ';' || coalesce(c.ph_type, '') || ';' LIKE '%;Exclude from PH;%') AS ph_excluded,
+  (';' || coalesce(c.ph_type, '') || ';' LIKE '%;Exclude from PH;%') AS ph_excluded,
   coalesce(rb.ty_ytd, 0) + coalesce(rs.ty_ytd, 0) AS ty_ytd
 FROM hs_customers c
 LEFT JOIN ph_revenue rb ON rb.key_type = 'bill_to' AND rb.e_customer_id = c.e_customer_id
