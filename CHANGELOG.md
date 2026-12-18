@@ -16,7 +16,7 @@ Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-
 
 **2026-12-18, Project Harvest ignores the project_harvest checkbox** (on request). Harvest now hides a company only when its PH type includes "Exclude from PH" (`ph-views.sql`, three views). All Customers no longer hides "Exclude from PH" companies at all (`reports.json` `Build`); the other tabs still do. Both live the same day (reports flow published, warehouse views replaced and refreshed). See `handoff/dashboards.md`, "Project Harvest, 2026-12-18 changes".
 
-**2026-12-18, printer picker order** (on request). Every branch's printer list now reads default first, then printers named with the branch number, then pinned ones (Blaine's printer at Stockton), then the rest by id. See `handoff/order-placement.md`.
+**2026-12-18, printer picker order** (on request). Every branch's printer list now reads default first, then printers named with the branch number, then the rest by id. Stockton's printer 95 is now labelled "14-Blaine's printer (95)". See `handoff/order-placement.md`.
 
 **2026-12-18, product searches no longer show the order count** (on request). Results still sort by times ordered; the "N orders" label is gone from Product lookup and the order page. See `handoff/pages.md` and `handoff/order-placement.md`.
 

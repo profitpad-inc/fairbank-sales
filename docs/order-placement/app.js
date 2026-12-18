@@ -457,8 +457,7 @@
   // Printers by ship branch id: [printerId, printerName, show], from the
   // user's 2026-10-28 table. show: omitted = "yes"; "default" = picked when
   // the printer box opens; "hidden" = "no", listed only with
-  // ?showAllPrinters=true; "pinned" = listed right after the branch's own
-  // printers. The picker sorts the list, see branchPrinters().
+  // ?showAllPrinters=true. The picker sorts the list, see branchPrinters().
   var PRINTERS = {
     "1": [[17, "01-CanonOFC-LP1", "hidden"], [23, "01-CFO-LP8", "hidden"], [29, "01-Sales1-LP15"], [33, "01-Purchasing-LP44", "hidden"], [38, "01-ReceivingLaser-LP46", "hidden"], [48, "01-WHSEOffice1-LP45", "hidden"], [55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16", "default"], [86, "01-Starship", "hidden"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "2": [[55, "09-Laser1-LP36"], [57, "02-GI Laser-LP6"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping", "default"], [78, "05-Shipping"], [79, "03-Shipping"], [84, "02-Office-HP", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
@@ -470,7 +469,7 @@
     "8": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [89, "08-Shipping"], [90, "08-Counter", "default"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "9": [[55, "09-Laser1-LP36", "default"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "12": [[55, "09-Laser1-LP36"], [58, "12-Reports1-Lp34", "hidden"], [59, "06-Shipping"], [65, "12-Shipping", "default"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
-    "14": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [61, "14-Counter"], [65, "12-Shipping"], [67, "14-Shipping", "default"], [68, "14-BudOffice", "hidden"], [69, "14-Accounting2", "hidden"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [82, "14-EdOffice", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [95, "Blaine's printer", "pinned"], [97, "17-Shipping"]],
+    "14": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [61, "14-Counter"], [65, "12-Shipping"], [67, "14-Shipping", "default"], [68, "14-BudOffice", "hidden"], [69, "14-Accounting2", "hidden"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [82, "14-EdOffice", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [95, "14-Blaine's printer (95)"], [97, "17-Shipping"]],
     "15": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [71, "15-ManagerOffice", "hidden"], [72, "15-Shipping", "default"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [83, "Fresno Counter"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "16": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [62, "16-Warehouse"], [63, "16-Marlon", "hidden"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [76, "16-Counter", "default"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "17": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [62, "16-Warehouse"], [65, "12-Shipping"], [66, "17-Counter"], [67, "14-Shipping"], [72, "15-Shipping"], [73, "17-IP50-HPColorLaserJetProMFPM479", "hidden"], [74, "17-IP42-HPPageWidePro", "hidden"], [75, "17-IP114", "hidden"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping", "default"]],
@@ -6054,15 +6053,14 @@
     // "hidden" ones only with ?showAllPrinters=true.
     // Picker order (2026-12-18, on request): the branch's default first, then
     // the printers whose name starts with the branch number ("14-Counter" at
-    // branch 14), then "pinned" ones (Blaine's printer at Stockton), then the
-    // rest; each group by ascending printer id.
+    // branch 14, so also "14-Blaine's printer (95)"), then the rest; each
+    // group by ascending printer id.
     function branchPrinters() {
       var br = branchIdOf(state.header.shipBranch);
       var rank = function (p) {
         if (p[2] === "default") return 0;
         var m = /^(\d+)\s*-/.exec(p[1]);
-        if (m && Number(m[1]) === Number(br)) return 1;
-        return p[2] === "pinned" ? 2 : 3;
+        return m && Number(m[1]) === Number(br) ? 1 : 2;
       };
       return (PRINTERS[br] || []).filter(function (p) {
         return urlAllPrinters || p[2] !== "hidden";
