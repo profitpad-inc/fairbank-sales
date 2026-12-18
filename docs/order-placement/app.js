@@ -17398,10 +17398,11 @@
 
     // Dashboard and Users tabs (2026-12-08, on request: "in the users pane,
     // similar to the outlook sync, i'd like to add a dashboard tab, and then
-    // the users tab (which has what's already there)"). ?tab=users keeps the
-    // Users tab; ?hs_user_id= (an open user) implies it. Each tab loads its
+    // the users tab (which has what's already there)"). Opens on the Users tab
+    // (2026-12-18, on request; was Dashboard). ?tab=dashboard opens Dashboard,
+    // unless ?hs_user_id= (an open user) asks for Users. Each tab loads its
     // data the first time it is shown.
-    st.tab = params.get("tab") === "users" || params.get("hs_user_id") ? "users" : "dashboard";
+    st.tab = params.get("tab") === "dashboard" && !params.get("hs_user_id") ? "dashboard" : "users";
 
     root.innerHTML =
       '<div class="fcu" data-tab="' + st.tab + '">' +
@@ -17927,7 +17928,7 @@
     function showTab(tab) {
       st.tab = tab;
       shell.setAttribute("data-tab", tab);
-      setUrlParam("tab", tab === "users" ? "users" : null);
+      setUrlParam("tab", tab === "dashboard" ? "dashboard" : null);
       root.querySelectorAll("[data-utab]").forEach(function (b) {
         var on = b.getAttribute("data-utab") === tab;
         b.classList.toggle("fop-tab--active", on);
