@@ -165,4 +165,3 @@ html .pl-panel-host { font-size: 14px; color: var(--text); }
 }
 
 /* Times ordered, on the right of each product search result (2026-12-18). */
-.pl-ac__n { float: right; margin-left: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }

@@ -217,10 +217,8 @@
 
     function acItemHtml(kind, it) {
       if (kind === "customer") return '<span class="fop-badge">' + esc(it.e_customer_id) + "</span> " + esc(it.name || "-");
-      var n = orderCount(it.e_product_id);
-      var count = n ? '<span class="pl-ac__n" title="Times ordered (as of ' + esc(orderCounts.asOf) + ')">' +
-        n.toLocaleString("en-US") + (n === 1 ? " order" : " orders") + "</span>" : "";
-      return count + '<span class="fop-badge">' + esc(it.e_product_id) + "</span> " + esc(oneLine(it.name) || "-");
+      // Sorted by times ordered, but the count itself is not shown (2026-12-18, on request).
+      return '<span class="fop-badge">' + esc(it.e_product_id) + "</span> " + esc(oneLine(it.name) || "-");
     }
 
     // ── Order counts (product-order-counts.json, loaded once) ──

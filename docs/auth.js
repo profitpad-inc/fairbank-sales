@@ -101,6 +101,13 @@
 
   var KEY_SESSION = 'fb_session';
   var KEY_NONCE = 'fb_nonce';
+  // Sign-out diagnostics (2026-12-18, on request: reps are signed out each
+  // morning). KEY_DEVICE is a random id kept in this browser's storage, so
+  // the login log shows whether two renewals shared storage. KEY_LAST_END
+  // records why the last session here ended; the next renewal sends both,
+  // plus whether this is the installed app or a browser tab.
+  var KEY_DEVICE = 'fb_device';
+  var KEY_LAST_END = 'fb_last_end';
 
   function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
@@ -108,6 +115,32 @@
   function ssGet(k) { try { return window.sessionStorage.getItem(k); } catch (e) { return null; } }
   function ssSet(k, v) { try { window.sessionStorage.setItem(k, v); } catch (e) { /* private mode */ } }
   function ssDel(k) { try { window.sessionStorage.removeItem(k); } catch (e) { /* private mode */ } }
+
+  function deviceId() {
+    var d = lsGet(KEY_DEVICE);
+    if (!d) {
+      d = Math.random().toString(36).slice(2, 10);
+      lsSet(KEY_DEVICE, d);
+    }
+    return lsGet(KEY_DEVICE) ? d : 'nostore';
+  }
+
+  function appContext() {
+    if (window.navigator.standalone === true) return 'app';
+    try { if (window.matchMedia('(display-mode: standalone)').matches) return 'app'; } catch (e) { /* old browser */ }
+    return 'browser';
+  }
+
+  // why: a short code. other: 1 when storage held a different token than
+  // this tab's (an old tab ending the session for every tab).
+  function noteEnd(why, mine) {
+    var stored = lsGet(KEY_SESSION);
+    lsSet(KEY_LAST_END, JSON.stringify({
+      w: why,
+      t: Math.floor(Date.now() / 1000),
+      o: stored && mine && stored !== mine ? 1 : 0,
+    }));
+  }
 
   // Old password-gate keys.
   lsDel('fb_auth');
@@ -139,6 +172,14 @@
       if (!(Number(c.exp) * 1000 > Date.now() + 30000)) return null;
       return c;
     } catch (e) { return null; }
+  }
+
+  // True when the stored token is only refused for its age.
+  function storedExpired(t) {
+    try {
+      var c = JSON.parse(b64urlDecode(String(t).split('.')[1]));
+      return !(Number(c.exp) * 1000 > Date.now() + 30000);
+    } catch (e) { return false; }
   }
 
   // Roles from the session token (2026-12-07): ['admin', 'exec', 'act_as']
@@ -195,6 +236,7 @@
 
   var token = lsGet(KEY_SESSION);
   var claims = token ? claimsOf(token) : null;
+  if (token && !claims) noteEnd(storedExpired(token) ? 'expired_at_open' : 'bad_at_open', token);
   if (!claims) { lsDel(KEY_SESSION); token = null; }
 
   // ?e_user_id=XXX on an admin login: the rep to act as (upper case), or
@@ -234,6 +276,7 @@
   window.FB_USER = user;
   window.FB_USER_READY = Promise.resolve();
   window.fbSignOut = function () {
+    noteEnd('signout', token);
     lsDel(KEY_SESSION);
     window.location.reload();
   };
@@ -251,7 +294,7 @@
     var url = typeof input === 'string' ? input : (input && input.url) || String(input);
     if (!isProtected(url)) return nativeFetch(input, init);
     if (!token || !claimsOf(token)) {
-      endSession('Your session ended. Sign in again.');
+      endSession('Your session ended. Sign in again.', 'stale_call');
       return Promise.reject(new Error('Signed out. Sign in again.'));
     }
     init = Object.assign({}, init);
@@ -260,13 +303,15 @@
     init.headers = headers;
     return nativeFetch(input, init).then(function (res) {
       // n8n refuses a bad or expired token before the flow runs.
-      if (res.status === 401 || res.status === 403) endSession('Your session ended. Sign in again.');
+      if (res.status === 401 || res.status === 403) endSession('Your session ended. Sign in again.', 'call_' + res.status);
       return res;
     });
   };
 
   // Lock the page again (no reload, so the message shows).
-  function endSession(message) {
+  function endSession(message, why) {
+    // Another tab already recorded why (keep its reason).
+    if (token && why !== 'other_tab') noteEnd(why || 'other', token);
     lsDel(KEY_SESSION);
     token = null;
     window.FB_USER = null;
@@ -280,7 +325,7 @@
   function scheduleExpiry() {
     window.clearTimeout(expiryTimer);
     var left = Number(claims.exp) * 1000 - Date.now() - 30000;
-    expiryTimer = window.setTimeout(function () { endSession('Your session ended. Sign in again.'); },
+    expiryTimer = window.setTimeout(function () { endSession('Your session ended. Sign in again.', 'timer'); },
       Math.min(Math.max(left, 0), 2147483647));
   }
 
@@ -304,14 +349,21 @@
   function refreshSession() {
     var noRoles = !Array.isArray(claims.roles);
     if (!noRoles && Date.now() / 1000 - Number(claims.iat || 0) < REFRESH_AFTER_S) return;
-    nativeFetch(REFRESH_URL, { headers: { Authorization: 'Bearer ' + token } })
+    var lastEnd = lsGet(KEY_LAST_END) || '';
+    var url = REFRESH_URL + '?ctx=' + appContext() + '&dev=' + encodeURIComponent(deviceId()) +
+      (lastEnd ? '&end=' + encodeURIComponent(lastEnd) : '');
+    nativeFetch(url, { headers: { Authorization: 'Bearer ' + token } })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
-          if (res.ok && data.token) { adopt(data.token); return; }
+          if (res.ok && data.token) {
+            if (lastEnd && lsGet(KEY_LAST_END) === lastEnd) lsDel(KEY_LAST_END);
+            adopt(data.token);
+            return;
+          }
           // 401 / 403: the session or the HubSpot user is no longer valid.
           // Anything else (n8n or HubSpot down) keeps the current session.
           if (res.status === 401 || res.status === 403) {
-            endSession(data.error || 'Your session ended. Sign in again.');
+            endSession(data.error || 'Your session ended. Sign in again.', 'refresh_' + res.status);
           }
         });
       })
@@ -354,7 +406,7 @@
     window.addEventListener('storage', function (e) {
       if (e.key !== KEY_SESSION || !token) return;
       if (e.newValue) adopt(e.newValue);
-      else endSession('You signed out in another tab.');
+      else endSession('You signed out in another tab.', 'other_tab');
     });
     document.addEventListener('DOMContentLoaded', addUserChip);
     return;

@@ -118,12 +118,6 @@
       return (String(b.e_product_id) === id) - (String(a.e_product_id) === id) || orderCount(b.e_product_id) - orderCount(a.e_product_id);
     });
   }
-  // The small muted "N orders" on the right of a product result, or "".
-  function orderCountHtml(id) {
-    var n = orderCount(id);
-    return n ? '<span class="fop-ac__n" title="Times ordered (as of ' + esc(orderCounts.asOf) + ')">' +
-      n.toLocaleString("en-US") + (n === 1 ? " order" : " orders") + "</span>" : "";
-  }
   var HS_COMPANY = "https://app.hubspot.com/contacts/43793456/record/0-2/";
   // Customer panel's Open in Google Maps (2026-12-02): + the address.
   var GMAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
@@ -463,7 +457,8 @@
   // Printers by ship branch id: [printerId, printerName, show], from the
   // user's 2026-10-28 table. show: omitted = "yes"; "default" = picked when
   // the printer box opens; "hidden" = "no", listed only with
-  // ?showAllPrinters=true.
+  // ?showAllPrinters=true; "pinned" = listed right after the branch's own
+  // printers. The picker sorts the list, see branchPrinters().
   var PRINTERS = {
     "1": [[17, "01-CanonOFC-LP1", "hidden"], [23, "01-CFO-LP8", "hidden"], [29, "01-Sales1-LP15"], [33, "01-Purchasing-LP44", "hidden"], [38, "01-ReceivingLaser-LP46", "hidden"], [48, "01-WHSEOffice1-LP45", "hidden"], [55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16", "default"], [86, "01-Starship", "hidden"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "2": [[55, "09-Laser1-LP36"], [57, "02-GI Laser-LP6"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping", "default"], [78, "05-Shipping"], [79, "03-Shipping"], [84, "02-Office-HP", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
@@ -475,8 +470,7 @@
     "8": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [89, "08-Shipping"], [90, "08-Counter", "default"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "9": [[55, "09-Laser1-LP36", "default"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "12": [[55, "09-Laser1-LP36"], [58, "12-Reports1-Lp34", "hidden"], [59, "06-Shipping"], [65, "12-Shipping", "default"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
-    // Stockton: 14-Shipping (default) first, then Blaine's printer (2026-12-18, on request).
-    "14": [[67, "14-Shipping", "default"], [95, "Blaine's printer"], [55, "09-Laser1-LP36"], [59, "06-Shipping"], [61, "14-Counter"], [65, "12-Shipping"], [68, "14-BudOffice", "hidden"], [69, "14-Accounting2", "hidden"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [82, "14-EdOffice", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
+    "14": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [61, "14-Counter"], [65, "12-Shipping"], [67, "14-Shipping", "default"], [68, "14-BudOffice", "hidden"], [69, "14-Accounting2", "hidden"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [82, "14-EdOffice", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [95, "Blaine's printer", "pinned"], [97, "17-Shipping"]],
     "15": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [71, "15-ManagerOffice", "hidden"], [72, "15-Shipping", "default"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [83, "Fresno Counter"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "16": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [62, "16-Warehouse"], [63, "16-Marlon", "hidden"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [76, "16-Counter", "default"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "17": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [62, "16-Warehouse"], [65, "12-Shipping"], [66, "17-Counter"], [67, "14-Shipping"], [72, "15-Shipping"], [73, "17-IP50-HPColorLaserJetProMFPM479", "hidden"], [74, "17-IP42-HPPageWidePro", "hidden"], [75, "17-IP114", "hidden"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping", "default"]],
@@ -4838,9 +4832,31 @@
     // picker, Esc do the same (navBack()).
     function embeddedNow() { return document.documentElement.classList.contains("fop-embed"); }
 
+    // Opened from Product lookup (2026-12-18, on request: "when going from
+    // product lookup to an order, you want to go back to where you were, not
+    // back to the customer"): an order reached from a lookup row goes back
+    // to that lookup URL (it holds the product, tab and status filters), not
+    // to the customer's orders. Read once from document.referrer at load
+    // (same origin, product-lookup/ path); framed pages never use it.
+    // Other orders opened afterwards keep the usual Orders back link.
+    var lookupReturn = (function () {
+      if (embeddedNow() || !state.orderId) return "";
+      var ref = null;
+      try { ref = document.referrer ? new URL(document.referrer) : null; } catch (e) { ref = null; }
+      if (!ref || ref.origin !== location.origin || !/\/product-lookup\/(index\.html)?$/.test(ref.pathname)) return "";
+      return ref.pathname + ref.search;
+    })();
+    // Only for that order (any of its generations), not one opened after it.
+    var lookupOrder = String(state.orderId || "").split(".")[0];
+    function fromLookup() {
+      var ex = state.existing;
+      return !!(lookupReturn && ex && String(ex.e_sorder_id || state.orderId || "").split(".")[0] === lookupOrder);
+    }
+
     function backTarget() {
       var v = state.view;
       if (v === "customer" || v === "loading") return null;
+      if (v === "order" && fromLookup()) return { label: "Product lookup", href: lookupReturn, kind: "lookup" };
       if (v === "orders" || v === "error") {
         if (embeddedNow()) {
           var c = state.customer || {};
@@ -4879,6 +4895,8 @@
       if (!t || state.placing) return;
       if (t.kind === "close") {
         try { window.parent.postMessage({ fopClose: true }, window.location.origin); } catch (err) { /* parent gone */ }
+      } else if (t.kind === "lookup") {
+        if (confirmLeave()) window.location.href = t.href;
       } else if (t.kind === "search") {
         goToCustomerSearch();
       } else if (t.kind === "shipto") {
@@ -6034,10 +6052,21 @@
 
     // Printers at the order's ship branch (location is ignored): the
     // "hidden" ones only with ?showAllPrinters=true.
+    // Picker order (2026-12-18, on request): the branch's default first, then
+    // the printers whose name starts with the branch number ("14-Counter" at
+    // branch 14), then "pinned" ones (Blaine's printer at Stockton), then the
+    // rest; each group by ascending printer id.
     function branchPrinters() {
-      return (PRINTERS[branchIdOf(state.header.shipBranch)] || []).filter(function (p) {
+      var br = branchIdOf(state.header.shipBranch);
+      var rank = function (p) {
+        if (p[2] === "default") return 0;
+        var m = /^(\d+)\s*-/.exec(p[1]);
+        if (m && Number(m[1]) === Number(br)) return 1;
+        return p[2] === "pinned" ? 2 : 3;
+      };
+      return (PRINTERS[br] || []).filter(function (p) {
         return urlAllPrinters || p[2] !== "hidden";
-      });
+      }).sort(function (a, b) { return rank(a) - rank(b) || a[0] - b[0]; });
     }
 
     // The picked printer, else the branch's default (status "default").
@@ -6711,7 +6740,7 @@
           var badge = kind === "customer" ? it.e_customer_id : it.e_product_id;
           var label = kind === "customer" ? it.name : it.description;
           return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-ac="' + i + '" role="option">' +
-            (kind === "customer" ? "" : orderCountHtml(it.e_product_id)) + '<span class="fop-badge">' + esc(badge) + "</span> " + esc(label || "-") + "</div>";
+            '<span class="fop-badge">' + esc(badge) + "</span> " + esc(label || "-") + "</div>";
         }).join("");
       }
       list.classList.add("fop-ac__list--open");
@@ -16118,16 +16147,64 @@
     });
 
     // The rows the filter box leaves, sorted by the picked column.
+    // Bill-tos with their ship-tos (2026-12-18, on request: "have project
+    // harvest combine the billtos and shiptos the same way as in
+    // prospecting>customer", "show them beside eachother"): every tab shows
+    // each bill-to with its ship-tos right under it, in ascending Eclipse id,
+    // as Prospecting's Customer tab does. The sort orders the bill-tos (on All
+    // Customers, the server's order); ship-tos follow their bill-to. A
+    // ship-to whose bill-to is not in the list (not on the tab, or not loaded
+    // yet on All Customers) is a row of its own. bill_to_id comes from the
+    // reports flow; without it (an older flow) nothing groups. rowJoin: row
+    // key -> "ship" and/or "join", as on Prospecting (fpr-ship / fpr-join).
+    var rowJoin = {};
+    function rpIsBill(r) { return String(r.billto_shipto_flag || "").split(";").indexOf("bill_to") !== -1; }
+    function rpRowKey(r) { return String(r.hs_id || r.e_customer_id || r.name); }
+    function joinClass(r) {
+      var j = rowJoin[rpRowKey(r)] || "";
+      return (j.indexOf("ship") !== -1 ? " fpr-ship" : "") + (j.indexOf("join") !== -1 ? " fpr-join" : "");
+    }
     function visibleRows() {
       var q = st.q.toLowerCase();
-      var list = !q || serverSearch() ? st.rows.slice() : st.rows.filter(function (r) {
-        return [r.name, r.e_customer_id, r.city, r.state, r.owner_name, r.ph_notes, r.ph_notes_parts, r.ph_notes_equipment].some(function (v) {
+      function hit(r) {
+        if (st.state && String(r.state || "").trim() !== st.state) return false;
+        return !q || serverSearch() || [r.name, r.e_customer_id, r.city, r.state, r.owner_name, r.ph_notes, r.ph_notes_parts, r.ph_notes_equipment].some(function (v) {
           return String(v || "").toLowerCase().indexOf(q) !== -1;
         });
-      });
-      if (st.state) list = list.filter(function (r) { return String(r.state || "").trim() === st.state; });
+      }
+      var list = st.rows.slice();
       // All Customers comes sorted from the server, page by page.
-      if (serverSearch()) return list;
+      if (!serverSearch()) sortRows(list);
+      rowJoin = {};
+      var heads = {};
+      list.forEach(function (r) { if (rpIsBill(r) && r.e_customer_id) heads[String(r.e_customer_id)] = r; });
+      var kids = {};
+      var tops = [];
+      list.forEach(function (r) {
+        var bt = String(r.bill_to_id || "");
+        if (!rpIsBill(r) && bt && heads[bt] && bt !== String(r.e_customer_id)) (kids[bt] = kids[bt] || []).push(r);
+        else tops.push(r);
+      });
+      // A group shows when its bill-to or one of its ship-tos matches the
+      // filters: a matching bill-to brings all its ship-tos, otherwise only
+      // the matching ship-tos show under it.
+      var out = [];
+      tops.forEach(function (r) {
+        var ks = rpIsBill(r) ? kids[String(r.e_customer_id)] || [] : [];
+        var own = hit(r);
+        ks = own ? ks : ks.filter(hit);
+        if (!own && !ks.length) return;
+        ks.sort(function (a, b) { return (Number(a.e_customer_id) || 0) - (Number(b.e_customer_id) || 0); });
+        out.push(r);
+        if (ks.length) rowJoin[rpRowKey(r)] = "join";
+        ks.forEach(function (k, i) {
+          out.push(k);
+          rowJoin[rpRowKey(k)] = i < ks.length - 1 ? "ship join" : "ship";
+        });
+      });
+      return out;
+    }
+    function sortRows(list) {
       var col = shownCols().filter(function (c) { return c.key === st.sort; })[0] || { kind: "text" };
       var dir = st.dir === "asc" ? 1 : -1;
       list.sort(function (a, b) {
@@ -16186,7 +16263,8 @@
       return cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag);
     }
     function rowHtml(cols, r, i) {
-      return '<tr data-row="' + i + '"' + (isPicked(r) ? ' class="fcu-picked"' : "") + ">" +
+      var cls = ((isPicked(r) ? "fcu-picked" : "") + joinClass(r)).trim();
+      return '<tr data-row="' + i + '"' + (cls ? ' class="' + cls + '"' : "") + ">" +
         '<td class="fcu-lead"><div class="fcu-namecell">' +
         '<span class="fcu-slot fcu-slot--id">' + cuIdPill(r.e_customer_id) + "</span>" +
         '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" +
@@ -16215,7 +16293,7 @@
       // Top and the other tabs: no # contacts; cards show at most five fields
       // (the set the user picked on 2026-12-01), so it showed only on cards
       // without an owner. All Customers has its own four (above).
-      return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name), pills: pillsHtml(r), fields: fields };
+      return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name), cls: joinClass(r).trim(), pills: pillsHtml(r), fields: fields };
     }
 
     var shown = [];

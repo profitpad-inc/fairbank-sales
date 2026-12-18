@@ -4447,7 +4447,3 @@ html[data-theme="light"] .fud {
   .fud-x span { font-size: 10px; }
 }
 
-/* Times ordered, on the right of each product search result (2026-12-18,
-   same as Product Lookup's .pl-ac__n). Small and muted; on phones the item
-   wraps (white-space: normal), so the count never pushes the list wider. */
-.fop-ac__n { float: right; margin-left: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
