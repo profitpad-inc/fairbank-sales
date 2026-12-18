@@ -345,6 +345,7 @@
       // on Orders or Customers the orders, then the pricing.
       state.inqBy = {};
       state.deals = { loading: true, waiting: true };
+      state.dealsFromUrl = !push; // opened from the URL: the cache may answer
       if (state.tab === "product") loadAllPricing(startDeals);
       else loadDeals().then(function () { loadAllPricing(); });
       render();
@@ -504,13 +505,59 @@
       if (state.product && state.deals && state.deals.waiting) loadDeals();
     }
 
+    // ── Orders cache (2026-12-18, on request: "when i go back to product
+    // lookup, it has to reload the orders and customers") ──
+    // The last product's orders answer (and the product itself, for the
+    // title) is kept in sessionStorage for 15 minutes, keyed by product and
+    // ?e_user_id=. A product opened from the URL (Back from an order, a
+    // reload, a pasted link) uses it; a product picked from the search
+    // always asks again. One product only, so storage stays small.
+    var DEALS_KEY = "pl-deals", DEALS_TTL = 15 * 60 * 1000, SCROLL_KEY = "pl-scroll";
+    function dealsCacheId(id) {
+      return id + "|" + (new URLSearchParams(window.location.search).get("e_user_id") || "");
+    }
+    function dealsCacheGet(id) {
+      try {
+        var c = JSON.parse(sessionStorage.getItem(DEALS_KEY) || "null");
+        return c && c.id === dealsCacheId(id) && Date.now() - c.at < DEALS_TTL ? c : null;
+      } catch (e) { return null; }
+    }
+    function dealsCacheSet(id, d) {
+      var p = state.product && state.product.e_product_id === id && state.product.name ? state.product : null;
+      try { sessionStorage.setItem(DEALS_KEY, JSON.stringify({ id: dealsCacheId(id), at: Date.now(), data: d, product: p })); }
+      catch (e) { try { sessionStorage.removeItem(DEALS_KEY); } catch (e2) { /* private mode */ } }
+    }
+    // Scroll position, saved as the page is left and put back once a cached
+    // answer has drawn the same URL again.
+    window.addEventListener("pagehide", function () {
+      try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ url: location.pathname + location.search, y: window.scrollY })); } catch (e) { /* private mode */ }
+    });
+    function restoreScroll() {
+      var sv = null;
+      try { sv = JSON.parse(sessionStorage.getItem(SCROLL_KEY) || "null"); sessionStorage.removeItem(SCROLL_KEY); } catch (e) { sv = null; }
+      if (sv && sv.url === location.pathname + location.search && sv.y > 0) {
+        requestAnimationFrame(function () { window.scrollTo(0, sv.y); });
+      }
+    }
+
     function loadDeals() {
       var seq = ++dealsSeq;
       var id = state.product.e_product_id;
+      if (state.dealsFromUrl) {
+        state.dealsFromUrl = false;
+        var hit = dealsCacheGet(id);
+        if (hit) {
+          state.deals = { data: hit.data };
+          render();
+          setTimeout(restoreScroll, 0); // after pickProduct()'s own render
+          return Promise.resolve();
+        }
+      }
       state.deals = { loading: true };
       return getJson({ e_product_id: id }).then(function (d) {
         if (seq !== dealsSeq) return;
         state.deals = { data: d };
+        dealsCacheSet(id, d);
         render();
       }).catch(function (err) {
         if (seq !== dealsSeq) return;
@@ -522,12 +569,16 @@
     // ?e_product_id on its own: the name comes from an id-only search
     // (leading dot).
     function openFromUrl(id) {
+      var cached = dealsCacheGet(id);
+      if (cached && cached.product) { pickProduct(cached.product, false); return; }
       var p = { e_product_id: id, name: "" };
       pickProduct(p, false);
       getJson({ q: "." + id }).then(function (d) {
         var hit = (d.products || []).filter(function (x) { return x.e_product_id === id; })[0];
         if (hit && state.product && state.product.e_product_id === id) {
           state.product = hit;
+          // The cache was written before the name came: add it now.
+          if (state.deals && state.deals.data) dealsCacheSet(id, state.deals.data);
           render();
         }
       }).catch(function () { /* the title keeps the id */ });
