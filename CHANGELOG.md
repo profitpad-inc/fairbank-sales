@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-18, Product lookup pricing cache and loading spinner** (on request). The Product tab's pricing and stock answers are now kept in the browser tab too (sessionStorage, the existing 5-minute limit), so Back from an order or a reload reuses them. The page shows a spinner from the first paint, where it used to be blank until sign-in and its scripts were ready. Not checked in a browser. See `handoff/pages.md`.
+
 **2026-12-18, Product lookup keeps its orders when you come back** (on request). The last product's orders answer is kept in the browser tab (sessionStorage, 15 minutes), so going back from an order, reloading or Back / Forward shows the Orders and Customers tabs at once, at the same scroll position. Picking a product from the search still asks fresh. Not checked in a browser. See `handoff/pages.md`.
 
 **2026-12-18, Project Harvest groups ship-tos under their bill-to** (on request). Every Harvest tab now lists each bill-to with its ship-tos right under it, the same layout as Prospecting's Customer tab. The reports flow sends each ship-to's bill-to id (`bill_to_id`); that flow change is published (checked with a manual run), and the page change is not deployed or checked in a browser. See `handoff/dashboards.md`, "Project Harvest, 2026-12-18 changes".

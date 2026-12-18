@@ -191,7 +191,23 @@
     var ac = null;          // open autocomplete: { kind: "product" | "customer", items, active }
     var dealsSeq = 0;       // ignores answers for a product no longer open
     var levelCust = {};     // level customer id → its record from the id search (name, price class)
-    var priceCache = {};    // "product|customer" → { at, data }, answers kept PRICE_TTL for this page
+    // "product|customer" → { at, data }, answers kept PRICE_TTL. Also kept in
+    // sessionStorage["pl-prices"] (2026-12-18, on request: "cache the
+    // Product tab pricing too"), so Back from an order or a reload in this
+    // tab reuses them; expired entries are dropped on each save.
+    var PRICES_KEY = "pl-prices";
+    var priceCache = (function () {
+      try {
+        var c = JSON.parse(sessionStorage.getItem(PRICES_KEY) || "null") || {};
+        Object.keys(c).forEach(function (k) { if (!c[k] || Date.now() - c[k].at >= PRICE_TTL) delete c[k]; });
+        return c;
+      } catch (e) { return {}; }
+    })();
+    function savePrices() {
+      Object.keys(priceCache).forEach(function (k) { if (Date.now() - priceCache[k].at >= PRICE_TTL) delete priceCache[k]; });
+      try { sessionStorage.setItem(PRICES_KEY, JSON.stringify(priceCache)); }
+      catch (e) { try { sessionStorage.removeItem(PRICES_KEY); } catch (e2) { /* private mode */ } }
+    }
 
     function readCost() {
       try { return localStorage.getItem(COST_KEY) === "1"; } catch (e) { return false; }
@@ -488,7 +504,7 @@
       return getJson({ e_customer_id: cid, e_product_id: state.product.e_product_id }, INQUIRY).then(function (d) {
         var one = (Array.isArray(d.products) && d.products[0]) || d;
         var err = inquiryError(one) || inquiryError(d);
-        if (!err) priceCache[key] = { at: Date.now(), data: one };
+        if (!err) { priceCache[key] = { at: Date.now(), data: one }; savePrices(); }
         if (state.inqBy !== map) return;
         map[cid] = err ? { error: err } : { data: one };
       }).catch(function (err) {

@@ -31,6 +31,9 @@
   -->
   <!-- data-base: the customer panel's links and orders frame go to order placement. -->
   <main id="app" class="fop-app" data-page="product-lookup" data-base="../order-placement/">
+    <!-- Shown until app.js draws the page (sign-in check, scripts loading),
+         so a Back from an order isn't a blank screen (2026-12-18). -->
+    <div class="fop-center"><div class="fop-spinner"></div><div>Loading…</div></div>
     <noscript>
       <div class="fop-alert fop-alert--error">
         This tool requires JavaScript. Enable JavaScript and reload the page.
