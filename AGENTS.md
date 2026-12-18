@@ -42,6 +42,7 @@ Read [HANDOFF.md](HANDOFF.md) first. It is a short index: what this project does
 - Yes: `docs/sales-outreach/*` (added 2026-10-29, on request)
 - Yes: `docs/sales-blitz/*` (added 2026-12-03, on request)
 - Yes: `docs/prospecting/*` (added 2026-12-09, on request: the new Prospecting page)
+- Yes: `docs/nps/*` (added 2026-12-17, on request: the NPS Surveys report page)
 - Yes: `docs/auth.js`, `README.md`, `HANDOFF.md`, `AGENTS.md`
 - Yes: `handoff/*`, `CHANGELOG.md` (added 2026-12-07, when HANDOFF.md was split)
 - Yes: `docs/shared/*` (added 2026-12-07, shared front-end scripts)

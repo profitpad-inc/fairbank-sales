@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="../auth.js"></script>
+  <script src="../shared/theme-boot.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fairbank | NPS Surveys</title>
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&display=swap">
+  <!-- Order placement's stylesheet for the theme tokens (light / dark), type
+       and alerts; this page's own rules come after. -->
+  <link rel="stylesheet" href="../order-placement/styles.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!--
+    NPS Surveys (2026-12-17, on request): new contacts in the two AskNicely
+    survey segments per week against surveys sent, and recent contacts not
+    surveyed. Not linked from the sidebar or anywhere else: URL only (user,
+    2026-12-17). Data: GET e-order-placement/nps-report (exec and admin roles).
+  -->
+  <main id="app" class="fop-app fnps">
+    <noscript>
+      <div class="fop-alert fop-alert--error">
+        This page requires JavaScript. Enable JavaScript and reload the page.
+      </div>
+    </noscript>
+  </main>
+</body>
+</html>

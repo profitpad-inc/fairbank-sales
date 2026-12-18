@@ -9,6 +9,10 @@ On request: "swap to a postgres table for user activities. just throw a log in t
 - **Table** (fairbank warehouse, credential `wiJjdZBJJ71KnbxL`): `activity_id BIGSERIAL PK`, `logged_at TIMESTAMPTZ DEFAULT now()`, `activity` (`order_created` | `contact_created` | `prospect_created` | `customer_created` | `quote_sent` | `confirmation_sent`), `e_user_id` (the rep it counts for: the order's writer, or the rep the page acts as), `login_e_user_id`, `login_email` (who was signed in), `ref_id` (e_sorder_id, HubSpot contact or company id, or e_customer_id), `e_customer_id`, `hs_object_id`, `detail JSONB`. Indexes on `(logged_at DESC)`, `(activity, logged_at DESC)`, `(e_user_id, logged_at DESC)`. Created by new node `fairbank_sales_activity table` on the `Run setup` path of `fairbank sales settings` (`NNUQPUAElqxiRTup`, draft, not published; `CREATE ... IF NOT EXISTS`); Run setup ran once, manual execution 456424, success (0 rows; the same run re-upserted `branch_users` unchanged and refreshed `ship_vias_by_branch`, 27 branches).
 - **Writers and reader:** see "admin dashboard" in `handoff/flows-crm.md` (published 2026-12-08). Nothing written before then, so nothing earlier counts as webtool (no backfill).
 
+### NPS segment members `nps_segment_members` (2026-12-17)
+
+One row per entry of a HubSpot contact into an AskNicely survey segment (lists 792, 802), with the survey-sent date from HubSpot. Filled hourly by `nps survey sync` (`hfHrotT6yF8XtzvP`, published 2026-12-17; first load 7,388 rows). Columns and rules: see "NPS Surveys" in `handoff/dashboards.md`.
+
 ### Login log `fairbank_sales_logins` (2026-12-01)
 
 On request: "i'd like to record logins to this tool". The user chose: record **session renewals only** (not fresh HubSpot sign-ins, so auth-hubspot, which has MCP access off, is untouched), and show them as a **Users page column**. A renewal is `GET e-order-placement/auth/refresh`, which `auth.js` calls on a page open once the token is over 5 minutes old, so a rep using the site produces at most one row per 5 minutes; the first page open 5+ minutes after a HubSpot sign-in is logged too, the sign-in itself is not.

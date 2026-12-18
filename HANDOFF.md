@@ -17,7 +17,7 @@ Project handoff for the Fairbank sales site. This file is the short index: what 
 | [handoff/order-placement.md](handoff/order-placement.md) | Style rules, site-wide front end (landing page, redirects, URL state, dropdowns), the order placement app, v1 archive |
 | [handoff/pages.md](handoff/pages.md) | Product lookup, new customer, Customers, Orders, Users, Contacts, Sales Outreach pages |
 | [handoff/outlook.md](handoff/outlook.md) | Outlook Sync page, `outlook db` flow (`e-order-placement/outlook`), hourly sync, `ms_emails` |
-| [handoff/dashboards.md](handoff/dashboards.md) | Executive Dash, Project Harvest and Prospecting (flows and pages) |
+| [handoff/dashboards.md](handoff/dashboards.md) | Executive Dash, Project Harvest, Prospecting and NPS Surveys (flows and pages) |
 | [handoff/sales-blitz.md](handoff/sales-blitz.md) | Sales Blitz route planner (flows and page) |
 | [handoff/sales-blitz-feature-spec.md](handoff/sales-blitz-feature-spec.md) | Sales Blitz in plain terms: what it does, endpoints, dependencies, what a port to the ProfitPad CRM needs |
 | [handoff/flows-orders.md](handoff/flows-orders.md) | n8n: auth, lookups, order and quote flows |
@@ -37,6 +37,10 @@ A static GitHub Pages site (`/docs`) that replaces the HubSpot CMS pages on `sal
 ## HubSpot → Eclipse flows: keep the cancellation one (2026-12-08, user)
 
 Many HubSpot → Eclipse flows will probably be turned off, since the webtool now does what they did. **Do not turn off the "cancelled - HubSpot → eclipse" flow**: it is how a deal moved to Lost in HubSpot gets cancelled in Eclipse, and `stale bids: lost as duplicate` (see `handoff/flows-crm.md`) depends on it. Since 2026-12-10 that flow calls HS Deal → E (`lT8zzFaOFdR9Vyri`, whose "Stage is Lost/Cancel" branch is probably the flow meant) directly, so HS Deal → E itself must stay, even if HS Webhooks is switched off.
+
+## AskNicely survey-sent properties on contacts (2026-12-17)
+
+HubSpot's `asknicely_*` fields only record survey responses, so two contact properties were added in the `asknicely` group (portal 43793456) to record sends: `asknicely_recent_survey_date` (datetime / date, written as ISO 8601 UTC like `2026-01-20T12:34:56.000Z`) and `asknicely_recent_survey_order` (string / text, the ID of the order the survey was sent for). Backfilled 2026-12-17 from the AskNicely contacts export (`lastemailed`, `e_recent_order_eclipse_id_c`): 5,623 contacts updated by ID, 60 export rows unmatched (52 anonymized `privacy-…` entries), SMS-only addresses skipped, no contacts created; one-off workflow `y2KVwhYBkQ2O57jO`, archived. The export's `lastemailed` is fixed UTC-6 year-round (no DST), so add 6 hours to get UTC: confirmed against a survey email's Gmail receive time and against `asknicely_date` response times. Nothing keeps them current yet (asked AskNicely to push them). They were created through `POST /crm/v3/properties/contacts` with the n8n credential "fairbank HubSpot ai mcp" (it has the schema write scope) from a one-off workflow, `xaFiiGqQp4yNWtBP`, now archived.
 
 ## Screen sizes to test (2026-12-08, on request)
 
@@ -66,6 +70,7 @@ docs/
   sales-outreach/                 Sales Outreach call list (plain page like product-lookup; reuses ../order-placement/styles.css), webhook sales-outreach/customers
   prospecting/                    Prospecting, HubSpot prospecting_stage tabs (index.html only; ../order-placement/app.js and styles.css, data-page="prospecting"), webhook e-order-placement/prospecting (live 2026-12-09)
   sales-blitz/                    Sales Blitz route planner, desktop only (index.html only; ../order-placement/app.js and styles.css, data-page="blitz"), webhooks e-order-placement/sales-blitz/route and .../legs, saved routes .../routes and .../route-save (table sales_blitz_routes)
+  nps/                            NPS Surveys report (index.html, app.js, styles.css; plain page, no rail; URL only, not linked anywhere), webhook e-order-placement/nps-report (exec and admin); added 2026-12-17
 n8n-flows/
   tools/pull.py                   read-only pull of live workflows into n8n-flows/live/ (GET only; needs N8N_API_KEY in the environment; drops pinData / staticData; skips any workflow that looks like it holds a secret, since the repo is public). Added 2026-12-07, not run yet (no key on this machine)
   live/                           output of tools/pull.py: the live copy of each workflow, by name; prefer it over the older hand-kept .json / .sdk.js / .ops.json files once it exists
@@ -116,6 +121,9 @@ n8n-flows/
   admin-dashboard.sdk.js          GET  e-order-placement/admin/dashboard    (Users page Dashboard tab: webtool vs Eclipse counts per rep and month; admins only; workflow xh5BU4ksQ85m8Ed2, published 2026-12-08)
   webtool-created-by-property.sdk.js  one-off: HubSpot property webtool_created_by on deals, contacts, companies (Hx05KXUp1pQL3L7n, run 2026-12-08)
   admin-users-list.json           GET  e-order-placement/admin/users        (Users page: every HubSpot user + property options; admins only; live workflow o3Bs8lVlNzV65Jk6, published 2026-11-26)
+  reports-to.sdk.js               GET  claude/reports-to                    (who someone reports to, by branch_region; Claude runs it manually via the n8n connector; workflow uflvX2desj4RFNF7, not published)
+  nps-survey-sync.sdk.js          hourly: AskNicely survey segments (HubSpot lists 792, 802) into nps_segment_members (workflow hfHrotT6yF8XtzvP, published 2026-12-17)
+  nps-report.sdk.js               GET  e-order-placement/nps-report   (NPS Surveys page; exec and admin; workflow PPo8rw9dB62ooKDo, published 2026-12-17)
   admin-user-update.json          POST e-order-placement/admin/user-update  (Users page: change one user's settings; admins only; live workflow Sy6ilKGU1dxjIQ6r, published 2026-11-26)
   eclipse_n8n_node.md, hs_n8n_node.md   custom node references
 ```
