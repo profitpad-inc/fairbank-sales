@@ -23,11 +23,21 @@ import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 //           "map it to the HubSpot contacts via phone slash email". Email sends
 //           match hs_contacts (warehouse copy, hs contacts sync) by email, SMS
 //           sends by phone (digits only, last 10). A contact on an NPS list
-//           wins a tie, then not archived, then the lowest id. Sends matching
+//           wins a tie, then not archived, then the lowest id. AskNicely's
+//           anonymised Privacy User is left out of everything. Sends matching
 //           no contact stay, matched_by null, one row per AskNicely contact.
-//   summary: last syncs, last send, counts for the 30 days per list, and the
+//           contact: the matched HubSpot contact shaped like
+//           e-order-placement/contacts' rows (id, firstname, lastname, title,
+//           emails, phones, all_phones, customers, suggest []), customers
+//           from hs_contact_companies without order counts; null when
+//           unmatched. The page opens it in the contact sidebar (2026-12-18).
+//   summary: last syncs, first and last send (Privacy User left out), counts for the 30 days per list, and the
 //           match counts (email_sends / email_matched, sms_sends / sms_matched)
-//           over the weeks shown.
+//           over the weeks shown; contacts_with_customer = matched contacts
+//           with at least one customer.
+//           Since 2026-12-18 the added / sent / answered counts are over the
+//           weeks shown (they were the last 30 days); first_added and
+//           first_week (the chart's first Monday) are there too.
 
 const JWT = { jwtAuth: { id: '6sDOPAJdRYI8fpxX', name: 'Fairbank session (JWT)' } };
 const PG = { postgres: { id: 'wiJjdZBJJ71KnbxL', name: 'fairbank warehouse' } };
@@ -53,7 +63,9 @@ const verify = node({ type: 'n8n-nodes-base.jwt', version: 1, config: { name: 'V
 
 const check = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Check', position: [880, -100],
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Exec and admin roles only. weeks = how many weeks to show, this one
-// included (default 12, 4 to 52).
+// included (default 12, 4 to 52), or "all" (sent to the query as 0: from
+// the week of the first list add or send; the page's range toggle,
+// 2026-12-18).
 const cfg = $('Read token').first().json;
 const r = $input.first().json || {};
 const deny = (status, msg) => ({ "ok": false, "statusCode": status, "body": { "error": msg } });
@@ -62,8 +74,9 @@ const c = r.payload || r;
 if (String(c.hub_id || '') !== cfg.HUB_ID || c.iss !== 'fairbank-sales') return deny(401, 'Session is not valid. Sign in again.');
 const roles = Array.isArray(c.roles) ? c.roles : [];
 if (!roles.includes('exec') && !roles.includes('admin')) return deny(403, 'This report is not available to you.');
-let weeks = parseInt(String(cfg.query.weeks || '12'), 10);
-if (!(weeks >= 4 && weeks <= 52)) weeks = 12;
+const wq = String(cfg.query.weeks || '12').trim().toLowerCase();
+let weeks = wq === 'all' ? 0 : parseInt(wq, 10);
+if (weeks !== 0 && !(weeks >= 4 && weeks <= 52)) weeks = 12;
 return { "ok": true, "weeks": weeks };
 ` } } });
 
@@ -71,9 +84,24 @@ const okQ = ifElse({ version: 2, config: { name: 'OK?', position: [1100, -100], 
 
 const pgNode = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { name: 'Postgres: report', position: [1320, -200], credentials: PG,
   onError: 'continueRegularOutput', alwaysOutputData: true, executeOnce: true,
-  parameters: { operation: 'executeQuery', query: `-- e-order-placement/nps-report. $1 = number of weeks, this one included.
-WITH p AS (
-  SELECT (date_trunc('week', now() AT TIME ZONE 'America/New_York') - ($1::int - 1) * interval '1 week')::date AS first_week,
+  parameters: { operation: 'executeQuery', query: `-- e-order-placement/nps-report. $1 = number of weeks, this one included;
+-- 0 = all time, from the week of the first list add or send, whichever is
+-- earlier (Chris, 2026-12-18: "a toggle for either last 3 months or all time").
+WITH
+-- AskNicely's anonymised Privacy User is left out everywhere (Chris,
+-- 2026-12-18: "let's completely ignore the privacy user"); the sync no
+-- longer stores it either.
+sends AS (
+  SELECT * FROM asknicely_sends
+  WHERE NOT (lower(btrim(coalesce(email, ''))) ~ '^privacy([-@.]|$)' OR lower(btrim(coalesce(name, ''))) = 'privacy user')
+),
+p AS (
+  SELECT CASE WHEN $1::int > 0
+      THEN (date_trunc('week', now() AT TIME ZONE 'America/New_York') - ($1::int - 1) * interval '1 week')::date
+      ELSE coalesce(date_trunc('week', least(
+        (SELECT min(added_at) FROM nps_segment_members), (SELECT min(sent_at) FROM sends)) AT TIME ZONE 'America/New_York')::date,
+        (date_trunc('week', now() AT TIME ZONE 'America/New_York') - 11 * interval '1 week')::date)
+    END AS first_week,
     'America/New_York'::text AS tz
 ),
 w AS (
@@ -93,16 +121,17 @@ sent AS (
     count(*) AS n,
     count(*) FILTER (WHERE s.segment = 'eComm') AS ecomm,
     count(*) FILTER (WHERE s.segment = 'branches') AS branches
-  FROM asknicely_sends s, p
+  FROM sends s, p
   WHERE s.sent_at >= p.first_week::timestamp AT TIME ZONE p.tz
   GROUP BY 1
 ),
--- List entries in the last 30 days, one per contact and list.
+-- The totals, over the weeks shown (they were the last 30 days until the
+-- range toggle, 2026-12-18): list entries, one per contact and list, and sends.
 added30 AS (
-  SELECT DISTINCT list_id, contact_id FROM nps_segment_members WHERE added_at >= now() - interval '30 days'
+  SELECT DISTINCT m.list_id, m.contact_id FROM nps_segment_members m, p WHERE m.added_at >= p.first_week::timestamp AT TIME ZONE p.tz
 ),
 sends30 AS (
-  SELECT * FROM asknicely_sends WHERE sent_at >= now() - interval '30 days'
+  SELECT s.* FROM sends s, p WHERE s.sent_at >= p.first_week::timestamp AT TIME ZONE p.tz
 ),
 -- Every send in the chart's weeks, with how to match it: SMS sends by phone
 -- (AskNicely gives them a made-up ...@sms.asknice.ly email), email sends by
@@ -112,7 +141,7 @@ win AS MATERIALIZED (
     (coalesce(s.delivery_method, '') = 'sms' OR coalesce(s.email, '') LIKE '%@sms.asknice.ly') AS is_sms,
     CASE WHEN s.email LIKE '%@sms.asknice.ly' THEN NULL ELSE s.email END AS real_email,
     CASE WHEN length(s.phone) >= 10 THEN right(s.phone, 10) END AS phone10
-  FROM asknicely_sends s, p
+  FROM sends s, p
   WHERE s.sent_at >= p.first_week::timestamp AT TIME ZONE p.tz
 ),
 -- HubSpot contacts (warehouse copy, hs contacts sync) whose email or phone is
@@ -132,20 +161,22 @@ hs_phone AS MATERIALIZED (
 members AS MATERIALIZED (
   SELECT DISTINCT contact_id::text AS hs_id FROM nps_segment_members
 ),
+-- One HubSpot contact per email and per phone (the preference above), then
+-- plain joins: a lookup per send was 10 s on the whole history.
+best_email AS (
+  SELECT DISTINCT ON (h.email) h.email, h.hs_id FROM hs_email h
+  ORDER BY h.email, (h.hs_id IN (SELECT hs_id FROM members)) DESC, h.archived, length(h.hs_id), h.hs_id
+),
+best_phone AS (
+  SELECT DISTINCT ON (h.phone10) h.phone10, h.hs_id FROM hs_phone h
+  ORDER BY h.phone10, (h.hs_id IN (SELECT hs_id FROM members)) DESC, h.archived, length(h.hs_id), h.hs_id
+),
 matched AS (
   SELECT s.*, coalesce(bm.hs_id, bp.hs_id) AS hs_contact_id,
     CASE WHEN bm.hs_id IS NOT NULL THEN 'email' WHEN bp.hs_id IS NOT NULL THEN 'phone' END AS matched_by
   FROM win s
-  LEFT JOIN LATERAL (
-    SELECT h.hs_id FROM hs_email h
-    WHERE NOT s.is_sms AND h.email = s.real_email
-    ORDER BY (h.hs_id IN (SELECT hs_id FROM members)) DESC, h.archived, length(h.hs_id), h.hs_id LIMIT 1
-  ) bm ON true
-  LEFT JOIN LATERAL (
-    SELECT h.hs_id FROM hs_phone h
-    WHERE s.is_sms AND h.phone10 = s.phone10
-    ORDER BY (h.hs_id IN (SELECT hs_id FROM members)) DESC, h.archived, length(h.hs_id), h.hs_id LIMIT 1
-  ) bp ON true
+  LEFT JOIN best_email bm ON NOT s.is_sms AND bm.email = s.real_email
+  LEFT JOIN best_phone bp ON s.is_sms AND bp.phone10 = s.phone10
 ),
 -- One row per contact: its newest send, and how many sends it had in the
 -- weeks shown. Unmatched sends stay, one row per AskNicely contact.
@@ -154,12 +185,33 @@ per_contact AS (
   FROM (SELECT m.*, coalesce('hs:' || m.hs_contact_id, 'an:' || m.contact_id, 'r:' || m.response_id) AS k FROM matched m) x
   ORDER BY k, sent_at DESC
 ),
-listed AS (
-  SELECT pc.*, nullif(btrim(concat_ws(' ', c.firstname, c.lastname)), '') AS hs_name
+listed0 AS (
+  SELECT pc.*, c.hs_id AS hs_key, nullif(btrim(concat_ws(' ', c.firstname, c.lastname)), '') AS hs_name,
+    c.firstname AS hs_first, c.lastname AS hs_last, c.title AS hs_title, c.emails AS hs_emails, c.phones AS hs_phones,
+    to_jsonb(c)->>'all_phones' AS hs_all_phones
   FROM per_contact pc
   LEFT JOIN hs_contacts c ON c.hs_id::text = pc.hs_contact_id
   ORDER BY pc.sent_at DESC
   LIMIT 2000
+),
+-- The contact's customers (hs_contact_companies, as the Contacts page's
+-- contacts list builds them, without the order counts), for the contact
+-- sidebar the page opens on a row click (Chris, 2026-12-18: "clicking on the
+-- contact should open that contacts customer ... in the same way as it works
+-- on the contact page").
+listed AS (
+  SELECT l.*, cu.customers
+  FROM listed0 l
+  LEFT JOIN LATERAL (
+    SELECT json_agg(json_build_object('hs_id', h.hs_id, 'e_customer_id', h.e_customer_id, 'name', h.name, 'flag', h.billto_shipto_flag,
+        'address', concat_ws(', ', NULLIF(btrim(h.address), ''), NULLIF(btrim(h.address2), ''), NULLIF(btrim(h.city), ''),
+          NULLIF(btrim(concat_ws(' ', NULLIF(btrim(h.state_2char), ''), NULLIF(btrim(h.zip), ''))), '')),
+        'owner_name', (SELECT NULLIF(btrim(concat_ws(' ', o.first_name, o.last_name)), '') FROM hs_owners o WHERE o.id = h.owner_id))
+      ORDER BY lower(h.name), h.hs_id) AS customers
+    FROM hs_contact_companies cc
+    JOIN hs_customers h ON h.hs_id = cc.company_id AND NOT coalesce(h.archived, false)
+    WHERE l.hs_key IS NOT NULL AND cc.contact_id = l.hs_key
+  ) cu ON true
 )
 SELECT json_build_object(
   'weeks', (SELECT json_agg(json_build_object('week', w.week,
@@ -170,12 +222,21 @@ SELECT json_build_object(
       'name', coalesce(hs_name, name), 'email', real_email, 'phone', CASE WHEN is_sms THEN phone END,
       'segment', segment, 'delivery', CASE WHEN is_sms THEN 'sms' ELSE coalesce(delivery_method, 'email') END,
       'order_id', order_id, 'writer', writer, 'sends', sends_n,
-      'sent_at', sent_at, 'opened_at', opened_at, 'responded_at', responded_at, 'answer', answer) ORDER BY sent_at DESC), '[]'::json)
+      'sent_at', sent_at, 'opened_at', opened_at, 'responded_at', responded_at, 'answer', answer,
+      -- The HubSpot contact, shaped like e-order-placement/contacts' rows.
+      'contact', CASE WHEN hs_key IS NOT NULL THEN json_build_object('id', hs_contact_id,
+        'firstname', coalesce(hs_first, ''), 'lastname', coalesce(hs_last, ''), 'title', coalesce(hs_title, ''),
+        'emails', to_json(coalesce(hs_emails, '{}'::text[])), 'phones', to_json(coalesce(hs_phones, '{}'::text[])),
+        'all_phones', coalesce(hs_all_phones, ''), 'customers', coalesce(customers, '[]'::json), 'suggest', '[]'::json) END
+      ) ORDER BY sent_at DESC), '[]'::json)
     FROM listed),
   'summary', json_build_object(
     'last_sync', (SELECT max(last_seen_at) FROM nps_segment_members),
     'last_send_sync', (SELECT max(last_seen_at) FROM asknicely_sends),
-    'last_sent', (SELECT max(sent_at) FROM asknicely_sends),
+    'last_sent', (SELECT max(sent_at) FROM sends),
+    'first_sent', (SELECT min(sent_at) FROM sends),
+    'first_added', (SELECT min(added_at) FROM nps_segment_members),
+    'first_week', (SELECT first_week FROM p),
     'added_total', (SELECT count(DISTINCT contact_id) FROM added30),
     'added_ecomm', (SELECT count(*) FROM added30 WHERE list_id = '792'),
     'added_branches', (SELECT count(*) FROM added30 WHERE list_id = '802'),
@@ -190,7 +251,10 @@ SELECT json_build_object(
     'email_matched', (SELECT count(*) FROM matched WHERE NOT is_sms AND hs_contact_id IS NOT NULL),
     'sms_sends', (SELECT count(*) FROM matched WHERE is_sms),
     'sms_matched', (SELECT count(*) FROM matched WHERE is_sms AND hs_contact_id IS NOT NULL),
-    'contacts_total', (SELECT count(*) FROM per_contact)
+    'contacts_total', (SELECT count(*) FROM per_contact),
+    'contacts_with_customer', (SELECT count(*) FROM per_contact pc JOIN hs_contacts c ON c.hs_id::text = pc.hs_contact_id
+      WHERE EXISTS (SELECT 1 FROM hs_contact_companies cc JOIN hs_customers h ON h.hs_id = cc.company_id AND NOT coalesce(h.archived, false)
+        WHERE cc.contact_id = c.hs_id))
   )
 ) AS r;
 `, options: { queryReplacement: expr("{{ [$('Check').first().json.weeks] }}") } } } });

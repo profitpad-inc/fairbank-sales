@@ -21204,9 +21204,10 @@
     var root = document.getElementById("app");
     if (!root) return;   // a page that only mounts FbContactSidebar
     var page = root.getAttribute("data-page");
-    // Product Lookup loads this file only for its customer panel
-    // (FbContactSidebar.mount); it runs its own app.js.
-    if (page === "product-lookup") return;
+    // Product Lookup and NPS Surveys load this file only for the contact
+    // sidebar and customer panel (FbContactSidebar.mount); each runs its own
+    // app.js.
+    if (page === "product-lookup" || page === "nps") return;
     if (!page && !root.getAttribute("data-layout") && customerLinkRedirect()) return;
     if (!page && !root.getAttribute("data-layout") && landingRedirect()) return;
     // Framed in the Customers orders panel: no sidebar, phone bar or

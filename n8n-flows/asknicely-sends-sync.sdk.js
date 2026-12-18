@@ -9,10 +9,15 @@ import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
 // (credential "Asknicely API", header X-apikey; tested 2026-12-18: since_time
 // filters on the sent date). {since} is 30 days before the newest send
 // already stored, so sends from the last 30 days are read again and their
-// opened / answered times stay current; an empty table starts from
-// 2026-11-01 (the backfill). One row per AskNicely response_id.
-// The manual "Run setup and load" always reloads from 2026-11-01, so a new
-// column gets filled for every stored send.
+// opened / answered times stay current; an empty table starts from the
+// beginning (since 0). One row per AskNicely response_id.
+// The manual "Run setup and load" always reloads the whole history (since 0;
+// Chris, 2026-12-18: "Please go to the beginning"; it was 2026-11-01 before),
+// so a new column gets filled for every stored send. The whole history was
+// 6,664 sends from 2026-07-01, one page; to rows fails if it ever needs two.
+// AskNicely's anonymised "Privacy User" sends (email "privacy", or
+// "privacy-..."; Chris, 2026-12-18: "let's completely ignore the privacy
+// user") are never stored: the upsert skips them and setup deletes any.
 // 2026-12-18 (Chris: "map it to the HubSpot contacts via phone slash email
 // ... it should be phone or email"): phone (AskNicely's phone_c, digits only)
 // is stored so SMS sends can be matched to HubSpot contacts by phone; the
@@ -83,6 +88,9 @@ BEGIN
     now()
   FROM jsonb_array_elements(rows) r
   WHERE coalesce(r->>'response_id', '') <> '' AND coalesce(r->>'sent', '') ~ '^\\d{4}-'
+    -- AskNicely's anonymised Privacy User: not stored.
+    AND NOT (lower(btrim(coalesce(r->>'email', ''))) ~ '^privacy([-@.]|$)'
+      OR lower(btrim(coalesce(r->>'name', ''))) = 'privacy user')
   ON CONFLICT (response_id) DO UPDATE SET
     contact_id = EXCLUDED.contact_id, name = EXCLUDED.name, email = EXCLUDED.email,
     segment = EXCLUDED.segment, segment_name = EXCLUDED.segment_name,
@@ -94,15 +102,19 @@ BEGIN
 END
 $fn$;
 
--- since for the manual run: always the full reload from 2026-11-01.
-SELECT now() AS setup_at, (SELECT count(*) FROM asknicely_sends) AS rows,
-  extract(epoch FROM '2026-11-01T00:00:00Z'::timestamptz)::bigint AS since;
+-- AskNicely's anonymised Privacy User (2026-12-18): drop any stored before
+-- the upsert skipped it.
+DELETE FROM asknicely_sends
+WHERE lower(btrim(coalesce(email, ''))) ~ '^privacy([-@.]|$)' OR lower(btrim(coalesce(name, ''))) = 'privacy user';
+
+-- since for the manual run: always the whole history (0).
+SELECT now() AS setup_at, (SELECT count(*) FROM asknicely_sends) AS rows, 0::bigint AS since;
 `, options: {} } } });
 
 const since = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { name: 'since', position: [460, 120], credentials: PG, executeOnce: true,
   parameters: { operation: 'executeQuery', query: `-- Unix seconds to read from: 30 days before the newest stored send, or
--- 2026-11-01 00:00 UTC when the table is empty (the backfill).
-SELECT extract(epoch FROM coalesce(max(sent_at) - interval '30 days', '2026-11-01T00:00:00Z'::timestamptz))::bigint AS since
+-- 0 (the whole history) when the table is empty.
+SELECT coalesce(extract(epoch FROM max(sent_at) - interval '30 days')::bigint, 0) AS since
 FROM asknicely_sends;
 `, options: {} } } });
 

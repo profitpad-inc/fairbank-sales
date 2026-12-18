@@ -29,17 +29,19 @@
    Layout (in the format of the ProfitPad CRM's Sidebar.tsx and, on phones,
    its BottomBar in MobileNav.tsx):
    - Desktop: the Fairbank mark and Search (current on order placement);
-     a divider; Customers, then Users and Outlook Sync, each only on its
-     own page and only for admins (the Settings panel links to both,
-     also for admins only); at the bottom
+     a divider; Customers and the other pages, then More (Contacts, Users,
+     NPS Surveys as roles allow, a flyout on hover or click, 2026-12-18)
+     and Outlook Sync (only on its own page, admins; the Settings panel
+     links to Users and Outlook Sync for admins); at the bottom
      Expand / Collapse (saved per browser, SIDE_KEY) and Settings, whose
      panel opens beside the rail.
    - Phones (<768px, CSS): the rail is hidden and the bottom bar shows
      Prospecting, Harvest, Search and Settings for reps; Executive,
      Customers (a menu: All customers, Prospecting, Project Harvest), Search and
      Settings for execs; Executive, Harvest, Search and Settings for admins
-     who are not execs; Settings and the Customers menu open as a sheet over
-     a dimmed page.
+     who are not execs; More goes before Settings for anyone with a More
+     link; Settings, More and the Customers menu open as a sheet over a
+     dimmed page.
    ============================================================ */
 (function () {
   "use strict";
@@ -96,6 +98,8 @@
     chartColumn: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     trendingUp: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
     route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+    // More (2026-12-18), Lucide "ellipsis".
+    ellipsis: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
     // NPS Surveys (2026-12-18), Lucide "smile".
     smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
     circlePlay: '<circle cx="12" cy="12" r="10"/><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/>',
@@ -220,6 +224,27 @@
     build({ user: window.FB_USER, current: opts.current, base: opts.base });
   }
 
+  // ── More (2026-12-18, Chris: "a dot dot dot symbol from Lucide ... the
+  // same way as it's in ProfitPad CRM. When you hover over it, it'll show a
+  // menu ... contacts, users, and NPS surveys") ──
+  // Each link keeps who could see it before: Contacts for contactsOn(),
+  // Users for admins, NPS Surveys for execs and admins. Someone with none
+  // (a plain rep) gets no More at all. As in the CRM's Sidebar.tsx: on the
+  // rail, hovering More opens its flyout beside the rail, top aligned with
+  // the button; a click opens it too (touch, keyboard) and never closes it;
+  // a click outside it or Escape closes it. On phones it is a tab on the
+  // bottom bar that opens the same links as a sheet (the CRM lists them in
+  // its phone drawer; this app has the bottom bar instead). On a page in
+  // it, More shows as the place you are.
+  var MORE_PAGES = ["contacts", "users", "nps"];
+  function moreLinks(user, urls) {
+    var out = [];
+    if (contactsOn(user)) out.push({ page: "contacts", href: urls.contacts, icon: "users", label: "Contacts" });
+    if (isAdmin(user)) out.push({ page: "users", href: urls.users, icon: "userCog", label: "Users" });
+    if (isExec(user) || isAdmin(user)) out.push({ page: "nps", href: urls.nps, icon: "smile", label: "NPS Surveys" });
+    return out;
+  }
+
   var built = null;
 
   function build(opts) {
@@ -232,8 +257,10 @@
       if (execItem) execItem.hidden = !isExec(user);
       var blitzItem = built.rail.querySelector('[data-cell="blitz-item"]');
       if (blitzItem) blitzItem.hidden = !isAdmin(user);
+      built.redrawMore(user);
       Array.prototype.forEach.call(built.tabbar.querySelectorAll('[data-cell="tab"]'), function (a) { a.remove(); });
       built.closeCustMenu();
+      built.closeMore();
       built.tabbar.insertAdjacentHTML("afterbegin", built.tabLinksHtml(user));
       return built;
     }
@@ -256,6 +283,7 @@
     var outlook = link(base + "../outlook-sync/");
     var productLookup = link(base + "../product-lookup/");
     var nps = link(base + "../nps/");
+    var moreUrls = { contacts: contacts, users: users, nps: nps };
     var opPage = current === "order-placement" || current === "new-customer";
     var admin = isAdmin(user);
 
@@ -303,23 +331,18 @@
       // only, so it is not on the phone bottom bar.
       item("a", "route", "Sales Blitz", 'href="' + esc(blitz) + '" data-cell="blitz-item"' +
         (admin ? "" : " hidden") + currentAttr(current === "blitz")) +
-      // Users and Outlook Sync: admins only (2026-11-26, on request: "only
-      // becchr should be able to see the users menu and the outlook
-      // integration"), and each shows in the rail only on its own page
-      // ("only show the users icon in the left sidebar when it's open, like
-      // the outlook integration"); elsewhere the Settings panel's links are
-      // the way there. "Outlook Sync" (the page's title): "Outlook
+      // More (2026-12-18, see MORE_PAGES): Contacts, Users and NPS Surveys,
+      // each as its role allows; hidden when there are none. It replaced the
+      // Users, Contacts and NPS Surveys items that showed only on their own
+      // page; on those pages More is the current item instead.
+      item("button", "ellipsis", "More", 'type="button" data-side="more" aria-haspopup="true" aria-expanded="false"' +
+        (MORE_PAGES.indexOf(current) !== -1 ? ' data-current="true"' : "")) +
+      // Outlook Sync: admins only (2026-11-26, on request: "only becchr
+      // should be able to see the users menu and the outlook integration"),
+      // in the rail only on its own page; elsewhere the Settings panel's
+      // link is the way there. "Outlook Sync" (the page's title): "Outlook
       // integration" is cut off in the 200px expanded rail.
-      (admin && current === "users" ? item("a", "userCog", "Users", 'href="' + esc(users) + '"' + currentAttr(true)) : "") +
-      // Contacts table (2026-12-07): in the rail on its own page, for
-      // contactsOn() (see there).
-      (contactsOn(user) && current === "contacts" ? item("a", "users", "Contacts", 'href="' + esc(contacts) + '"' + currentAttr(true)) : "") +
       (admin && current === "outlook" ? item("a", "mail", "Outlook Sync", 'href="' + esc(outlook) + '"' + currentAttr(true)) : "") +
-      // NPS Surveys (2026-12-18, on request: "I want it to be in the sidebar,
-      // but only if you're actually on that page"): only on its own page, for
-      // execs and admins (the endpoint enforces the same). Nothing else links
-      // to it; the page is reached by URL.
-      ((isExec(user) || admin) && current === "nps" ? item("a", "smile", "NPS Surveys", 'href="' + esc(nps) + '"' + currentAttr(true)) : "") +
       '<div class="fop-rail__links" data-cell="hdr-links"></div>' +
       "</div>" +
       '<div class="fop-rail__bottom">' +
@@ -337,10 +360,10 @@
       '<div data-cell="user-rows">' + userRowsHtml(user) + "</div>" +
       '<button type="button" class="fop-umenu__theme"></button>' +
       // Admin pages, above Sign out: Users and the Outlook Sync settings
-      // page (2026-11-26, on request), for admins only.
-      // Contacts (2026-12-07, on request: "in settings, add a new link to a
-      // contacts table"), for contactsOn(): also while acting as a rep.
-      (contactsOn(user) ? '<a class="fop-umenu__link" href="' + esc(contacts) + '">Contacts</a>' : "") +
+      // page (2026-11-26, on request), for admins only. Users is in More as
+      // well (2026-12-18, Chris: "keep users in the settings. So users will
+      // be in both places"); Contacts moved to More the same day ("Remove
+      // contacts from the settings thing").
       (admin ? '<a class="fop-umenu__link" href="' + esc(users) + '">Users</a>' +
         '<a class="fop-umenu__link" href="' + esc(outlook) + '">Outlook Sync</a>' : "") +
       // "Sign in as coxdav" (2026-11-30, on request: "to my user
@@ -370,7 +393,18 @@
     }
     // The pages under the execs' Customers tab (its menu, custMenu below).
     var CUST_PAGES = ["customers", "prospecting", "reports"];
+    // More on the bottom bar (2026-12-18): after Search, for anyone with a
+    // More link; it opens moreMenu as a sheet.
+    function moreTab(u) {
+      if (!moreLinks(u, moreUrls).length) return "";
+      return '<button type="button" class="fop-tabbar__item" data-cell="tab" data-side="more" aria-haspopup="true" aria-expanded="false"' +
+        (MORE_PAGES.indexOf(current) !== -1 ? ' data-current="true"' : "") + ">" +
+        icon("ellipsis") + "<span>More</span></button>";
+    }
     function tabLinksHtml(u) {
+      return tabLinksBase(u) + moreTab(u);
+    }
+    function tabLinksBase(u) {
       var harvest = tab(reports, "wheat", "Harvest", current === "reports");
       var search = tab(home, "search", "Search", opPage, ' data-side="search"');
       // Execs, who see the Executive Dash (2026-12-09, on request: "for execs
@@ -420,12 +454,25 @@
     custBackdrop.className = "fop-sheet-backdrop";
     custBackdrop.hidden = true;
 
+    // The More menu (2026-12-18): a flyout beside the rail on desktop, a
+    // sheet over a dimmed page on phones (the Settings sheet's styles).
+    var moreMenu = document.createElement("div");
+    moreMenu.className = "fop-rail__panel fop-moremenu";
+    moreMenu.setAttribute("role", "menu");
+    moreMenu.setAttribute("aria-label", "More");
+    moreMenu.hidden = true;
+    var moreBackdrop = document.createElement("div");
+    moreBackdrop.className = "fop-sheet-backdrop";
+    moreBackdrop.hidden = true;
+
     document.body.insertBefore(rail, document.body.firstChild);
     document.body.appendChild(tabbar);
     document.body.appendChild(backdrop);
     document.body.appendChild(panel);
     document.body.appendChild(custBackdrop);
     document.body.appendChild(custMenu);
+    document.body.appendChild(moreBackdrop);
+    document.body.appendChild(moreMenu);
     document.body.classList.add("fop-has-rail");
 
     // Open / close it. The Customers button is redrawn with the tabs
@@ -452,6 +499,84 @@
         var b = custBtn();
         if (b) b.focus();
       }
+    });
+
+    // More: the links for this user, the rail item hidden when there are none.
+    var moreRailBtn = rail.querySelector('[data-side="more"]');
+    var moreOpener = null;
+    function redrawMore(u) {
+      var links = moreLinks(u, moreUrls);
+      moreRailBtn.hidden = !links.length;
+      moreMenu.innerHTML = '<h3 class="fop-moremenu__title">More</h3>' + links.map(function (l) {
+        return '<a class="fop-umenu__link fop-tabmenu__link fop-moremenu__link" role="menuitem" href="' + esc(l.href) + '"' + currentAttr(current === l.page) + ">" +
+          icon(l.icon) + "<span>" + esc(l.label) + "</span></a>";
+      }).join("");
+      if (!links.length) setMoreOpen(false);
+    }
+    function setMoreOpen(open, btn) {
+      if (open && btn) {
+        moreOpener = btn;
+        // One menu at a time: hovering More closes Settings (a click already
+        // does, through bindMenu's outside click).
+        if (!panel.hidden) {
+          panel.hidden = true;
+          backdrop.hidden = true;
+          Array.prototype.forEach.call(document.querySelectorAll('[data-side="settings"]'), function (b) { b.setAttribute("aria-expanded", "false"); });
+        }
+        // Desktop: top aligned with the rail button (16px above, like the
+        // CRM), kept on screen. The phone sheet's CSS ignores top.
+        if (btn === moreRailBtn) {
+          moreMenu.hidden = false;
+          var h = moreMenu.offsetHeight;
+          var top = btn.getBoundingClientRect().top - 16;
+          moreMenu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + "px";
+        } else {
+          moreMenu.style.top = "";
+        }
+      }
+      moreMenu.hidden = !open;
+      moreBackdrop.hidden = !open;
+      [moreRailBtn, tabbar.querySelector('[data-side="more"]')].forEach(function (b) {
+        if (b) b.setAttribute("aria-expanded", open && b === moreOpener ? "true" : "false");
+      });
+    }
+    redrawMore(user);
+    // Rail: hover opens (pointer devices only, so a tap is just a click);
+    // a click opens and never closes, since hover already opened it.
+    moreRailBtn.addEventListener("mouseenter", function (e) {
+      if (window.matchMedia && !window.matchMedia("(hover: hover)").matches) return;
+      setMoreOpen(true, moreRailBtn);
+    });
+    moreRailBtn.addEventListener("click", function () { setMoreOpen(true, moreRailBtn); });
+    // Bottom bar: the tab toggles the sheet (redrawn with the tabs, so found
+    // by delegation).
+    tabbar.addEventListener("click", function (e) {
+      var b = e.target.closest('[data-side="more"]');
+      if (b) setMoreOpen(moreMenu.hidden || moreOpener !== b, b);
+    });
+    document.addEventListener("mousedown", function (e) {
+      if (moreMenu.hidden || moreMenu.contains(e.target)) return;
+      if (e.target.closest && e.target.closest('[data-side="more"]')) return;
+      setMoreOpen(false);
+    });
+    document.addEventListener("click", function (e) {
+      if (moreMenu.hidden || moreMenu.contains(e.target)) return;
+      if (e.target.closest && e.target.closest('[data-side="more"]')) return;
+      setMoreOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !moreMenu.hidden) {
+        setMoreOpen(false);
+        if (moreOpener && document.body.contains(moreOpener)) moreOpener.focus();
+      }
+    });
+    // Opening Settings or the Customers sheet closes More, as in the CRM
+    // (one flyout at a time).
+    [rail.querySelector('[data-side="settings"]'), tabbar.querySelector('[data-side="settings"]')].forEach(function (b) {
+      b.addEventListener("click", function () { setMoreOpen(false); });
+    });
+    tabbar.addEventListener("click", function (e) {
+      if (e.target.closest('[data-side="customers"]')) setMoreOpen(false);
     });
 
     bindThemeBtn(panel.querySelector(".fop-umenu__theme"));
@@ -501,6 +626,8 @@
 
     built = { rail: rail, tabbar: tabbar, panel: panel, current: current, tabLinksHtml: tabLinksHtml,
       closeCustMenu: function () { setCustOpen(false); },
+      closeMore: function () { setMoreOpen(false); },
+      redrawMore: redrawMore,
       links: { customers: customers, deals: deals, "order-placement": home } };
     focusOnArrival(current);
     return built;

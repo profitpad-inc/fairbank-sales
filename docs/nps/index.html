@@ -15,6 +15,11 @@
   <link rel="stylesheet" href="styles.css">
   <!-- The shared sidebar (FbRail), the same as every other page. -->
   <script src="../order-placement/rail.js"></script>
+  <!-- Order placement's app.js for the contact sidebar and customer panel
+       (FbContactSidebar.mount, 2026-12-18); it boots nothing on this page
+       (data-page="nps"). Before app.js, so FbContactSidebar is there when
+       this page starts. -->
+  <script src="../order-placement/app.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -28,7 +33,7 @@
     linked from anywhere: URL only (user, 2026-12-17). Data: GET
     e-order-placement/nps-report (exec and admin roles).
   -->
-  <main id="app" class="fop-app">
+  <main id="app" class="fop-app" data-page="nps" data-base="../order-placement/">
     <noscript>
       <div class="fop-alert fop-alert--error">
         This page requires JavaScript. Enable JavaScript and reload the page.

@@ -1,7 +1,8 @@
 /* NPS Surveys (2026-12-17, on request). AskNicely survey lists (HubSpot
-   lists 792 eComm and 802 branches) and AskNicely survey sends: totals for
-   the last 30 days, one chart per week (added to the lists against surveys
-   sent), and the list of surveys sent in the last 30 days.
+   lists 792 eComm and 802 branches) and AskNicely survey sends: totals,
+   one chart per week (added to the lists against surveys sent) and the
+   contacts surveyed, all over the range picked (Last 3 months = 12 weeks,
+   or All time; until 2026-12-18 the totals were the last 30 days).
    2026-12-18 (on request), in steps: the HubSpot survey-sent property went
    stale, so the page first showed list additions only; it was restyled like
    the other report pages (shared sidebar, fcu header, toolbar and table)
@@ -20,18 +21,24 @@
   "use strict";
 
   var API = "https://n8n.fairbankequipment.com/webhook/e-order-placement/nps-report";
-  var HS_CONTACT = "https://app.hubspot.com/contacts/43793456/record/0-1/";
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var SEGMENTS = [
     { key: "all", label: "All" },
     { key: "branches", label: "Branches" },
     { key: "eComm", label: "eComm" },
   ];
+  // Range toggle (2026-12-18, Chris: "you should have a toggle for either
+  // last 3 months or all time"): weeks= for the report; "all" starts at the
+  // week of the first list add or send. Kept in the URL as ?range=all
+  // (Last 3 months, the default, is not written).
+  var RANGES = [
+    { key: "3m", label: "Last 3 months", weeks: "12" },
+    { key: "all", label: "All time", weeks: "all" },
+  ];
   // Table columns; sort: the key a header click sorts on.
   var COLUMNS = [
     { key: "name", label: "Name", sort: "name", lead: true },
     { key: "email", label: "Email or phone" },
-    { key: "matched_by", label: "HubSpot match", sort: "matched_by" },
     { key: "segment", label: "Segment" },
     { key: "order_id", label: "Order", sort: "order_id" },
     { key: "writer", label: "Writer", sort: "writer" },
@@ -39,16 +46,24 @@
     { key: "sends", label: "Sends", sort: "sends" },
     { key: "opened_at", label: "Opened", sort: "opened_at" },
     { key: "answer", label: "Answered", sort: "responded_at" },
+    // Last column (Chris, 2026-12-18: "move the HubSpot match column to the very end").
+    { key: "matched_by", label: "HubSpot match", sort: "matched_by" },
   ];
   // Lucide icons (as in app.js / rail.js), 20px, 1.75 stroke.
   var ICONS = {
     smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
+    search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     arrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
     arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
     arrowUpDown: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
   };
   var root = document.getElementById("app");
-  var st = { segment: "all", sort: "sent_at", dir: "desc", data: null };
+  var st = { segment: "all", sort: "sent_at", dir: "desc", data: null, q: "", range: urlRange(), seq: 0 };
+  function urlRange() {
+    return new URLSearchParams(window.location.search).get("range") === "all" ? "all" : "3m";
+  }
+  function rangeWeeks() { return RANGES.filter(function (x) { return x.key === st.range; })[0].weeks; }
 
   function icon(name, cls) {
     return '<svg class="fop-rail__icon' + (cls ? " " + cls : "") + '" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"' +
@@ -112,9 +127,20 @@
       '<div class="fcu-toolbar">' +
       '<div class="fcu-toggle" role="group" aria-label="Survey list">' +
       SEGMENTS.map(function (s) { return '<button type="button" data-segment="' + s.key + '">' + esc(s.label) + "</button>"; }).join("") +
+      "</div>" +
+      '<div class="fcu-toggle" role="group" aria-label="Range">' +
+      RANGES.map(function (x) { return '<button type="button" data-range="' + x.key + '">' + esc(x.label) + "</button>"; }).join("") +
       "</div></div>" +
-      '<p class="frp-desc">Contacts added to the AskNicely survey lists in HubSpot ("Ask Nicely Survey - eComm NPS" and "Ask Nicely Survey - branches NPS") and the surveys AskNicely sent, email and SMS. The filter applies to the totals, the chart and the table.</p>' +
+      '<p class="frp-desc">Contacts added to the AskNicely survey lists in HubSpot ("Ask Nicely Survey - eComm NPS" and "Ask Nicely Survey - branches NPS") and the surveys AskNicely sent, email and SMS. The filters apply to the totals, the chart and the table.</p>' +
       '<div data-cell="body"><div class="fnps-loading"><span class="fop-spinner" aria-hidden="true"></span> Loading the report…</div></div>' +
+      // Contact search (2026-12-18, Chris: "there should also be a search box
+      // for the contact"), the Prospecting / Harvest filter box. Outside the
+      // redrawn parts, so typing keeps focus; it filters the table only.
+      '<div class="fcu-toolbar fnps-search" data-cell="search" hidden>' +
+      '<label class="fcu-search">' + icon("search") +
+      '<input type="search" id="fnps-q" placeholder="Filter contacts by name, email, phone or order" aria-label="Filter contacts" autocomplete="off">' +
+      '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + icon("x") + "</button></label></div>" +
+      '<div data-cell="list"></div>' +
       "</div>";
   }
 
@@ -123,8 +149,9 @@
       return '<div class="frp-tile"><span class="frp-tile__l">' + esc(l) + '</span><span class="frp-tile__v">' + esc(v) + "</span></div>";
     }
     return '<div class="frp-totals">' +
-      tile("Added to the lists, 30 days", fmt(pick(s, "added"))) +
-      tile("Surveys sent, 30 days", fmt(pick(s, "sent"))) +
+      // Over the range shown (the last 30 days until the range toggle).
+      tile("Added to the lists", fmt(pick(s, "added"))) +
+      tile("Surveys sent", fmt(pick(s, "sent"))) +
       tile("Answered", fmt(pick(s, "answered"))) +
       tile("Last survey sent", s.last_sent ? timeLabel(s.last_sent) : "--") +
       "</div>";
@@ -141,9 +168,7 @@
     }).join("");
     var cols = weeks.map(function (w, i) {
       var a = weekVal(w, "entered"), sn = weekVal(w, "sent");
-      var tip = "Week of " + dayLabel(w.week, true) + ": " + fmt(a) + " added, " + fmt(sn) + " surveys sent" +
-        (st.segment === "all" ? " (" + fmt(w.sent_ecomm) + " eComm, " + fmt(w.sent_branches) + " branches)" : "");
-      return '<div class="fnps-col" title="' + esc(tip) + '">' +
+      return '<div class="fnps-col" data-i="' + i + '">' +
         '<span class="fnps-bar fnps-bar--added" style="height:' + pct(a) + '"><b>' + fmt(a) + "</b></span>" +
         '<span class="fnps-bar fnps-bar--sent" style="height:' + pct(sn) + '"><b>' + fmt(sn) + "</b></span>" +
         '<span class="fnps-x' + (i % 2 ? " is-odd" : "") + '">' + esc(dayLabel(w.week)) + "</span>" +
@@ -156,13 +181,92 @@
       '<p class="fex-desc">Weeks start Monday. Added counts a contact who joined both lists once; sent counts every survey, SMS included.</p>' +
       '<div class="fnps-chart" role="img" aria-label="' + esc(label) + '">' +
         '<div class="fnps-plot">' + grid + '<div class="fnps-cols">' + cols + "</div></div>" +
+        '<div class="fex-tip" role="tooltip" hidden></div>' +
       "</div>" +
       '<div class="fex-legend"><span><i class="fex-key fex-navy"></i>Added to the lists</span><span><i class="fex-key fex-gold"></i>Surveys sent</span></div>' +
       "</section>";
   }
 
+  // Week hover popup (2026-12-18, Chris: "the same way that the exec
+  // dashboard does"): Exec Dash's .fex-tip markup and styles (from
+  // ../order-placement/styles.css) and its show / hide / placement
+  // (exTipHtml / exBindTips in order placement's app.js, which this page
+  // does not load). Rows: added and sent, each with its eComm / branches
+  // split under All, and a note on weeks before the first stored send.
+  function tipHtml(w) {
+    var all = st.segment === "all";
+    function row(cls, label, v, sub) {
+      return '<div class="fex-tip__row' + (sub ? " fnps-tip__sub" : "") + '"><i' + (cls ? ' class="fex-key ' + cls + '"' : "") + "></i><span>" +
+        esc(label) + "</span><b>" + esc(fmt(v)) + "</b><em></em></div>";
+    }
+    function block(cls, label, k) {
+      return row(cls, label, weekVal(w, k)) +
+        (all ? row("", "eComm", w[k + "_ecomm"], true) + row("", "Branches", w[k + "_branches"], true) : "");
+    }
+    var h = '<div class="fex-tip__head">Week of ' + esc(dayLabel(w.week, true)) + "</div><div class=\"fex-tip__body\">" +
+      (all ? "" : '<div class="fex-tip__sub">' + esc(segLabel()) + "</div>") +
+      block("fex-navy", "Added to the lists", "entered") +
+      block("fex-gold", "Surveys sent", "sent");
+    // Weeks before the first stored send (summary.first_sent; the sync
+    // holds AskNicely's whole history, from 2026-07-01) say so, not just 0.
+    var first = String(((st.data || {}).summary || {}).first_sent || "").slice(0, 10);
+    var end = new Date(w.week + "T00:00:00Z"); end.setUTCDate(end.getUTCDate() + 7);
+    if (first && end <= new Date(first + "T00:00:00Z")) h += '<div class="fex-tip__note">No surveys stored before ' + esc(dayLabel(first, true)) + ".</div>";
+    else if (first && w.week < first) h += '<div class="fex-tip__note">First stored survey ' + esc(dayLabel(first, true)) + ".</div>";
+    return h + "</div>";
+  }
+  function hideTip(chart) {
+    var tip = chart.querySelector(".fex-tip");
+    if (tip) tip.hidden = true;
+    chart.querySelectorAll(".fnps-col--on").forEach(function (c) { c.classList.remove("fnps-col--on"); });
+  }
+  function showTip(col) {
+    var chart = col.closest(".fnps-chart");
+    var w = st.data && (st.data.weeks || [])[Number(col.getAttribute("data-i"))];
+    if (!chart || !w) return;
+    var tip = chart.querySelector(".fex-tip");
+    if (!tip.hidden && tip.getAttribute("data-i") === col.getAttribute("data-i")) return;
+    hideTip(chart);
+    col.classList.add("fnps-col--on");
+    tip.innerHTML = tipHtml(w);
+    tip.setAttribute("data-i", col.getAttribute("data-i"));
+    tip.hidden = false;
+    // Beside the column, flipped to the left near the right edge.
+    var box = chart.getBoundingClientRect(), c = col.getBoundingClientRect();
+    var left = c.right - box.left + 6;
+    if (left + tip.offsetWidth > box.width) left = c.left - box.left - tip.offsetWidth - 6;
+    tip.style.left = Math.max(0, left) + "px";
+    tip.style.top = "4px";
+  }
+  root.addEventListener("mouseover", function (e) {
+    var col = e.target.closest && e.target.closest(".fnps-col");
+    if (col) showTip(col);
+  });
+  root.addEventListener("mouseout", function (e) {
+    var chart = e.target.closest && e.target.closest(".fnps-chart");
+    if (chart && !(e.relatedTarget && chart.contains(e.relatedTarget) && e.relatedTarget.closest(".fnps-col"))) hideTip(chart);
+  });
+
+  // The search: every word must be in the contact's name, email (the
+  // send's or the HubSpot contact's), or order number; a word with 3 or
+  // more digits also matches the phone's digits, so (785) 555-0100,
+  // 785-555 and 5550100 all find the same contact.
+  function matchesQ(r) {
+    var q = st.q.trim().toLowerCase();
+    if (!q) return true;
+    var c = r.contact || {};
+    var hay = [r.name, r.email, r.order_id, phoneLabel(r.phone || ""), c.firstname, c.lastname]
+      .concat(c.emails || []).join(" ").toLowerCase();
+    var digits = [r.phone || ""].concat(c.phones || []).map(function (p) { return String(p).replace(/\D/g, ""); });
+    return q.split(/\s+/).every(function (w) {
+      if (hay.indexOf(w) !== -1) return true;
+      var d = w.replace(/\D/g, "");
+      return d.length >= 3 && digits.some(function (p) { return p.indexOf(d) !== -1; });
+    });
+  }
+
   function sortedRows() {
-    var rows = (st.data.contacts || []).filter(inSegment);
+    var rows = (st.data.contacts || []).filter(function (r) { return inSegment(r) && matchesQ(r); });
     var k = st.sort, sign = st.dir === "asc" ? 1 : -1;
     function v(r) {
       if (k === "name") return String(r.name || r.email || "").toLowerCase();
@@ -191,21 +295,21 @@
       return '<th class="' + (c.lead ? "fcu-lead" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '">' +
         '<button type="button" class="fcu-sort" data-sort="' + c.sort + '">' + esc(c.label) + ic + "</button></th>";
     }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
-    var body = rows.map(function (r) {
+    st.shown = rows;
+    var body = rows.map(function (r, i) {
       var sms = r.delivery === "sms";
       // SMS sends: the phone AskNicely texted (the report drops the made-up
       // ...@sms.asknice.ly address).
       var reach = sms ? (r.phone ? phoneLabel(r.phone) + " (SMS)" : "SMS") : r.email;
       var name = r.name || r.email || (sms ? "SMS contact" : "--");
       var match = r.matched_by ? esc(MATCH[r.matched_by] || r.matched_by) : '<span class="fnps-unmatched">Unmatched</span>';
-      var nameCell = r.hs_contact_id
-        ? '<a class="fcu-name" href="' + esc(HS_CONTACT + r.hs_contact_id) + '" target="_blank" rel="noopener">' + esc(name) + "</a>"
-        : '<span class="fcu-name">' + esc(name) + "</span>";
+      // A row opens the contact sidebar (see openRow); "Open in HubSpot" is
+      // in the sidebar, so the name is plain text.
+      var nameCell = '<span class="fcu-name">' + esc(name) + "</span>";
       var answered = r.responded_at ? esc((r.answer == null ? "" : r.answer + ", ") + timeLabel(r.responded_at)) : '<span class="fcu-empty">--</span>';
-      return "<tr>" +
+      return '<tr data-row="' + i + '"' + (hasCustomer(r) ? ' class="fnps-open"' : ' title="' + esc(noCustomerText(r)) + '"') + ">" +
         '<td class="fcu-lead">' + nameCell + "</td>" +
         "<td>" + cell(reach) + "</td>" +
-        "<td>" + match + "</td>" +
         "<td>" + cell(r.segment) + "</td>" +
         '<td class="fcu-id">' + cell(r.order_id) + "</td>" +
         "<td>" + cell(r.writer) + "</td>" +
@@ -213,18 +317,21 @@
         '<td class="fnps-num">' + cell(fmt(r.sends)) + "</td>" +
         "<td>" + cell(timeLabel(r.opened_at)) + "</td>" +
         '<td title="' + esc(r.responded_at ? "Score " + r.answer : "") + '">' + answered + "</td>" +
+        "<td>" + match + "</td>" +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
     }).join("");
     // The report sends at most 2,000 contacts, newest send first.
     var more = total > all
       ? '<div class="fcu-foot">Showing the ' + fmt(all) + " contacts with the newest sends of " + fmt(total) + ".</div>" : "";
     return '<section class="fnps-list">' +
-      "<h2>Contacts surveyed, newest send first" + (st.segment === "all" ? "" : ", " + esc(segLabel())) + ' <span class="fcu-count">' + fmt(rows.length) + "</span></h2>" +
+      // Chris, 2026-12-18: "drop the newest send first. And put ... the number
+      // of contacts in brackets"; the count follows the filter.
+      "<h2>Contacts surveyed (" + fmt(rows.length) + ")</h2>" +
       '<p class="fex-desc">One row per HubSpot contact, over the weeks in the chart. Email surveys are matched to HubSpot by email, SMS surveys by phone. A survey that matches no contact is listed as Unmatched, one row per AskNicely contact.</p>' +
       '<div class="fcu-frame">' +
       (rows.length
         ? '<table class="fcu-grid"><thead>' + head + "</thead><tbody>" + body + "</tbody></table>" + more
-        : '<div class="fcu-empty-state">No surveys were sent in these weeks.</div>') +
+        : '<div class="fcu-empty-state">' + (st.q.trim() ? "No contacts match the filter." : "No surveys were sent in these weeks.") + "</div>") +
       "</div></section>";
   }
 
@@ -232,27 +339,40 @@
     root.querySelectorAll("[data-segment]").forEach(function (b) {
       b.setAttribute("aria-pressed", b.getAttribute("data-segment") === st.segment ? "true" : "false");
     });
+    root.querySelectorAll("[data-range]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-range") === st.range ? "true" : "false");
+    });
     if (!st.data) return;
     var s = st.data.summary || {};
     root.querySelector('[data-cell="fresh"]').textContent = s.last_send_sync ? "Sends updated daily, last on " + timeLabel(s.last_send_sync) : "";
     // Keep the table's sideways scroll across a sort or filter.
+    root.querySelector('[data-cell="body"]').innerHTML = totalsHtml(s) + chartHtml(st.data.weeks || []);
+    root.querySelector('[data-cell="search"]').hidden = false;
+    renderList();
+  }
+  // The table alone (the search redraws only this).
+  function renderList() {
     var frame = root.querySelector(".fcu-frame");
     var x = frame ? frame.scrollLeft : 0;
-    root.querySelector('[data-cell="body"]').innerHTML = totalsHtml(s) + chartHtml(st.data.weeks || []) + tableHtml();
+    root.querySelector('[data-cell="list"]').innerHTML = tableHtml();
     frame = root.querySelector(".fcu-frame");
     if (frame) frame.scrollLeft = x;
   }
 
   function showError(msg) {
+    root.querySelector('[data-cell="search"]').hidden = true;
+    root.querySelector('[data-cell="list"]').innerHTML = "";
     root.querySelector('[data-cell="body"]').innerHTML = '<div class="fop-alert fop-alert--error">' + esc(msg) + "</div>";
   }
 
   function load() {
-    fetch(API, { headers: { Accept: "application/json" } })
+    var seq = ++st.seq;
+    fetch(API + "?weeks=" + encodeURIComponent(rangeWeeks()), { headers: { Accept: "application/json" } })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (body) { return { ok: res.ok, status: res.status, body: body }; });
       })
       .then(function (r) {
+        if (seq !== st.seq) return;   // a newer range was picked meanwhile
         if (!r.ok || !r.body || !r.body.success) {
           showError((r.body && r.body.error) || "The report could not be loaded (" + r.status + ").");
           return;
@@ -260,11 +380,93 @@
         st.data = r.body;
         render();
       })
-      .catch(function () { showError("The report could not be loaded. Check your connection and reload."); });
+      .catch(function () { if (seq === st.seq) showError("The report could not be loaded. Check your connection and reload."); });
+  }
+
+  function hasCustomer(r) {
+    return !!(r.contact && r.contact.customers && r.contact.customers.length);
+  }
+  function noCustomerText(r) {
+    return r.hs_contact_id ? "No customer is linked to this contact in HubSpot." : "This survey matches no HubSpot contact, so there is no customer to open.";
+  }
+
+  // ── Contact sidebar (2026-12-18, Chris: "clicking on the contact should
+  // open that contacts customer ... in the side tab ... in the same way as it
+  // works on the contact page"): order placement's own contact sidebar and
+  // customer panel (FbContactSidebar.mount in ../order-placement/app.js,
+  // loaded by index.html, as on Outlook Sync and Product Lookup). A row opens
+  // the contact on its Customers tab; a customer there opens the customer
+  // panel. The report sends each matched contact shaped like the Contacts
+  // page's rows (r.contact). Mounted on first use outside #app, since
+  // render() replaces #app's contents.
+  var kit = null;
+  function contactKit() {
+    if (kit || !window.FbContactSidebar) return kit;
+    var host = document.createElement("div");
+    host.className = "fnps-panel-host";
+    document.body.appendChild(host);
+    kit = window.FbContactSidebar.mount(host, {});
+    return kit;
+  }
+  var toastTimer = 0;
+  function toast(msg) {
+    var t = document.querySelector(".fnps-toast");
+    if (!t) {
+      t = document.createElement("div");
+      t.className = "fnps-toast";
+      t.setAttribute("role", "status");
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 4000);
+  }
+  function openRow(r) {
+    // No customer: a note, and the row stays unlinked (Chris, 2026-12-18:
+    // "If a contact has no customer, say so on click").
+    if (!hasCustomer(r)) { toast(noCustomerText(r)); return; }
+    var k = contactKit();
+    if (!k) { toast("The contact sidebar could not load. Reload the page."); return; }
+    k.openContact(r.contact, { tab: "customers" });
   }
 
   root.addEventListener("click", function (e) {
     var b;
+    // A table row (not a header button): the contact sidebar.
+    var tr = e.target.closest && e.target.closest("tr[data-row]");
+    if (tr && st.shown && !e.target.closest("a, button")) {
+      var r0 = st.shown[Number(tr.getAttribute("data-row"))];
+      if (r0) openRow(r0);
+      return;
+    }
+    // Tap a week (phones): its popup; tap elsewhere hides it.
+    var col = e.target.closest && e.target.closest(".fnps-col");
+    root.querySelectorAll(".fnps-chart").forEach(function (c) { if (!col || !c.contains(col)) hideTip(c); });
+    if (col) showTip(col);
+    if ((b = e.target.closest('[data-action="clear"]'))) {
+      var qb = root.querySelector("#fnps-q");
+      qb.value = "";
+      setQ("");
+      qb.focus();
+      return;
+    }
+    if ((b = e.target.closest("[data-range]"))) {
+      var rg = b.getAttribute("data-range");
+      if (rg === st.range) return;
+      st.range = rg;
+      var u = new URL(window.location.href);
+      if (rg === "all") u.searchParams.set("range", "all"); else u.searchParams.delete("range");
+      history.replaceState(null, "", u.toString());
+      // The whole report reloads for the new weeks; the search box stays.
+      st.data = null;
+      render();
+      root.querySelector('[data-cell="list"]').innerHTML = "";
+      root.querySelector('[data-cell="search"]').hidden = true;
+      root.querySelector('[data-cell="body"]').innerHTML = '<div class="fnps-loading"><span class="fop-spinner" aria-hidden="true"></span> Loading the report…</div>';
+      load();
+      return;
+    }
     if ((b = e.target.closest("[data-segment]"))) {
       st.segment = b.getAttribute("data-segment");
       render();
@@ -275,6 +477,18 @@
       else { st.sort = s; st.dir = /_at$|^sends$/.test(s) ? "desc" : "asc"; }
       render();
     }
+  });
+
+  function setQ(v) {
+    st.q = v;
+    root.querySelector('[data-action="clear"]').hidden = !v;
+    if (st.data) renderList();
+  }
+  root.addEventListener("input", function (e) {
+    if (e.target && e.target.id === "fnps-q") setQ(e.target.value);
+  });
+  root.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && e.target && e.target.id === "fnps-q" && e.target.value) { e.target.value = ""; setQ(""); }
   });
 
   // auth.js sets FB_USER once signed in (otherwise it shows its sign-in).
