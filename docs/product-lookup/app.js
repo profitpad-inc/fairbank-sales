@@ -45,6 +45,14 @@
   // Bill To / Ship To flag); ?q=.<id>&owner=all finds one customer.
   var CUSTOMERS = "https://n8n.fairbankequipment.com/webhook/e-order-placement/customers";
   var ORDER_PAGE = "../order-placement/";
+  // A link into order placement keeps ?e_user_id= (acting as another rep,
+  // auth.js) so the next page stays on that rep (2026-12-18, on request:
+  // "clicking on an order loses my e_user_id"). path may already have a
+  // query string; returns it with &e_user_id= added when acting.
+  function orderLink(path) {
+    var act = new URLSearchParams(window.location.search).get("e_user_id");
+    return act ? path + (path.indexOf("?") < 0 ? "?" : "&") + "e_user_id=" + encodeURIComponent(act) : path;
+  }
   // How many times each product has been ordered (user, 2026-12-18: "sort
   // desc in product lookup by that"): a one-off snapshot, product id →
   // distinct Eclipse orders with a line for it (Bid and Cancel left out),
@@ -206,7 +214,7 @@
         "</div>" +
         '<div class="fop-hint">↑ ↓ to move, Enter to pick. Every word must be in the product name; the most ordered come first. Prefix with a dot (.1000) to search by ID.</div>' +
         "</div>" +
-        '<a class="fop-xlink" href="../order-placement/">Place an order</a>' +
+        '<a class="fop-xlink" href="' + esc(orderLink(ORDER_PAGE)) + '">Place an order</a>' +
         "</div>"
       );
     }
@@ -644,7 +652,7 @@
         var live = o.generations.filter(function (g) { return g.status !== "Cancel"; });
         var qty = (live.length ? live : o.generations).reduce(function (t, g) { return g.qty == null ? t : t + g.qty; }, 0);
         var uom = o.generations.map(function (g) { return g.uom; }).filter(Boolean)[0] || "";
-        return '<a class="fop-order pl-row" href="' + esc(ORDER_PAGE + "?e_sorder_id=" + encodeURIComponent(g0.e_sorder_id)) + '">' +
+        return '<a class="fop-order pl-row" href="' + esc(orderLink(ORDER_PAGE + "?e_sorder_id=" + encodeURIComponent(g0.e_sorder_id))) + '">' +
           '<span class="fop-order__top"><b>' + esc(o.order_id) + "</b>" +
           '<span class="fop-order__date">' + esc(dateText(o.order_date)) + "</span></span>" +
           '<span class="fop-order__mid fop-muted">' + esc(g0.ship_to_name || "") + (g0.ship_to_id ? " (" + esc(g0.ship_to_id) + ")" : "") +
@@ -674,7 +682,7 @@
           (c.bill_to_id && c.bill_to_id !== c.id ? " · Bill-to " + esc(c.bill_to_id) : "") + "</span>" +
           '<span class="fop-order__total pl-cust__qty">Qty ' + esc(qtyText(c.qty)) + (c.uom ? " " + esc(c.uom) : "") + "</span></span>";
         return c.id
-          ? '<a class="fop-order pl-row" href="' + esc(ORDER_PAGE + "?e_customer_id=" + encodeURIComponent(c.id)) + '">' + inner + "</a>"
+          ? '<a class="fop-order pl-row" href="' + esc(orderLink(ORDER_PAGE + "?e_customer_id=" + encodeURIComponent(c.id))) + '">' + inner + "</a>"
           : '<div class="fop-order pl-row pl-row--plain">' + inner + "</div>";
       }).join("") + "</div>";
     }
@@ -731,7 +739,7 @@
       // placement's customer panel here (openCustomerPanel()). Level
       // customers are not clickable (on request, 2026-12-09).
       var open = level ? '<div class="pl-cust-static">' :
-        '<a class="pl-cust-open" data-action="open-customer" href="' + esc(ORDER_PAGE + "customers/?open=" + encodeURIComponent(c.e_customer_id)) + '" title="Open the customer">';
+        '<a class="pl-cust-open" data-action="open-customer" href="' + esc(orderLink(ORDER_PAGE + "customers/?open=" + encodeURIComponent(c.e_customer_id))) + '" title="Open the customer">';
       return open +
         '<div class="pl-cust__top">' +
         '<span class="fcu-namepills">' +
