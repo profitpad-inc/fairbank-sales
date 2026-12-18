@@ -3,7 +3,8 @@
 // ===========================================================================
 //
 //   1. Search: the rep types a product name, catalog number or Eclipse id
-//      and picks a product (HubSpot products).
+//      and picks a product (Eclipse products); results are sorted by how
+//      many times each was ordered (product-order-counts.json, a snapshot).
 //   2. Product, three tabs:
 //      - Product (the default; the old Product Inquiry page folded in,
 //        2026-12-08, on request): pick a customer, then that customer's
@@ -44,6 +45,12 @@
   // Bill To / Ship To flag); ?q=.<id>&owner=all finds one customer.
   var CUSTOMERS = "https://n8n.fairbankequipment.com/webhook/e-order-placement/customers";
   var ORDER_PAGE = "../order-placement/";
+  // How many times each product has been ordered (user, 2026-12-18: "sort
+  // desc in product lookup by that"): a one-off snapshot, product id →
+  // distinct Eclipse orders with a line for it (Bid and Cancel left out),
+  // from the warehouse's e_sorder_lines. Product search results are sorted
+  // by it, most ordered first.
+  var ORDER_COUNTS_URL = "product-order-counts.json";
   var COST_KEY = "pl-show-cost"; // the "Cost and margin" switch, remembered
   var LEVELS_KEY = "pl-level-customers-2"; // the level customers' records (with address), kept a day
   var LEVELS_TTL = 24 * 60 * 60 * 1000;
@@ -197,7 +204,7 @@
         'placeholder="Type at least 2 characters…" role="combobox" aria-expanded="false" aria-controls="pl-search-list">' +
         '<div class="fop-ac__list pl-ac__list" id="pl-search-list" role="listbox"></div>' +
         "</div>" +
-        '<div class="fop-hint">↑ ↓ to move, Enter to pick. Every word must be in the product name. Prefix with a dot (.1000) to search by ID.</div>' +
+        '<div class="fop-hint">↑ ↓ to move, Enter to pick. Every word must be in the product name; the most ordered come first. Prefix with a dot (.1000) to search by ID.</div>' +
         "</div>" +
         '<a class="fop-xlink" href="../order-placement/">Place an order</a>' +
         "</div>"
@@ -209,9 +216,37 @@
     var AC_IDS = { product: "pl-search", customer: "pl-cust" };
 
     function acItemHtml(kind, it) {
-      return kind === "customer"
-        ? '<span class="fop-badge">' + esc(it.e_customer_id) + "</span> " + esc(it.name || "-")
-        : '<span class="fop-badge">' + esc(it.e_product_id) + "</span> " + esc(oneLine(it.name) || "-");
+      if (kind === "customer") return '<span class="fop-badge">' + esc(it.e_customer_id) + "</span> " + esc(it.name || "-");
+      var n = orderCount(it.e_product_id);
+      var count = n ? '<span class="pl-ac__n" title="Times ordered (as of ' + esc(orderCounts.asOf) + ')">' +
+        n.toLocaleString("en-US") + (n === 1 ? " order" : " orders") + "</span>" : "";
+      return count + '<span class="fop-badge">' + esc(it.e_product_id) + "</span> " + esc(oneLine(it.name) || "-");
+    }
+
+    // ── Order counts (product-order-counts.json, loaded once) ──
+    var orderCounts = { by: null, asOf: "", ready: null };
+
+    function loadOrderCounts() {
+      if (!orderCounts.ready) {
+        orderCounts.ready = fetch(ORDER_COUNTS_URL).then(function (res) {
+          return res.ok ? res.json() : {};
+        }).then(function (d) {
+          orderCounts.by = (d && d.counts) || {};
+          orderCounts.asOf = (d && d.as_of) || "";
+        }).catch(function () { orderCounts.by = {}; /* search still works, unsorted */ });
+      }
+      return orderCounts.ready;
+    }
+
+    function orderCount(id) { return (orderCounts.by && orderCounts.by[String(id)]) || 0; }
+
+    // Most ordered first; an exact id match (.1000) stays on top, and ties
+    // keep the flow's order (by name). Array.prototype.sort is stable.
+    function sortByOrders(items, q) {
+      var id = String(q || "").replace(/^\.\s*/, "");
+      return items.slice().sort(function (a, b) {
+        return (b.e_product_id === id) - (a.e_product_id === id) || orderCount(b.e_product_id) - orderCount(a.e_product_id);
+      });
     }
 
     function acRender(kind, items, message, more) {
@@ -261,9 +296,10 @@
       if (document.activeElement !== input) return;
       if (q.length < 2) { acClose(); return; }
       acRender("product", [], "Searching…");
-      getJson({ q: q }).then(function (d) {
+      Promise.all([getJson({ q: q }), loadOrderCounts()]).then(function (r) {
+        var d = r[0];
         if (document.activeElement !== input || input.value.trim() !== q) return;
-        var items = d.products || [];
+        var items = sortByOrders(d.products || [], q);
         var more = d.total > items.length ? "Showing " + items.length + " of " + d.total.toLocaleString("en-US") + ". Keep typing to narrow it down." : null;
         acRender("product", items, items.length ? null : "No matches", more);
       }).catch(function (err) {
@@ -1014,6 +1050,7 @@
     window.addEventListener("popstate", function () { start(); });
 
     function start() {
+      loadOrderCounts(); // fetched once, ahead of the first search
       var p = new URLSearchParams(window.location.search);
       var id = String(p.get("e_product_id") || "").trim();
       var v = p.get("view");

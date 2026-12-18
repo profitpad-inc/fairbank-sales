@@ -83,6 +83,47 @@
     settings: N8N + "e-order-placement/settings",
     inquiry: N8N + "fairbank-product-inquiry",
   };
+
+  // Times each product was ordered (2026-12-18, on request: "it should do
+  // that anywhere it looks up products"): the same one-off snapshot Product
+  // Lookup sorts by, docs/product-lookup/product-order-counts.json
+  // ({ as_of, note, counts: { "<product id>": n } }). Resolved against this
+  // script's own URL, since pages one folder deeper load it too. Fetched
+  // once per page load, only when a product search is first used; until it
+  // arrives (or if it fails) results stay in the flow's order.
+  var ORDER_COUNTS_URL = (function () {
+    var rel = "../product-lookup/product-order-counts.json";
+    try { return new URL(rel, (document.currentScript && document.currentScript.src) || window.location.href).href; }
+    catch (e) { return rel; }
+  })();
+  var orderCounts = { by: null, asOf: "", ready: null };
+  function loadOrderCounts() {
+    if (!orderCounts.ready) {
+      orderCounts.ready = fetch(ORDER_COUNTS_URL).then(function (res) {
+        return res.ok ? res.json() : {};
+      }).then(function (d) {
+        orderCounts.by = (d && d.counts) || {};
+        orderCounts.asOf = (d && d.as_of) || "";
+      }).catch(function () { orderCounts.by = {}; });
+    }
+    return orderCounts.ready;
+  }
+  function orderCount(id) { return (orderCounts.by && orderCounts.by[String(id)]) || 0; }
+  // Most ordered first; an exact id match (".1000") stays on top, and ties
+  // keep the flow's order (Array.prototype.sort is stable).
+  function sortByOrders(items, q) {
+    if (!orderCounts.by) return items;
+    var id = String(q || "").trim().replace(/^\.\s*/, "");
+    return items.slice().sort(function (a, b) {
+      return (String(b.e_product_id) === id) - (String(a.e_product_id) === id) || orderCount(b.e_product_id) - orderCount(a.e_product_id);
+    });
+  }
+  // The small muted "N orders" on the right of a product result, or "".
+  function orderCountHtml(id) {
+    var n = orderCount(id);
+    return n ? '<span class="fop-ac__n" title="Times ordered (as of ' + esc(orderCounts.asOf) + ')">' +
+      n.toLocaleString("en-US") + (n === 1 ? " order" : " orders") + "</span>" : "";
+  }
   var HS_COMPANY = "https://app.hubspot.com/contacts/43793456/record/0-2/";
   // Customer panel's Open in Google Maps (2026-12-02): + the address.
   var GMAPS_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
@@ -434,7 +475,8 @@
     "8": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [89, "08-Shipping"], [90, "08-Counter", "default"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "9": [[55, "09-Laser1-LP36", "default"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "12": [[55, "09-Laser1-LP36"], [58, "12-Reports1-Lp34", "hidden"], [59, "06-Shipping"], [65, "12-Shipping", "default"], [67, "14-Shipping"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
-    "14": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [61, "14-Counter"], [65, "12-Shipping"], [67, "14-Shipping", "default"], [68, "14-BudOffice", "hidden"], [69, "14-Accounting2", "hidden"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [82, "14-EdOffice", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [95, "Brothers Model HL-L6200DW", "hidden"], [97, "17-Shipping"]],
+    // Stockton: 14-Shipping (default) first, then Blaine's printer (2026-12-18, on request).
+    "14": [[67, "14-Shipping", "default"], [95, "Blaine's printer"], [55, "09-Laser1-LP36"], [59, "06-Shipping"], [61, "14-Counter"], [65, "12-Shipping"], [68, "14-BudOffice", "hidden"], [69, "14-Accounting2", "hidden"], [72, "15-Shipping"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [82, "14-EdOffice", "hidden"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "15": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [65, "12-Shipping"], [67, "14-Shipping"], [71, "15-ManagerOffice", "hidden"], [72, "15-Shipping", "default"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [83, "Fresno Counter"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "16": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [62, "16-Warehouse"], [63, "16-Marlon", "hidden"], [65, "12-Shipping"], [67, "14-Shipping"], [72, "15-Shipping"], [76, "16-Counter", "default"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping"]],
     "17": [[55, "09-Laser1-LP36"], [59, "06-Shipping"], [62, "16-Warehouse"], [65, "12-Shipping"], [66, "17-Counter"], [67, "14-Shipping"], [72, "15-Shipping"], [73, "17-IP50-HPColorLaserJetProMFPM479", "hidden"], [74, "17-IP42-HPPageWidePro", "hidden"], [75, "17-IP114", "hidden"], [77, "02-Shipping"], [78, "05-Shipping"], [79, "03-Shipping"], [85, "01-Warehouse1-LP16"], [90, "08-Counter"], [91, "07-Shipping"], [94, "04- Shipping"], [97, "17-Shipping", "default"]],
@@ -2467,6 +2509,27 @@
       });
     }
 
+    // PO required (2026-12-18, on request): Eclipse answers 400 "PO Number
+    // is Required" to an order with a blank PO when the customer's
+    // poNumberRequired is set (S2753206.0001). e-order-placement/customer
+    // sends it as po_required on each party, with default_po
+    // (defaultPoNumber); a party without the field counts as not required,
+    // so this does nothing until the flow sends it. A bill-to default PO is
+    // what create-order sends for a blank one, so then nothing is needed.
+    // Orders only (Place Order, Pick Up Now, Convert to Order, Update
+    // Order); bids are left alone (no sign Eclipse refuses a bid without a
+    // PO).
+    var PO_REQUIRED_MSG = "Enter the Customer P/O #: this customer requires one.";
+    function poRequired() {
+      var bt = (state.customer && state.customer.bill_to) || {};
+      var st = state.shipTo || {};
+      if (bt.po_required !== true && st.po_required !== true) return false;
+      return !String(bt.default_po || "").trim();
+    }
+    function poMissingReason() {
+      return poRequired() && !String(state.header.po || "").trim() ? PO_REQUIRED_MSG : "";
+    }
+
     function placeBlockedReason(mode) {
       var h = state.header;
       if (!filledLines().length && !customLines().length) return "Add at least one product with a quantity.";
@@ -2483,6 +2546,7 @@
         // too, like a new bid, and so is the ship date (2026-10-23).
         if (mode === "convert" && customLines().length) return "An order with custom lines can only be placed as a bid.";
         if (shipProblem()) return shipProblem().msg;
+        if (mode === "convert" && poMissingReason()) return poMissingReason();
         if (!user.e_user_id) return "Sign in again: no Eclipse user on this session.";
         if (mode === "convert") return null;
         if (dupGenerationReason("Bid")) return dupGenerationReason("Bid");
@@ -2496,6 +2560,7 @@
       // order (2026-10-23; a bid could go without a ship via before), on
       // every branch row (2026-11-04).
       if (shipProblem()) return shipProblem().msg;
+      if (mode === "order" && poMissingReason()) return poMissingReason();
       if (String(h.email || "").trim() && !EMAIL_RE.test(String(h.email).trim().toLowerCase())) return "Enter a valid email.";
       if (!user.e_user_id) return "Sign in again: no Eclipse user on this session.";
       return null;
@@ -2935,7 +3000,7 @@
         "</div>" +
         '<div class="fop-hint">↑ ↓ to move, Enter to pick. Prefix with a dot (.12345) to search by ID. Start with an S (S2741194) to find an order.</div>' +
         "</div>" +
-        '<div class="fop-row fop-xlinks"><a class="fop-xlink" href="../product-lookup/">Find an order by product</a>' +
+        '<div class="fop-row fop-xlinks"><a class="fop-xlink" href="../product-lookup/">Product lookup</a>' +
         // Opens the Customers page with the New customer panel open
         // (2026-11-26, on request).
         '<a class="fop-xlink" href="' + esc(newCustomerUrl({ create: "1" }).replace(/^new-customer\//, "customers/")) + '">New customer</a></div>' +
@@ -3208,6 +3273,8 @@
     }
     function requiredMark(key, branch) {
       if (headLocked(key)) return false;
+      // PO: only for a customer that requires one (poRequired()).
+      if (key === "po") return poRequired();
       return key !== "shippingInstructions" || shipOf(branch || "").shipVia === "SEE INSTRUCTION";
     }
     function refreshRequiredMarks() {
@@ -3354,7 +3421,7 @@
 
     function poField(cls) {
       var h = state.header;
-      return field("Customer P/O #", '<input class="fop-input" data-head="po" maxlength="30" value="' + esc(h.po) + '"' + lockAttr("po") + ">", cls);
+      return field("Customer P/O #", '<input class="fop-input" data-head="po" maxlength="30" value="' + esc(h.po) + '"' + lockAttr("po") + ">", cls, "po");
     }
 
     // Escaped text with every http(s) URL turned into a link (new tab).
@@ -6644,7 +6711,7 @@
           var badge = kind === "customer" ? it.e_customer_id : it.e_product_id;
           var label = kind === "customer" ? it.name : it.description;
           return '<div class="fop-ac__item' + (i === 0 ? " fop-ac__item--active" : "") + '" data-ac="' + i + '" role="option">' +
-            '<span class="fop-badge">' + esc(badge) + "</span> " + esc(label || "-") + "</div>";
+            (kind === "customer" ? "" : orderCountHtml(it.e_product_id)) + '<span class="fop-badge">' + esc(badge) + "</span> " + esc(label || "-") + "</div>";
         }).join("");
       }
       list.classList.add("fop-ac__list--open");
@@ -6793,11 +6860,14 @@
         return;
       }
       acRender(input, kind, r, [], "Searching…");
+      // Product and variation searches: most ordered first (sortByOrders()).
+      if (kind !== "customer") loadOrderCounts();
       var req = kind === "customer"
         ? getJson(API.inquiry, { e_customer_name: q }).then(function (d) { return d.e_customers || []; })
         : getJson(API.inquiry, { e_customer_id: pricingCustomerId(), e_product_name: q }).then(function (d) { return d.e_products || []; });
       req.then(function (items) {
         if (document.activeElement !== input || input.value.trim() !== q) return;
+        if (kind !== "customer") items = sortByOrders(items, q);
         if (kind === "product") items = freightFirst(items, q);
         acRender(input, kind, r, items, items.length ? null : "No matches");
       }).catch(function (err) {
@@ -6834,6 +6904,7 @@
         blocked === "Pick a ship branch." ? "shipBranch" :
         blocked === "Pick a ship via." ? "shipVia" :
         blocked === "Enter a valid email." ? "email" :
+        blocked === PO_REQUIRED_MSG ? "po" :
         blocked === deliCcReason() ? "shipVia" :
         blocked === "Pick a ship date." ? "shipDate" :
         blocked === "Pick a required date." || blocked === "Required date cannot be before ship date." ? "requiredDate" : null;
@@ -7063,6 +7134,7 @@
     function orderUpdateBlockedReason() {
       if (!orderFieldsOnly()) return "Only an order that is not invoiced or cancelled can be changed here.";
       if (!orderFieldChanges().length) return "No changes to save.";
+      if (poMissingReason()) return poMissingReason();
       if (seeInstructionReason()) return seeInstructionReason();
       if (!user.e_user_id) return "Sign in again: no Eclipse user on this session.";
       return null;
@@ -7874,8 +7946,9 @@
       if (state.customModal && t.hasAttribute("data-cf")) { onCustomField(t); return; }
       if (state.cancelAsk && t.hasAttribute("data-lost")) { onCancelLostField(t); return; }
       // An existing order's PO: live, so Update Bid / Update Order turn on as
-      // the rep types.
-      if (state.existing && t.getAttribute("data-head") === "po") { state.header.po = t.value; refreshTotals(); return; }
+      // the rep types. Same for a new order when the customer requires a PO
+      // (poRequired()), so Place Order turns on as it is typed.
+      if ((state.existing || poRequired()) && t.getAttribute("data-head") === "po") { state.header.po = t.value; refreshTotals(); return; }
       if (state.logModal && t.hasAttribute("data-log-note")) {
         state.logNote.text = t.value;
         autosize(t);
@@ -8051,7 +8124,7 @@
         openLine();
         markSelectedRow();
         refreshCustomStrips();
-        if (state.focus.c === 0) tileProduct(state.focus.r, false);
+        if (state.focus.c === 0) { tileProduct(state.focus.r, false); loadOrderCounts(); }
         if (state.focus.c === 1) showQty(state.focus.r);
         if (sideLayout && state.focus.r !== sideRow) refreshSide();
         moveStrips();
@@ -10300,6 +10373,33 @@
     if (kind === "num") return dir === "asc" ? "Fewest first" : "Most first";
     return dir === "asc" ? "A to Z" : "Z to A";
   }
+  // Keeps a table's sideways scroll across a sort (2026-12-18, user report:
+  // "when you click the arrow to sort, it resets the horizontal scroll").
+  // Sorts that ask the server (Customers, Contacts, Orders, All Customers)
+  // clear the rows and show a spinner first, so the frame shrinks and its
+  // scrollLeft drops to 0. Call before the sort's load() or render(): each
+  // redraw of the frame puts scrollLeft back, until one shows table rows,
+  // or shows neither a table nor a spinner (an error or an empty list).
+  // A newer call replaces an older one; it gives up after 40 seconds.
+  function cuKeepScrollX(frame) {
+    if (frame._keepX) frame._keepX.disconnect();
+    frame._keepX = null;
+    var x = frame.scrollLeft;
+    if (!x || typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      var grid = frame.querySelector(".fcu-grid");
+      if (grid) frame.scrollLeft = x;
+      if ((grid && grid.querySelector("tbody tr")) || (!grid && !frame.querySelector(".fop-spinner"))) stop();
+    });
+    function stop() {
+      obs.disconnect();
+      if (frame._keepX === obs) frame._keepX = null;
+    }
+    frame._keepX = obs;
+    obs.observe(frame, { childList: true, subtree: true });
+    setTimeout(stop, 40000);
+  }
+
   // opts: [{ sort, label, kind }]. Its buttons carry data-sort, so the
   // page's own sort handler runs (same column: flip; new column: its
   // default direction), as a header click does.
@@ -11569,8 +11669,15 @@
       var c = mailCache[String(r.hs_id)];
       return c ? (Number(c.total) || c.emails.length || 0) : null;
     }
+    // 1,000 and up read 1.2k, 10k and up 12k (2026-12-18, so the four tabs
+    // keep to one line); the title keeps the exact number.
+    function tabCountText(n) {
+      if (n < 1000) return String(n);
+      var k = n / 1000;
+      return (k < 10 ? (Math.floor(k * 10) / 10).toString() : String(Math.floor(k))) + "k";
+    }
     function tabCountHtml(key, n) {
-      return '<span class="fcu-tab-n" data-tab-n="' + key + '"' + (n == null ? " hidden" : "") + ">" + (n == null ? "" : esc(n.toLocaleString("en-US"))) + "</span>";
+      return '<span class="fcu-tab-n" data-tab-n="' + key + '"' + (n == null ? " hidden" : ' title="' + esc(n.toLocaleString("en-US")) + '"') + ">" + (n == null ? "" : esc(tabCountText(n))) + "</span>";
     }
     function paintTabCounts(r) {
       if (!r || kit.selected !== r) return;
@@ -11579,7 +11686,8 @@
         if (!el) return;
         var n = tabCount(r, key);
         el.hidden = n == null;
-        el.textContent = n == null ? "" : n.toLocaleString("en-US");
+        el.textContent = n == null ? "" : tabCountText(n);
+        if (n == null) el.removeAttribute("title"); else el.title = n.toLocaleString("en-US");
       });
     }
 
@@ -14498,6 +14606,7 @@
         // and dates biggest / newest first.
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         else { st.sort = s; st.dir = s === "name" || s === "flag" ? "asc" : "desc"; }
+        cuKeepScrollX(frame);
         load(false);
       } else if (t.closest('[data-action="create"]')) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
@@ -14990,6 +15099,7 @@
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         else { st.sort = s; st.dir = s === "email_count" ? "desc" : "asc"; }
         keepSort();
+        cuKeepScrollX(frame);
         load(false);
       } else if (t.closest('[data-action="more"]')) {
         if (!st.loading) load(true);
@@ -15334,6 +15444,7 @@
         var s = b.getAttribute("data-sort");
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         else { st.sort = s; st.dir = s === "name" ? "asc" : "desc"; }
+        cuKeepScrollX(frame);
         load(false);
       } else if (t.closest('[data-action="more"]')) {
         if (st.next && !st.loading) load(true);
@@ -15521,9 +15632,10 @@
   var REPORTS_API = N8N + "e-order-placement/reports";
   // Button order (2026-11-26, on request): New Customers, Leaky Bucket,
   // Equipment Prospects, Parts Prospects, Top Customers. The page opens on
-  // Leaky Bucket (RP_START, on request) unless ?report= names another; the
-  // URL drops ?report= when the start report is picked.
-  var RP_START = "leaky";
+  // All Customers (RP_START; was Leaky Bucket until 2026-12-18, on request:
+  // "have project harvest default to all customer") unless ?report= names
+  // another; the URL drops ?report= when the start report is picked.
+  var RP_START = "all";
   var RP_REPORTS = [
     { key: "new", label: "New Customers", short: "New", desc: "Customers created this year with $0 revenue so far. Only customers with an Eclipse ID." },
     { key: "leaky", label: "Leaky Bucket", short: "Leaky", desc: "Customers who have spent less with us this year to date than at the same point last year, biggest drop first. The 25 largest." },
@@ -16336,6 +16448,7 @@
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         else { st.sort = s; st.dir = col.kind === "text" || col.kind === "notes" ? "asc" : "desc"; }
         // All Customers sorts on the server, from the first page again.
+        cuKeepScrollX(frame);
         if (serverSearch()) load(); else render();
       } else if (t.closest('[data-action="more"]')) {
         st.moreError = false;
@@ -17471,6 +17584,7 @@
         if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
         // Last login starts newest first.
         else { st.sort = s; st.dir = s === "last_login" ? "desc" : "asc"; }
+        cuKeepScrollX(frame);
         render();
       } else if (t.closest('[data-action="retry"]')) {
         load();

@@ -3640,26 +3640,37 @@ button.fpu-serial:hover { background: var(--row-hover); }
   .fcu-summary { margin: 0 16px 10px; }
   .fpu-pane { padding: 0 16px 24px; }
   .fpu-stick { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
-  /* Customer / Contacts / Emails / Purchases on one line (2026-12-10, on
-     request, 393px phones): tighter padding, the tabs share the row. */
-  .fcu-tabs { flex-wrap: nowrap; gap: 2px; }
-  .fcu-tabs .fop-tab { flex: 1 1 auto; padding: 8px 6px; text-align: center; }
   /* Sort toggle stays beside its heading (the phone rule makes toggles full width). */
   .fpu-h-row .fcu-toggle { flex: none; }
   .fpu-h-row .fcu-toggle button { flex: none; }
 }
-@media (max-width: 359px) {
-  .fcu-tabs .fop-tab { padding: 8px 3px; font-size: 13px; }
-}
-/* # contacts / # emails beside the panel's tab labels (2026-12-10, on
-   request); left out at 360px and narrower so the tabs stay on one line. */
+/* # contacts / # emails / # orders beside the panel's tab labels
+   (2026-12-10, on request). */
 .fcu-tab-n {
-  margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--chip-bg);
-  color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; display: inline-block;
+  margin-left: 5px; padding: 0 5px; border-radius: 8px; background: var(--chip-bg);
+  color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 16px; display: inline-block;
 }
 .fcu-tab-n[hidden] { display: none; }
-@media (max-width: 360px) {
-  .fcu-tab-n { display: none; }
+/* Customer / Contacts / Emails / Purchases always on one line (2026-12-10 for
+   phones; 2026-12-18 for every width, user report: "Purchases 685" wrapped
+   under the others). The panel narrows with the window and while the orders
+   panel is open, so the steps follow the tab row's own width (a container
+   query), not the window's: tighter padding and the tabs share the row, then
+   13px labels, then no counts. Counts of 1,000+ read 1.2k (tabCountText()). */
+.fcu-tabs { flex-wrap: nowrap; gap: 2px; container: fcu-tabs / inline-size; }
+.fcu-tabs .fop-tab { flex: 0 1 auto; min-width: 0; padding: 8px 10px; overflow: hidden; text-overflow: ellipsis; }
+@container fcu-tabs (max-width: 420px) {
+  .fcu-tabs .fop-tab { flex: 1 1 auto; padding: 8px 6px; text-align: center; }
+  .fcu-tabs .fcu-tab-n { margin-left: 4px; padding: 0 4px; }
+}
+@container fcu-tabs (max-width: 380px) {
+  .fcu-tabs .fop-tab { padding: 8px 4px; font-size: 13px; }
+}
+@container fcu-tabs (max-width: 340px) {
+  .fcu-tabs .fcu-tab-n { display: none; }
+}
+@container fcu-tabs (max-width: 260px) {
+  .fcu-tabs .fop-tab { padding: 8px 2px; font-size: 12.5px; }
 }
 /* Threads, iOS Gmail style (2026-12-07): the list's count badge, then the
    reader's stack of message cards. Collapsed: avatar, sender, date and a
@@ -4435,3 +4446,8 @@ html[data-theme="light"] .fud {
   .fud-total { font-size: 10px; }
   .fud-x span { font-size: 10px; }
 }
+
+/* Times ordered, on the right of each product search result (2026-12-18,
+   same as Product Lookup's .pl-ac__n). Small and muted; on phones the item
+   wraps (white-space: normal), so the count never pushes the list wider. */
+.fop-ac__n { float: right; margin-left: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

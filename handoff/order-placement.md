@@ -241,3 +241,11 @@ Checked in the browser pane against a static mock using the real `styles.css` at
 - The deals board deep link on the done step still needs `data-portal-id` and `data-view-id`. These are stripped by the local loader, so the link is hidden.
 
 **Speed fixes (2026-12-10, on request, flows published the same day; page not pushed yet):** see `handoff/speed-audit.md`, section "Build, 2026-12-10", for the changes to this area, the rollback versions and the test list.
+
+## 2026-12-18 changes (on request)
+
+- **Printer 95 at Stockton:** the branch 14 entry in `PRINTERS` (app.js), until now hidden as "Brothers Model HL-L6200DW", is now a visible printer, "Blaine's printer" (not the default). The picker lists printers in array order, so Stockton's list now starts with 14-Shipping (still the default) and then Blaine's printer (on request). Not checked against Eclipse's printer list.
+- **"Product lookup" link:** the customer search cross-link "Find an order by product" now reads "Product lookup". Sales Outreach's Tools item "Find order by product" was renamed the same way. Both still go to `../product-lookup/`.
+
+- **PO required (2026-12-18, on request):** `poRequired()` is true when the bill-to or ship-to has `po_required` and the bill-to has no `default_po`. Then Customer P/O # gets the red required star, and Place Order (so Pick Up Now too), Convert to Order and Update Order are blocked with "Enter the Customer P/O #: this customer requires one." (the PO box flashes). Bids are not blocked, since there is no evidence Eclipse refuses them, but the star still shows on a bid's PO. If the customer response has no `po_required` field, nothing changes, so it works only with the customer lookup flow change, which was published 2026-12-18 (see `handoff/flows-orders.md`). Cause: Eclipse answers 400 "PO Number is Required" (S2753206.0001).
+- **Product search sort (2026-12-18, on request):** the line product search and the custom-line variation search sort most ordered first, using `../product-lookup/product-order-counts.json`. It is resolved from app.js's URL and fetched once, when a product cell is first focused or searched. An exact .id match stays on top and ties keep the flow's order. Results stay unsorted until the file arrives, or if it fails to load. Each result shows a small muted "N orders" (`.fop-ac__n`).

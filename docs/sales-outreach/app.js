@@ -623,7 +623,7 @@
   // [key, label, link, only these logins (e_user_id; none = everyone)].
   var TOOLS = [
     ["order-placement", "Order placement", "../order-placement/"],
-    ["product-lookup", "Find order by product", "../product-lookup/"],
+    ["product-lookup", "Product lookup", "../product-lookup/"],
     ["new-customer", "New customer", "../order-placement/new-customer/"],
     ["sales-outreach", "Sales outreach", "../sales-outreach/", ["BECCHR"]],
   ];
