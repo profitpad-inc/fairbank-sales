@@ -166,12 +166,18 @@
       return '<span class="fnps-grid" style="bottom:' + f * 100 + '%"></span>' +
         '<span class="fnps-ytick" style="bottom:' + f * 100 + '%">' + fmt(top * f) + "</span>";
     }).join("");
+    // All time (31 weeks and growing) is too many for a value on every bar
+    // and a label under every week (they ran together, 2026-12-18 preview):
+    // past 16 weeks the values go (the popup has them) and every 4th week
+    // is labelled, counted back from this week.
+    var dense = weeks.length > 16;
     var cols = weeks.map(function (w, i) {
       var a = weekVal(w, "entered"), sn = weekVal(w, "sent");
+      var skip = dense && (weeks.length - 1 - i) % 4 !== 0;
       return '<div class="fnps-col" data-i="' + i + '">' +
         '<span class="fnps-bar fnps-bar--added" style="height:' + pct(a) + '"><b>' + fmt(a) + "</b></span>" +
         '<span class="fnps-bar fnps-bar--sent" style="height:' + pct(sn) + '"><b>' + fmt(sn) + "</b></span>" +
-        '<span class="fnps-x' + (i % 2 ? " is-odd" : "") + '">' + esc(dayLabel(w.week)) + "</span>" +
+        '<span class="fnps-x' + (i % 2 ? " is-odd" : "") + (skip ? " is-skip" : "") + '">' + esc(dayLabel(w.week)) + "</span>" +
         "</div>";
     }).join("");
     var label = "Per week, contacts added to the survey lists and surveys sent" + (st.segment === "all" ? "" : ", " + segLabel()) + ". " +
@@ -179,7 +185,7 @@
     return '<section class="fex-card">' +
       "<h2>Added to the lists vs. surveys sent, per week" + (st.segment === "all" ? "" : ", " + esc(segLabel())) + "</h2>" +
       '<p class="fex-desc">Weeks start Monday. Added counts a contact who joined both lists once; sent counts every survey, SMS included.</p>' +
-      '<div class="fnps-chart" role="img" aria-label="' + esc(label) + '">' +
+      '<div class="fnps-chart' + (dense ? " fnps-chart--dense" : "") + '" role="img" aria-label="' + esc(label) + '">' +
         '<div class="fnps-plot">' + grid + '<div class="fnps-cols">' + cols + "</div></div>" +
         '<div class="fex-tip" role="tooltip" hidden></div>' +
       "</div>" +
@@ -425,7 +431,13 @@
   function openRow(r) {
     // No customer: a note, and the row stays unlinked (Chris, 2026-12-18:
     // "If a contact has no customer, say so on click").
-    if (!hasCustomer(r)) { toast(noCustomerText(r)); return; }
+    // The sidebar of the contact before closes, so the note is not read as
+    // being about it (2026-12-18 preview).
+    if (!hasCustomer(r)) {
+      if (kit && kit.closeContact) kit.closeContact();
+      toast(noCustomerText(r));
+      return;
+    }
     var k = contactKit();
     if (!k) { toast("The contact sidebar could not load. Reload the page."); return; }
     k.openContact(r.contact, { tab: "customers" });

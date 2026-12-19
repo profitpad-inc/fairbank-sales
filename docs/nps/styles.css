@@ -5,6 +5,9 @@
 
 /* Contact search above the table (2026-12-18). */
 .fnps-search { margin-top: 20px; }
+/* .fcu-toolbar is display: flex, which beats the hidden attribute: the box
+   stays hidden until the report is in (found in the 2026-12-18 preview). */
+.fnps-search[hidden] { display: none; }
 .fnps-search .fcu-search { flex: 1 1 320px; max-width: 420px; }
 .fnps-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 
@@ -32,6 +35,11 @@ html:not([data-theme="light"]) .fnps-bar--added { box-shadow: inset 0 0 0 1px rg
   white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .fnps-x { position: absolute; top: 100%; left: 0; right: 0; padding-top: 6px; text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* Many weeks (All time, app.js dense): no values on the bars, every 4th
+   week labelled, and the label may be wider than its week. */
+.fnps-chart--dense .fnps-bar b { display: none; }
+.fnps-chart--dense .fnps-x { left: 50%; right: auto; transform: translateX(-50%); }
+.fnps-chart--dense .fnps-x.is-skip { visibility: hidden; }
 
 /* The list: a heading over the shared table frame. The header row is
    sticky inside .fcu-frame (.fcu-grid th). Rows are not clickable here;
@@ -41,10 +49,20 @@ html:not([data-theme="light"]) .fnps-bar--added { box-shadow: inset 0 0 0 1px rg
 .fnps-list .fcu-grid tbody tr { cursor: default; }
 /* A row with a HubSpot contact opens the contact sidebar (app.js openRow). */
 .fnps-list .fcu-grid tbody tr.fnps-open { cursor: pointer; }
+/* The contact sidebar sits outside #app (.fnps-panel-host, app.js), so it
+   gets order placement's type rule for .fop-app here, as Product Lookup
+   does (it showed in Times in the 2026-12-18 preview). */
+html .fnps-panel-host,
+html .fnps-panel-host *:not(svg):not(path) {
+  font-family: 'Lexend Deca', 'Barlow', sans-serif !important;
+  letter-spacing: normal !important;
+  text-transform: none !important;
+}
+html .fnps-panel-host { font-size: 14px; color: var(--text); }
 /* The note when a row has no HubSpot contact. */
 .fnps-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; max-width: min(92vw, 420px);
   padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 18px var(--shadow);
-  color: var(--text); font-size: 13px; }
+  color: var(--text); font-size: 13px; font-family: 'Lexend Deca', 'Barlow', sans-serif; }
 .fnps-toast[hidden] { display: none; }
 .fnps-list .fex-desc { margin: 0 0 8px; }
 .fnps-num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -58,6 +76,6 @@ html:not([data-theme="light"]) .fnps-bar--added { box-shadow: inset 0 0 0 1px rg
   .fnps-ytick { left: -30px; width: 26px; }
   .fnps-plot { height: 180px; }
   .fnps-bar b { display: none; }
-  .fnps-x.is-odd { visibility: hidden; }
+  .fnps-chart:not(.fnps-chart--dense) .fnps-x.is-odd { visibility: hidden; }
   .fnps-x { font-size: 10px; }
 }
