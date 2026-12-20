@@ -2,6 +2,8 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-20, Exec Dash and NPS Surveys easier to read on phones** (Chris: "make the exec dash and nps dash more readable on mobile"). Exec Dash charts draw at the phone's card width so axis and month text stay 11px (they were scaled down to about 4px), with fewer month labels; both pages' tiles are a 2-column grid instead of a sideways-scrolling row; NPS week labels spaced to fit; slightly larger card text. Not checked in a browser. See `handoff/dashboards.md` (Executive Dash, NPS Surveys).
+
 **2026-12-20, More removed from the phone bottom bar** (Chris: "the more menu shouldn't show in the hotbar on mobile"). `rail.js` no longer adds the More tab after Search; More stays on the desktop rail. Not checked in a browser. See `handoff/order-placement.md`.
 
 **2026-12-19, Order Email was always blank, fixed** (Chris asked why S2748380.0002 showed no email, then "Fix and publish"). The order lookup flow read `gen.email`, but Eclipse sends the order email as `emailAddress`, so every existing order showed a blank Email. `Shape` now reads `emailAddress` (then `email`). Live flow `XWqISrcx7Qwkm6Tt` published as `8a9e0c54-5028-4db3-92cd-ce93978d23e6`; repo copy `n8n-flows/order-lookup.json` matches. Not yet seen in a live response after the change. See order-lookup in `handoff/flows-orders.md`.

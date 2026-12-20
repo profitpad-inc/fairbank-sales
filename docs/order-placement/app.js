@@ -18364,6 +18364,13 @@
   // full-width card passes a wider one so it isn't drawn too tall) }.
   function exChartSvg(opts) {
     var W = opts.width || 640, H = 240, L = 44, R = opts.line ? 52 : 12, T = 12, B = 28;
+    // Phones (2026-12-20, on request: "make the exec dash ... more readable
+    // on mobile"): the 640 or 1280 wide viewBox was scaled down to the card,
+    // so 11px axis text drew at about 4px (2px on the full-width chart).
+    // Drawn at the card's own width instead (EX_FIT_W, set by render()), one
+    // unit per CSS px, so the text stays 11px.
+    var fit = EX_FIT_W > 0;
+    if (fit) { W = EX_FIT_W; H = 220; L = 40; R = opts.line ? 44 : 8; }
     var pw = W - L - R, ph = H - T - B;
     var k = opts.stacks.length;
     var months = opts.months, n = months.length, slot = pw / n;
@@ -18394,8 +18401,11 @@
         if (h > 0) s += '<rect class="' + st.cls + '" x="' + bx.toFixed(1) + '" y="' + (y - h).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '"/>';
         if (!opts.grouped) y -= h;
       });
-      // Every month's label when there's room, else every other one.
-      if (slot >= 60 || i % 2 === 0 || i === n - 1) {
+      // Every month's label when there's room, else every other one. On a
+      // phone, every month that leaves about 44px per label, counted back
+      // from the newest month so it is always labelled.
+      var step = fit ? Math.max(1, Math.ceil(44 / slot)) : 0;
+      if (fit ? (n - 1 - i) % step === 0 : slot >= 60 || i % 2 === 0 || i === n - 1) {
         s += '<text class="fex-axis" x="' + (L + slot * i + slot / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(exMonthLabel(m)) + "</text>";
       }
     });
@@ -18419,6 +18429,14 @@
 
   // Charts drawn on the current render, by id, for the hover popup.
   var EX_CHARTS = {}, exChartSeq = 0;
+  // The chart width to draw at on a phone (0 = the usual viewBox, scaled).
+  var EX_FIT_W = 0;
+  function exFitWidth(body) {
+    if (!(window.matchMedia && window.matchMedia("(max-width: 767px)").matches)) return 0;
+    // The card's inner width: the body's width less its padding and border
+    // (.fex-card on phones: 12px a side, 1px border).
+    return Math.max(240, Math.floor(body.clientWidth - 26));
+  }
 
   // Popup for one month of a chart: each bar series with its share of
   // the total, the total, then the line's amount.
@@ -18730,6 +18748,7 @@
       if (!d || st.loading) { body.innerHTML = '<div class="fop-center"><div class="fop-spinner"></div><div>Loading…</div></div>'; return; }
       var months = exMonths(d.today);
       EX_CHARTS = {};
+      EX_FIT_W = exFitWidth(body);
       body.innerHTML =
         exCardHtml("Booked to bill", "Booked = orders placed in the month; billed = invoiced and delivered orders shipped in the month (this month: up to today). Ratio = booked / billed.", b2bHtml(d)) +
         // Ordered and billed right under Booked to bill, above the GL switch
@@ -18738,6 +18757,18 @@
         bidsBookedHtml(d, months) +
         yieldHtml(d, months);
     }
+    // Redraw the charts when the card width changes enough to matter (a
+    // phone rotated, or a window crossing the phone width). Width only:
+    // a phone's address bar changes the height while scrolling.
+    var fitTimer = null;
+    window.addEventListener("resize", function () {
+      clearTimeout(fitTimer);
+      fitTimer = setTimeout(function () {
+        if (!st.data || st.loading || st.error || !document.body.contains(body)) return;
+        var w = exFitWidth(body);
+        if (Math.abs(w - EX_FIT_W) >= 20 || (!w) !== (!EX_FIT_W)) render();
+      }, 150);
+    });
 
     // The last answer for these filters shows at once (viewCacheGet) instead of
     // the spinner, then the fresh one replaces it (no redraw when nothing

@@ -76,6 +76,8 @@ html .fnps-panel-host { font-size: 14px; color: var(--text); }
   .fnps-ytick { left: -30px; width: 26px; }
   .fnps-plot { height: 180px; }
   .fnps-bar b { display: none; }
-  .fnps-chart:not(.fnps-chart--dense) .fnps-x.is-odd { visibility: hidden; }
-  .fnps-x { font-size: 10px; }
+  /* Which week labels show is picked in app.js (chartHtml, step). */
+  .fnps-x.is-skip { visibility: hidden; }
+  .fnps-x { left: 50%; right: auto; transform: translateX(-50%); font-size: 11px; }
+  .fnps-chart { padding-bottom: 30px; }
 }

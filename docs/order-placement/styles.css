@@ -3527,6 +3527,25 @@ rect.fex-hit.fex-hit--on { fill: var(--text); fill-opacity: .07; }
   .fex-pair > .fex-card { margin-bottom: 0; }
   .fex-pair { margin-bottom: 14px; }
 }
+/* Phones (2026-12-20, on request: "make the exec dash and nps dash more
+   readable on mobile"): the Exec Dash and NPS Surveys tiles sit in two
+   columns that wrap, instead of one row that scrolls sideways and hid the
+   last tiles (Booked to bill, Last survey sent) off the screen. An odd
+   last tile takes the whole row. Values wrap rather than cut off. */
+@media (max-width: 767px) {
+  .fex .frp-totals, .fop-app[data-page="nps"] .frp-totals {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible; margin-right: 0; padding-right: 0;
+  }
+  .fex .frp-tile, .fop-app[data-page="nps"] .frp-tile { min-width: 0; }
+  .fex .frp-tile:last-child:nth-child(odd), .fop-app[data-page="nps"] .frp-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .fex .frp-tile__v, .fop-app[data-page="nps"] .frp-tile__v { font-size: 17px; overflow-wrap: anywhere; }
+  /* Card text one step up from 12px, and a little less card padding so
+     the charts get the width. */
+  .fex-card { padding: 12px 12px 10px; }
+  .fex-desc { font-size: 13px; line-height: 1.4; }
+  .fex-legend { font-size: 13px; }
+}
 
 /* ── Customer panel: Details / Emails tabs (2026-11-30) ──
    The tab strip sits under the panel's buttons; the Emails tab lists the

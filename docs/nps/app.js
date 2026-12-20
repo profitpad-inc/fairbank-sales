@@ -171,9 +171,19 @@
     // past 16 weeks the values go (the popup has them) and every 4th week
     // is labelled, counted back from this week.
     var dense = weeks.length > 16;
+    // Phones (2026-12-20, on request: "more readable on mobile"): a label
+    // every so many weeks that leaves about 44px for each one, counted back
+    // from this week (every other week at 12 weeks ran together at 320px).
+    // The plot is the screen less #app's 12px sides, the card's 13px sides
+    // and the 30px y axis.
+    var step = dense ? 4 : 1;
+    if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
+      var colW = Math.max(1, (window.innerWidth - 24 - 26 - 30) / Math.max(1, weeks.length));
+      step = Math.max(step, 2, Math.ceil(44 / colW));
+    }
     var cols = weeks.map(function (w, i) {
       var a = weekVal(w, "entered"), sn = weekVal(w, "sent");
-      var skip = dense && (weeks.length - 1 - i) % 4 !== 0;
+      var skip = (weeks.length - 1 - i) % step !== 0;
       return '<div class="fnps-col" data-i="' + i + '">' +
         '<span class="fnps-bar fnps-bar--added" style="height:' + pct(a) + '"><b>' + fmt(a) + "</b></span>" +
         '<span class="fnps-bar fnps-bar--sent" style="height:' + pct(sn) + '"><b>' + fmt(sn) + "</b></span>" +
