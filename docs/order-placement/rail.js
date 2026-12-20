@@ -393,16 +393,11 @@
     }
     // The pages under the execs' Customers tab (its menu, custMenu below).
     var CUST_PAGES = ["customers", "prospecting", "reports"];
-    // More on the bottom bar (2026-12-18): after Search, for anyone with a
-    // More link; it opens moreMenu as a sheet.
-    function moreTab(u) {
-      if (!moreLinks(u, moreUrls).length) return "";
-      return '<button type="button" class="fop-tabbar__item" data-cell="tab" data-side="more" aria-haspopup="true" aria-expanded="false"' +
-        (MORE_PAGES.indexOf(current) !== -1 ? ' data-current="true"' : "") + ">" +
-        icon("ellipsis") + "<span>More</span></button>";
-    }
+    // More is not on the phone bottom bar (2026-12-20, on request: "the more
+    // menu shouldn't show in the hotbar on mobile"); it stays on the desktop
+    // rail only. It was added after Search on 2026-12-18.
     function tabLinksHtml(u) {
-      return tabLinksBase(u) + moreTab(u);
+      return tabLinksBase(u);
     }
     function tabLinksBase(u) {
       var harvest = tab(reports, "wheat", "Harvest", current === "reports");
