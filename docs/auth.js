@@ -68,6 +68,27 @@
   add('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
   add('meta', { name: 'apple-mobile-web-app-title', content: 'Fairbank Sales' });
   add('meta', { name: 'apple-mobile-web-app-status-bar-style', content: 'black' });
+  // Install from Settings (2026-12-21, Chris: "in settings, can we have a
+  // button to prompt them to install it to the homescreen"). Browsers that
+  // can install with one tap (Chrome, Edge, Samsung Internet) fire
+  // beforeinstallprompt, often before rail.js has run, so it is kept here
+  // on window.fbInstallPrompt and announced with 'fb-install-change';
+  // rail.js's Install app row calls its prompt(). Elsewhere (iPhone, Safari,
+  // Firefox) the row shows how to install by hand instead.
+  window.fbInstallPrompt = null;
+  function changed() {
+    try { window.dispatchEvent(new Event('fb-install-change')); } catch (e) { /* old browser */ }
+  }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    window.fbInstallPrompt = e;
+    changed();
+  });
+  window.addEventListener('appinstalled', function () {
+    window.fbInstallPrompt = null;
+    window.fbInstalled = true;
+    changed();
+  });
 })();
 
 (function () {
@@ -90,6 +111,16 @@
   // Renew on open only if the token is older than this (page reloads and
   // tab switches between pages do not each call n8n).
   var REFRESH_AFTER_S = 300;
+  // Pages whose content depends on the rep's roles (Executive Dash, NPS
+  // Surveys, Users, Contacts, Sales Blitz) load this file with
+  // data-wait-roles. There, a session with no roles claim yet (a fresh
+  // HubSpot sign-in) holds the page's boot until the role refresh answers,
+  // at most WAIT_ROLES_MS, so an exec is not shown "not available" on the
+  // first page after signing in (2026-12-21, Chris: "fix it, with a 3
+  // second timeout ... only do that for pages that have role restrictions
+  // like the exec dash"). Other pages boot at once, as before.
+  var WAIT_ROLES = !!(document.currentScript && document.currentScript.hasAttribute('data-wait-roles'));
+  var WAIT_ROLES_MS = 3000;
   // Webhook path prefixes that need the session token. Add a prefix
   // only once that webhook uses the same JWT credential in n8n.
   var PROTECTED = ['e-order-placement/', 'sales-outreach/', 'fairbank-product-inquiry'];
@@ -347,12 +378,13 @@
   // not add roles) is refreshed at once, so admins and execs get their roles
   // without waiting REFRESH_AFTER_S (2026-12-09).
   function refreshSession() {
+    // Returns a promise that settles when the refresh is done (or skipped).
     var noRoles = !Array.isArray(claims.roles);
-    if (!noRoles && Date.now() / 1000 - Number(claims.iat || 0) < REFRESH_AFTER_S) return;
+    if (!noRoles && Date.now() / 1000 - Number(claims.iat || 0) < REFRESH_AFTER_S) return Promise.resolve();
     var lastEnd = lsGet(KEY_LAST_END) || '';
     var url = REFRESH_URL + '?ctx=' + appContext() + '&dev=' + encodeURIComponent(deviceId()) +
       (lastEnd ? '&end=' + encodeURIComponent(lastEnd) : '');
-    nativeFetch(url, { headers: { Authorization: 'Bearer ' + token } })
+    return nativeFetch(url, { headers: { Authorization: 'Bearer ' + token } })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (res.ok && data.token) {
@@ -402,7 +434,17 @@
   if (user) {
     if (actAs) window.FB_USER_READY = loadActAs();
     scheduleExpiry();
-    refreshSession();
+    var waitForRoles = WAIT_ROLES && !Array.isArray(claims.roles);
+    var refreshed = refreshSession();
+    if (waitForRoles) {
+      // The roles land on FB_USER through adopt(); the page then boots
+      // with them. Slower than WAIT_ROLES_MS: boot as a plain rep, as before.
+      var rolesOrTimeout = Promise.race([
+        refreshed,
+        new Promise(function (resolve) { window.setTimeout(resolve, WAIT_ROLES_MS); }),
+      ]);
+      window.FB_USER_READY = Promise.all([window.FB_USER_READY, rolesOrTimeout]).then(function () {});
+    }
     window.addEventListener('storage', function (e) {
       if (e.key !== KEY_SESSION || !token) return;
       if (e.newValue) adopt(e.newValue);

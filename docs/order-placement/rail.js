@@ -150,6 +150,90 @@
     });
   }
 
+  // Install app row (2026-12-21, Chris: "in settings, can we have a button
+  // to prompt them to install it to the homescreen (if they're not in the
+  // webapp already)? ... on ios you need to just show them how. desktop as
+  // well"). Hidden inside the installed app. Where the browser offers its
+  // own install prompt (auth.js keeps it on window.fbInstallPrompt), a
+  // click opens that prompt; everywhere else it opens short steps for this
+  // device and browser under the row.
+  var INSTALL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>';
+  // iOS's Share symbol (Lucide "share"), shown inline in the iPhone steps.
+  var SHARE_ICON = '<svg class="fop-umenu__inl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg>';
+
+  function runningInstalled() {
+    if (window.navigator.standalone === true || window.fbInstalled) return true;
+    try {
+      return ["standalone", "fullscreen", "minimal-ui", "window-controls-overlay"].some(function (m) {
+        return window.matchMedia("(display-mode: " + m + ")").matches;
+      });
+    } catch (e) { return false; }
+  }
+
+  // Steps for installing by hand, by device and browser (HTML).
+  function installSteps() {
+    var ua = window.navigator.userAgent || "";
+    // iPadOS reports itself as a Mac; touch points tell them apart.
+    var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && window.navigator.maxTouchPoints > 1);
+    var android = /Android/.test(ua);
+    var firefox = /Firefox|FxiOS/.test(ua);
+    var edge = /Edg(e|A|iOS)?\//.test(ua);
+    var chromium = /Chrome|CriOS|Chromium/.test(ua);
+    var safari = /Safari/.test(ua) && !chromium && !firefox && !edge && !/OPR|SamsungBrowser/.test(ua);
+    var steps;
+    if (ios) {
+      steps = safari ?
+        ["Tap the Share button " + SHARE_ICON + " in the toolbar.",
+          "Scroll down and tap <b>Add to Home Screen</b>.",
+          "Tap <b>Add</b>."] :
+        ["Tap the Share button " + SHARE_ICON + " (in the address bar or the menu).",
+          "Tap <b>Add to Home Screen</b>, then <b>Add</b>.",
+          "Don't see it? Open this page in <b>Safari</b> and try there."];
+    } else if (android) {
+      steps = ["Open the browser menu (<b>&#8942;</b>, top right).",
+        "Tap <b>Install app</b> or <b>Add to Home screen</b>.",
+        "Tap <b>Install</b> or <b>Add</b>."];
+    } else if (safari) {
+      steps = ["In the menu bar, choose <b>File</b> &gt; <b>Add to Dock</b>.",
+        "Click <b>Add</b>."];
+    } else if (firefox) {
+      steps = ["Firefox on a computer can't install web apps.",
+        "Open this page in <b>Chrome</b>, <b>Edge</b> or <b>Safari</b> and use Install app there."];
+    } else {
+      steps = ["Click the install icon at the right end of the address bar,",
+        "or open the browser menu (<b>&#8942;</b> or <b>&#8943;</b>) and choose the <b>Install</b> option."];
+    }
+    return '<div class="fop-umenu__lbl">Install Fairbank Sales</div><ol>' +
+      steps.map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ol>";
+  }
+
+  function bindInstall(box) {
+    if (!box) return;
+    var btn = box.querySelector(".fop-umenu__install");
+    var howto = box.querySelector(".fop-umenu__howto");
+    function paint() {
+      box.hidden = runningInstalled();
+      if (box.hidden) { howto.hidden = true; btn.setAttribute("aria-expanded", "false"); }
+    }
+    paint();
+    window.addEventListener("fb-install-change", paint);
+    btn.addEventListener("click", function () {
+      var prompt = window.fbInstallPrompt;
+      if (prompt) {
+        // A prompt can be used once; the browser fires a new one later if
+        // the rep says no.
+        window.fbInstallPrompt = null;
+        prompt.prompt();
+        if (prompt.userChoice) prompt.userChoice.then(paint, paint);
+        return;
+      }
+      var open = howto.hidden;
+      if (open) howto.innerHTML = installSteps();
+      howto.hidden = !open;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  }
+
   // The Settings menu: either button (rail or phone bar) toggles the panel;
   // a click outside it (the phone backdrop included) or Escape closes it
   // (Escape puts focus back on the button that opened it).
@@ -359,6 +443,13 @@
     panel.innerHTML =
       '<div data-cell="user-rows">' + userRowsHtml(user) + "</div>" +
       '<button type="button" class="fop-umenu__theme"></button>' +
+      // Install app (2026-12-21): hidden when already running as the
+      // installed app; see bindInstall().
+      '<div data-cell="install" hidden>' +
+        '<button type="button" class="fop-umenu__theme fop-umenu__install" aria-expanded="false">' +
+          INSTALL_ICON + "<span>Install app</span></button>" +
+        '<div class="fop-umenu__howto" hidden></div>' +
+      "</div>" +
       // Admin pages, above Sign out: Users and the Outlook Sync settings
       // page (2026-11-26, on request), for admins only. Users is in More as
       // well (2026-12-18, Chris: "keep users in the settings. So users will
@@ -575,6 +666,7 @@
     });
 
     bindThemeBtn(panel.querySelector(".fop-umenu__theme"));
+    bindInstall(panel.querySelector('[data-cell="install"]'));
     panel.querySelector(".fop-umenu__out").addEventListener("click", function () {
       if (window.fbSignOut) window.fbSignOut();
     });
