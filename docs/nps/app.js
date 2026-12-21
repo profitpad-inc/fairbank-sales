@@ -34,8 +34,15 @@
   // Last 30 days (2026-12-21, Chris: "add another option for last 30 days
   // which shows per-day"): days=30, the chart has one column per day
   // (summary.unit "day"); ?range=30d.
+  // Default since 2026-12-21 (Chris: "let's have last 30 days be the
+  // default"): no param = 30d; ?range=3m for Last 3 months.
+  // Phones (under 640px, checked once at load; Chris, 2026-12-21: "on mobile
+  // it should be last 14 instead of last 30"): the same first button, and the
+  // same ?range=30d / default, but Last 14 days (days=14).
+  var PHONE = !!(window.matchMedia && window.matchMedia("(max-width: 640px)").matches);
   var RANGES = [
-    { key: "30d", label: "Last 30 days", query: "days=30" },
+    PHONE ? { key: "30d", label: "Last 14 days", query: "days=14" }
+          : { key: "30d", label: "Last 30 days", query: "days=30" },
     { key: "3m", label: "Last 3 months", query: "weeks=12" },
     { key: "all", label: "All time", query: "weeks=all" },
   ];
@@ -66,7 +73,7 @@
   var st = { segment: "all", sort: "sent_at", dir: "desc", data: null, q: "", range: urlRange(), seq: 0 };
   function urlRange() {
     var r = new URLSearchParams(window.location.search).get("range");
-    return r === "all" || r === "30d" ? r : "3m";
+    return r === "all" || r === "3m" ? r : "30d";
   }
   function rangeQuery() { return RANGES.filter(function (x) { return x.key === st.range; })[0].query; }
   // The chart's columns are days (Last 30 days) or weeks starting Monday.
@@ -487,7 +494,7 @@
       if (rg === st.range) return;
       st.range = rg;
       var u = new URL(window.location.href);
-      if (rg !== "3m") u.searchParams.set("range", rg); else u.searchParams.delete("range");
+      if (rg !== "30d") u.searchParams.set("range", rg); else u.searchParams.delete("range");
       history.replaceState(null, "", u.toString());
       // The whole report reloads for the new weeks; the search box stays.
       st.data = null;
