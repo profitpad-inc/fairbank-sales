@@ -40,6 +40,14 @@ html:not([data-theme="light"]) .fnps-bar--added { box-shadow: inset 0 0 0 1px rg
 .fnps-chart--dense .fnps-bar b { display: none; }
 .fnps-chart--dense .fnps-x { left: 50%; right: auto; transform: translateX(-50%); }
 .fnps-chart--dense .fnps-x.is-skip { visibility: hidden; }
+/* Per day (Last 30 days, 2026-12-21): labels slanted 45 degrees, ending
+   under their day, every other day (app.js picks them). After the phone
+   block in specificity, so it holds there too. */
+.fnps-chart.fnps-chart--daily { padding-bottom: 52px; }
+.fnps-chart--daily .fnps-x {
+  left: auto; right: 50%; padding-top: 8px; text-align: right;
+  transform-origin: 100% 0; transform: rotate(-45deg);
+}
 
 /* The list: a heading over the shared table frame. The header row is
    sticky inside .fcu-frame (.fcu-grid th). Rows are not clickable here;

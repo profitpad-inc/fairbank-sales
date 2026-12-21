@@ -1,8 +1,8 @@
 /* NPS Surveys (2026-12-17, on request). AskNicely survey lists (HubSpot
    lists 792 eComm and 802 branches) and AskNicely survey sends: totals,
    one chart per week (added to the lists against surveys sent) and the
-   contacts surveyed, all over the range picked (Last 3 months = 12 weeks,
-   or All time; until 2026-12-18 the totals were the last 30 days).
+   contacts surveyed, all over the range picked (Last 30 days, per day;
+   Last 3 months = 12 weeks; or All time; until 2026-12-18 the totals were the last 30 days).
    2026-12-18 (on request), in steps: the HubSpot survey-sent property went
    stale, so the page first showed list additions only; it was restyled like
    the other report pages (shared sidebar, fcu header, toolbar and table)
@@ -31,9 +31,13 @@
   // last 3 months or all time"): weeks= for the report; "all" starts at the
   // week of the first list add or send. Kept in the URL as ?range=all
   // (Last 3 months, the default, is not written).
+  // Last 30 days (2026-12-21, Chris: "add another option for last 30 days
+  // which shows per-day"): days=30, the chart has one column per day
+  // (summary.unit "day"); ?range=30d.
   var RANGES = [
-    { key: "3m", label: "Last 3 months", weeks: "12" },
-    { key: "all", label: "All time", weeks: "all" },
+    { key: "30d", label: "Last 30 days", query: "days=30" },
+    { key: "3m", label: "Last 3 months", query: "weeks=12" },
+    { key: "all", label: "All time", query: "weeks=all" },
   ];
   // Table columns; sort: the key a header click sorts on.
   var COLUMNS = [
@@ -61,9 +65,12 @@
   var root = document.getElementById("app");
   var st = { segment: "all", sort: "sent_at", dir: "desc", data: null, q: "", range: urlRange(), seq: 0 };
   function urlRange() {
-    return new URLSearchParams(window.location.search).get("range") === "all" ? "all" : "3m";
+    var r = new URLSearchParams(window.location.search).get("range");
+    return r === "all" || r === "30d" ? r : "3m";
   }
-  function rangeWeeks() { return RANGES.filter(function (x) { return x.key === st.range; })[0].weeks; }
+  function rangeQuery() { return RANGES.filter(function (x) { return x.key === st.range; })[0].query; }
+  // The chart's columns are days (Last 30 days) or weeks starting Monday.
+  function byDay() { return ((st.data || {}).summary || {}).unit === "day"; }
 
   function icon(name, cls) {
     return '<svg class="fop-rail__icon' + (cls ? " " + cls : "") + '" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"' +
@@ -86,14 +93,6 @@
     var d = iso ? new Date(iso) : null;
     if (!d || isNaN(d)) return "";
     return MONTHS[d.getMonth()] + " " + d.getDate() + ", " + d.getFullYear();
-  }
-  // Round chart top: 1, 2, 5 x 10^k at or above max.
-  function niceTop(max) {
-    if (max <= 5) return 5;
-    var p = Math.pow(10, Math.floor(Math.log10(max)));
-    var steps = [1, 2, 5, 10];
-    for (var i = 0; i < steps.length; i++) if (steps[i] * p >= max) return steps[i] * p;
-    return 10 * p;
   }
   // Digits -> "(555) 123-4567" when it is 10 digits (or 11 with a leading 1).
   function phoneLabel(d) {
@@ -160,7 +159,11 @@
   // Per week, two bars: contacts added to the lists (navy) and surveys sent
   // (gold), for the filter's list or both.
   function chartHtml(weeks) {
-    var top = niceTop(weeks.reduce(function (m, w) { return Math.max(m, weekVal(w, "entered"), weekVal(w, "sent")); }, 0));
+    // Top: the highest bar shown rounded up to the next 50 (Chris,
+    // 2026-12-21: "rounded to the nearest 50 above the highest amount
+    // displayed"; it was 1, 2 or 5 x 10^k, so 331 drew against 500).
+    var maxV = weeks.reduce(function (m, w) { return Math.max(m, weekVal(w, "entered"), weekVal(w, "sent")); }, 0);
+    var top = Math.max(50, Math.ceil(maxV / 50) * 50);
     var pct = function (v) { return (v / top * 100).toFixed(2) + "%"; };
     var grid = [0, 0.5, 1].map(function (f) {
       return '<span class="fnps-grid" style="bottom:' + f * 100 + '%"></span>' +
@@ -170,16 +173,21 @@
     // and a label under every week (they ran together, 2026-12-18 preview):
     // past 16 weeks the values go (the popup has them) and every 4th week
     // is labelled, counted back from this week.
+    var daily = byDay();
     var dense = weeks.length > 16;
     // Phones (2026-12-20, on request: "more readable on mobile"): a label
     // every so many weeks that leaves about 44px for each one, counted back
     // from this week (every other week at 12 weeks ran together at 320px).
     // The plot is the screen less #app's 12px sides, the card's 13px sides
     // and the 30px y axis.
-    var step = dense ? 4 : 1;
+    // Per day (Chris, 2026-12-21: "show the dates underneath as slanted so
+    // you have enough space to show every other day"): labels at 45 degrees
+    // (.fnps-chart--daily), every other day counted back from today; on
+    // phones as often as about 20px a label allows (every 3rd day at 320px).
+    var step = daily ? 2 : dense ? 4 : 1;
     if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
       var colW = Math.max(1, (window.innerWidth - 24 - 26 - 30) / Math.max(1, weeks.length));
-      step = Math.max(step, 2, Math.ceil(44 / colW));
+      step = Math.max(step, 2, Math.ceil((daily ? 20 : 44) / colW));
     }
     var cols = weeks.map(function (w, i) {
       var a = weekVal(w, "entered"), sn = weekVal(w, "sent");
@@ -190,12 +198,12 @@
         '<span class="fnps-x' + (i % 2 ? " is-odd" : "") + (skip ? " is-skip" : "") + '">' + esc(dayLabel(w.week)) + "</span>" +
         "</div>";
     }).join("");
-    var label = "Per week, contacts added to the survey lists and surveys sent" + (st.segment === "all" ? "" : ", " + segLabel()) + ". " +
-      weeks.map(function (w) { return "Week of " + dayLabel(w.week) + ": " + weekVal(w, "entered") + " added, " + weekVal(w, "sent") + " sent."; }).join(" ");
+    var label = "Per " + (daily ? "day" : "week") + ", contacts added to the survey lists and surveys sent" + (st.segment === "all" ? "" : ", " + segLabel()) + ". " +
+      weeks.map(function (w) { return (daily ? "" : "Week of ") + dayLabel(w.week) + ": " + weekVal(w, "entered") + " added, " + weekVal(w, "sent") + " sent."; }).join(" ");
     return '<section class="fex-card">' +
-      "<h2>Added to the lists vs. surveys sent, per week" + (st.segment === "all" ? "" : ", " + esc(segLabel())) + "</h2>" +
-      '<p class="fex-desc">Weeks start Monday. Added counts a contact who joined both lists once; sent counts every survey, SMS included.</p>' +
-      '<div class="fnps-chart' + (dense ? " fnps-chart--dense" : "") + '" role="img" aria-label="' + esc(label) + '">' +
+      "<h2>Added to the lists vs. surveys sent, per " + (daily ? "day" : "week") + (st.segment === "all" ? "" : ", " + esc(segLabel())) + "</h2>" +
+      '<p class="fex-desc">' + (daily ? "Days in US/Eastern time." : "Weeks start Monday.") + ' Added counts a contact who joined both lists once; sent counts every survey, SMS included.</p>' +
+      '<div class="fnps-chart' + (dense ? " fnps-chart--dense" : "") + (daily ? " fnps-chart--daily" : "") + '" role="img" aria-label="' + esc(label) + '">' +
         '<div class="fnps-plot">' + grid + '<div class="fnps-cols">' + cols + "</div></div>" +
         '<div class="fex-tip" role="tooltip" hidden></div>' +
       "</div>" +
@@ -219,14 +227,15 @@
       return row(cls, label, weekVal(w, k)) +
         (all ? row("", "eComm", w[k + "_ecomm"], true) + row("", "Branches", w[k + "_branches"], true) : "");
     }
-    var h = '<div class="fex-tip__head">Week of ' + esc(dayLabel(w.week, true)) + "</div><div class=\"fex-tip__body\">" +
+    var daily = byDay();
+    var h = '<div class="fex-tip__head">' + (daily ? "" : "Week of ") + esc(dayLabel(w.week, true)) + "</div><div class=\"fex-tip__body\">" +
       (all ? "" : '<div class="fex-tip__sub">' + esc(segLabel()) + "</div>") +
       block("fex-navy", "Added to the lists", "entered") +
       block("fex-gold", "Surveys sent", "sent");
     // Weeks before the first stored send (summary.first_sent; the sync
     // holds AskNicely's whole history, from 2026-07-01) say so, not just 0.
     var first = String(((st.data || {}).summary || {}).first_sent || "").slice(0, 10);
-    var end = new Date(w.week + "T00:00:00Z"); end.setUTCDate(end.getUTCDate() + 7);
+    var end = new Date(w.week + "T00:00:00Z"); end.setUTCDate(end.getUTCDate() + (daily ? 1 : 7));
     if (first && end <= new Date(first + "T00:00:00Z")) h += '<div class="fex-tip__note">No surveys stored before ' + esc(dayLabel(first, true)) + ".</div>";
     else if (first && w.week < first) h += '<div class="fex-tip__note">First stored survey ' + esc(dayLabel(first, true)) + ".</div>";
     return h + "</div>";
@@ -343,11 +352,11 @@
       // Chris, 2026-12-18: "drop the newest send first. And put ... the number
       // of contacts in brackets"; the count follows the filter.
       "<h2>Contacts surveyed (" + fmt(rows.length) + ")</h2>" +
-      '<p class="fex-desc">One row per HubSpot contact, over the weeks in the chart. Email surveys are matched to HubSpot by email, SMS surveys by phone. A survey that matches no contact is listed as Unmatched, one row per AskNicely contact.</p>' +
+      '<p class="fex-desc">One row per HubSpot contact, over the ' + (byDay() ? "days" : "weeks") + ' in the chart. Email surveys are matched to HubSpot by email, SMS surveys by phone. A survey that matches no contact is listed as Unmatched, one row per AskNicely contact.</p>' +
       '<div class="fcu-frame">' +
       (rows.length
         ? '<table class="fcu-grid"><thead>' + head + "</thead><tbody>" + body + "</tbody></table>" + more
-        : '<div class="fcu-empty-state">' + (st.q.trim() ? "No contacts match the filter." : "No surveys were sent in these weeks.") + "</div>") +
+        : '<div class="fcu-empty-state">' + (st.q.trim() ? "No contacts match the filter." : "No surveys were sent in these " + (byDay() ? "days." : "weeks.")) + "</div>") +
       "</div></section>";
   }
 
@@ -383,7 +392,7 @@
 
   function load() {
     var seq = ++st.seq;
-    fetch(API + "?weeks=" + encodeURIComponent(rangeWeeks()), { headers: { Accept: "application/json" } })
+    fetch(API + "?" + rangeQuery(), { headers: { Accept: "application/json" } })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (body) { return { ok: res.ok, status: res.status, body: body }; });
       })
@@ -478,7 +487,7 @@
       if (rg === st.range) return;
       st.range = rg;
       var u = new URL(window.location.href);
-      if (rg === "all") u.searchParams.set("range", "all"); else u.searchParams.delete("range");
+      if (rg !== "3m") u.searchParams.set("range", rg); else u.searchParams.delete("range");
       history.replaceState(null, "", u.toString());
       // The whole report reloads for the new weeks; the search box stays.
       st.data = null;

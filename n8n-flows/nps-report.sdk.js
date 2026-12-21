@@ -38,6 +38,9 @@ import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 //           Since 2026-12-18 the added / sent / answered counts are over the
 //           weeks shown (they were the last 30 days); first_added and
 //           first_week (the chart's first Monday) are there too.
+//   days=30 (2026-12-21): weeks holds one row per day instead (week = the
+//           day), totals and contacts over those days; summary.unit "day"
+//           (else "week").
 
 const JWT = { jwtAuth: { id: '6sDOPAJdRYI8fpxX', name: 'Fairbank session (JWT)' } };
 const PG = { postgres: { id: 'wiJjdZBJJ71KnbxL', name: 'fairbank warehouse' } };
@@ -65,7 +68,7 @@ const check = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'C
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Exec and admin roles only. weeks = how many weeks to show, this one
 // included (default 12, 4 to 52), or "all" (sent to the query as 0: from
 // the week of the first list add or send; the page's range toggle,
-// 2026-12-18).
+// 2026-12-18), or days (below).
 const cfg = $('Read token').first().json;
 const r = $input.first().json || {};
 const deny = (status, msg) => ({ "ok": false, "statusCode": status, "body": { "error": msg } });
@@ -77,7 +80,11 @@ if (!roles.includes('exec') && !roles.includes('admin')) return deny(403, 'This 
 const wq = String(cfg.query.weeks || '12').trim().toLowerCase();
 let weeks = wq === 'all' ? 0 : parseInt(wq, 10);
 if (weeks !== 0 && !(weeks >= 4 && weeks <= 52)) weeks = 12;
-return { "ok": true, "weeks": weeks };
+// days = N (7 to 90; the page sends 30, 2026-12-21): the last N days, today
+// included, one chart column per day; weeks is then ignored.
+let days = parseInt(String(cfg.query.days || ''), 10);
+if (!(days >= 7 && days <= 90)) days = 0;
+return { "ok": true, "weeks": weeks, "days": days };
 ` } } });
 
 const okQ = ifElse({ version: 2, config: { name: 'OK?', position: [1100, -100], parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' }, conditions: [{ id: 'a7e3c1f0-0000-4000-8000-000000000002', leftValue: expr('{{ $json.ok }}'), rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} } } });
@@ -87,6 +94,10 @@ const pgNode = node({ type: 'n8n-nodes-base.postgres', version: 2.6, config: { n
   parameters: { operation: 'executeQuery', query: `-- e-order-placement/nps-report. $1 = number of weeks, this one included;
 -- 0 = all time, from the week of the first list add or send, whichever is
 -- earlier (Chris, 2026-12-18: "a toggle for either last 3 months or all time").
+-- $2 = number of days, today included; above 0 the buckets are days, not
+-- weeks, and $1 is ignored (Chris, 2026-12-21: "last 30 days which shows
+-- per-day"). The answer keeps the names weeks / week for either; summary.unit
+-- says which ("week" or "day").
 WITH
 -- AskNicely's anonymised Privacy User is left out everywhere (Chris,
 -- 2026-12-18: "let's completely ignore the privacy user"); the sync no
@@ -96,19 +107,22 @@ sends AS (
   WHERE NOT (lower(btrim(coalesce(email, ''))) ~ '^privacy([-@.]|$)' OR lower(btrim(coalesce(name, ''))) = 'privacy user')
 ),
 p AS (
-  SELECT CASE WHEN $1::int > 0
+  SELECT CASE WHEN $2::int > 0
+      THEN ((now() AT TIME ZONE 'America/New_York')::date - ($2::int - 1))
+      WHEN $1::int > 0
       THEN (date_trunc('week', now() AT TIME ZONE 'America/New_York') - ($1::int - 1) * interval '1 week')::date
       ELSE coalesce(date_trunc('week', least(
         (SELECT min(added_at) FROM nps_segment_members), (SELECT min(sent_at) FROM sends)) AT TIME ZONE 'America/New_York')::date,
         (date_trunc('week', now() AT TIME ZONE 'America/New_York') - 11 * interval '1 week')::date)
     END AS first_week,
-    'America/New_York'::text AS tz
+    'America/New_York'::text AS tz,
+    CASE WHEN $2::int > 0 THEN 'day' ELSE 'week' END AS unit
 ),
 w AS (
-  SELECT generate_series(p.first_week, (now() AT TIME ZONE p.tz)::date, interval '1 week')::date AS week FROM p
+  SELECT generate_series(p.first_week, (now() AT TIME ZONE p.tz)::date, ('1 ' || p.unit)::interval)::date AS week FROM p
 ),
 entered AS (
-  SELECT (date_trunc('week', m.added_at AT TIME ZONE p.tz))::date AS week,
+  SELECT (date_trunc(p.unit, m.added_at AT TIME ZONE p.tz))::date AS week,
     count(DISTINCT contact_id) AS n,
     count(DISTINCT contact_id) FILTER (WHERE list_id = '792') AS ecomm,
     count(DISTINCT contact_id) FILTER (WHERE list_id = '802') AS branches
@@ -117,7 +131,7 @@ entered AS (
   GROUP BY 1
 ),
 sent AS (
-  SELECT (date_trunc('week', s.sent_at AT TIME ZONE p.tz))::date AS week,
+  SELECT (date_trunc(p.unit, s.sent_at AT TIME ZONE p.tz))::date AS week,
     count(*) AS n,
     count(*) FILTER (WHERE s.segment = 'eComm') AS ecomm,
     count(*) FILTER (WHERE s.segment = 'branches') AS branches
@@ -237,6 +251,7 @@ SELECT json_build_object(
     'first_sent', (SELECT min(sent_at) FROM sends),
     'first_added', (SELECT min(added_at) FROM nps_segment_members),
     'first_week', (SELECT first_week FROM p),
+    'unit', (SELECT unit FROM p),
     'added_total', (SELECT count(DISTINCT contact_id) FROM added30),
     'added_ecomm', (SELECT count(*) FROM added30 WHERE list_id = '792'),
     'added_branches', (SELECT count(*) FROM added30 WHERE list_id = '802'),
@@ -257,7 +272,7 @@ SELECT json_build_object(
         WHERE cc.contact_id = c.hs_id))
   )
 ) AS r;
-`, options: { queryReplacement: expr("{{ [$('Check').first().json.weeks] }}") } } } });
+`, options: { queryReplacement: expr("{{ [$('Check').first().json.weeks, $('Check').first().json.days] }}") } } } });
 
 const shape = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Shape', position: [1540, -200],
   parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const pg = ($('Postgres: report').first().json || {}).r;
