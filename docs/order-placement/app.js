@@ -10400,6 +10400,22 @@
     if (kind === "num") return dir === "asc" ? "Fewest first" : "Most first";
     return dir === "asc" ? "A to Z" : "Z to A";
   }
+  // Tab switch (.frp-reports): the short labels when the full ones do not fit
+  // on one row (2026-12-22, on request). Checked with the full labels each
+  // time; watchTabs() repeats it when the row's width changes.
+  function fitTabs(bar) {
+    bar.classList.remove("frp-reports--short");
+    if (bar.scrollWidth > bar.clientWidth) bar.classList.add("frp-reports--short");
+  }
+  function watchTabs(bar) {
+    function fit() { fitTabs(bar); }
+    fit();
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(bar.parentNode);
+    else window.addEventListener("resize", fit);
+    // The web font can be wider than the fallback it replaces.
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  }
+
   // Keeps a table's sideways scroll across a sort (2026-12-18, user report:
   // "when you click the arrow to sort, it resets the horizontal scroll").
   // Sorts that ask the server (Customers, Contacts, Orders, All Customers)
@@ -15992,6 +16008,7 @@
     fitTitle();
     if (window.ResizeObserver) new ResizeObserver(fitTitle).observe(root.querySelector(".fcu-head"));
     else window.addEventListener("resize", fitTitle);
+    watchTabs(root.querySelector(".frp-reports"));
 
     var qBox = root.querySelector("#frp-q");
     var clearBtn = root.querySelector('[data-action="clear"]');
@@ -16710,6 +16727,7 @@
     var clearBtn = root.querySelector('[data-action="clear"]');
     var frame = root.querySelector('[data-cell="frame"]');
     headerTips(root.querySelector(".frp-reports"), "button[data-tip]");
+    watchTabs(root.querySelector(".frp-reports"));
     headerTips(root.querySelector('[data-cell="totals"]'), ".fpr-box[data-tip]", { tap: true });
     qBox.value = st.q;
     clearBtn.hidden = !st.q;
@@ -16895,6 +16913,7 @@
         var n = rpNum(st.counts[el.getAttribute("data-count")]);
         el.textContent = n == null ? "" : n.toLocaleString("en-US");
       });
+      fitTabs(root.querySelector(".frp-reports")); // the counts widen the buttons
       var key = st.stage + (Object.keys(st.counts).length ? "+" : "");
       if (picked && shownStage !== key) {
         shownStage = key;

@@ -3225,8 +3225,13 @@ body.fop-frame-modal .fdl-drawer__x::after {
 }
 
 /* ── Reports: Project Harvest (reports/, initReports() in app.js, 2026-11-26) ── */
-.frp-reports { flex-wrap: wrap; }
+/* Always one row (2026-12-22, on request): fitTabs() in app.js adds --short
+   when the full labels do not fit. It scrolls only if the short ones do not
+   fit either. */
+.frp-reports { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
 .frp-reports__short { display: none; }
+.frp-reports--short .frp-reports__full { display: none; }
+.frp-reports--short .frp-reports__short { display: inline; }
 /* Less space between the report switch and the search row (2026-12-02). */
 .frp-bar { margin-bottom: 0; }
 /* The # contacts link in the Top / All Customers tables (2026-12-08); its
@@ -3357,7 +3362,7 @@ body.fop-frame-modal .fdl-drawer__x::after {
    that scrolls sideways (like the Deals stage switch), instead of wrapping
    into 2 + 2 + 1 buttons and four tiles with a lone fifth. */
 @media (max-width: 767px) {
-  .frp-reports { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .frp-reports { scrollbar-width: none; }
   .frp-reports button { flex: 1 0 auto; padding: 0 8px; }
   /* Short labels (2026-11-27, on request): New, Leaky, Equipment, Parts,
      Top, so the five fit across a phone; the row still scrolls if not. */
