@@ -605,7 +605,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "// HubSpot search output (one item per page, or one per record) -> pages of [{ id, properties }].\nconst recs = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (Array.isArray(j.results)) recs.push(...j.results);\n  else if (j.id && j.properties) recs.push(j);\n}\nconst pages = [];\nfor (let i = 0; i < recs.length; i += 1000) pages.push(recs.slice(i, i + 1000));\nreturn pages.map((p, n) => ({ page: n + 1, pages: pages.length, rows: p.length, results: p }));"
+        "jsCode": "// HubSpot search output (one item per page, or one per record) -> pages of [{ id, properties }].\n// total, first_ms and last_ms let \"next window\" see a full window (2026-12-22).\nconst recs = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (Array.isArray(j.results)) recs.push(...j.results);\n  else if (j.id && j.properties) recs.push(j);\n}\nconst ms = (r) => {\n  const v = String((r && r.properties && r.properties.hs_lastmodifieddate) || '');\n  return /^\\d+$/.test(v) ? Number(v) : (Date.parse(v) || 0);\n};\nconst total = recs.length;\nconst first_ms = ms(recs[0]);\nconst last_ms = ms(recs[total - 1]);\nconst pages = [];\nfor (let i = 0; i < recs.length; i += 1000) pages.push(recs.slice(i, i + 1000));\nreturn pages.map((p, n) => ({ page: n + 1, pages: pages.length, rows: p.length, total, first_ms, last_ms, results: p }));"
       }
     },
     {
@@ -624,7 +624,7 @@
       },
       "parameters": {
         "operation": "executeQuery",
-        "query": "=-- One page of changed companies (dollar-quoted JSON, tag $hsrows$).\nSELECT {{ $json.page }} AS page, hs_customers_upsert($hsrows${{ JSON.stringify($json.results) }}$hsrows$::jsonb) AS rows_written;",
+        "query": "=-- One page of changed companies (dollar-quoted JSON, tag $hsrows$).\nSELECT {{ $json.page }} AS page, {{ $json.total }} AS total, '{{ $json.first_ms }}' AS first_ms, '{{ $json.last_ms }}' AS last_ms,\n  hs_customers_upsert($hsrows${{ JSON.stringify($json.results) }}$hsrows$::jsonb) AS rows_written;",
         "options": {}
       }
     },
@@ -647,6 +647,20 @@
           "id": "wiJjdZBJJ71KnbxL",
           "name": "fairbank warehouse"
         }
+      }
+    },
+    {
+      "name": "next window",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        500
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// HubSpot search stops at 10,000 records. After a bulk update of more companies than\n// that, \"since\" (newest change minus 30 minutes) landed on the same 10,000 every run\n// and the sync stood still (2026-12-10 to 2026-12-22). A full window now continues\n// from its last record's modified time until a window is not full.\nconst j = $input.first().json;\nconst CAP = 10000;\nif (Number(j.total) < CAP) return [];\nconst first = Number(j.first_ms);\nconst last = Number(j.last_ms);\nif (!(last > first)) throw new Error('hs customers sync cannot move past ' + j.last_ms + ': a full window with one modified time. Run the full load.');\nif ($runIndex >= 20) throw new Error('hs customers sync: still behind after 20 windows. Run the full load.');\nreturn [{ json: { \"since_ms\": String(last) } }];"
       }
     }
   ],
@@ -933,6 +947,28 @@
         [
           {
             "node": "HubSpot: start export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "upsert changes": {
+      "main": [
+        [
+          {
+            "node": "next window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "next window": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: changed companies",
             "type": "main",
             "index": 0
           }
