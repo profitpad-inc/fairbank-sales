@@ -218,6 +218,12 @@
       "</section>";
   }
 
+  // Notes shown in the popup of every day or week that overlaps from..to
+  // (2026-12-22, Chris: say the Dec 8 and 9 jump is the Outlook integration).
+  var CHART_NOTES = [
+    { from: "2026-12-08", to: "2026-12-09", text: "Most of these were added because the new Outlook integration created a lot of new contacts in HubSpot." }
+  ];
+
   // Week hover popup (2026-12-18, Chris: "the same way that the exec
   // dashboard does"): Exec Dash's .fex-tip markup and styles (from
   // ../order-placement/styles.css) and its show / hide / placement
@@ -243,6 +249,10 @@
     // holds AskNicely's whole history, from 2026-07-01) say so, not just 0.
     var first = String(((st.data || {}).summary || {}).first_sent || "").slice(0, 10);
     var end = new Date(w.week + "T00:00:00Z"); end.setUTCDate(end.getUTCDate() + (daily ? 1 : 7));
+    var from = new Date(w.week + "T00:00:00Z");
+    CHART_NOTES.forEach(function (n) {
+      if (from <= new Date(n.to + "T00:00:00Z") && end > new Date(n.from + "T00:00:00Z")) h += '<div class="fex-tip__note">' + esc(n.text) + "</div>";
+    });
     if (first && end <= new Date(first + "T00:00:00Z")) h += '<div class="fex-tip__note">No surveys stored before ' + esc(dayLabel(first, true)) + ".</div>";
     else if (first && w.week < first) h += '<div class="fex-tip__note">First stored survey ' + esc(dayLabel(first, true)) + ".</div>";
     return h + "</div>";
