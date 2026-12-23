@@ -41,6 +41,19 @@ import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 //   days=30 (2026-12-21): weeks holds one row per day instead (week = the
 //           day), totals and contacts over those days; summary.unit "day"
 //           (else "week").
+//   answers (2026-12-23, on request: "add actual nps scores ... nps over
+//           time", with AskNicely's map): every answered survey ever, oldest
+//           first, { d: answer day US/Eastern, a: 0 to 10, s: segment }, so
+//           the page works out NPS for any range and the one before it. The
+//           ones answered in the range shown also carry name, id (HubSpot
+//           contact), customer, city, state, lat, lng: the contact's first
+//           customer with coordinates (hs_customers, mostly the ZIP code's
+//           centre). Counted by answer date, as AskNicely does.
+//   contacts[].nps_score / nps_at: that contact's newest answer, whichever
+//           send it was for. The 2,000 cap no longer drops a contact who
+//           answered. summary.today = today, US/Eastern.
+//   contacts[].nps_comment and answers[].c (2026-12-23): what the customer
+//           wrote with that answer, null when nothing.
 
 const JWT = { jwtAuth: { id: '6sDOPAJdRYI8fpxX', name: 'Fairbank session (JWT)' } };
 const PG = { postgres: { id: 'wiJjdZBJJ71KnbxL', name: 'fairbank warehouse' } };
@@ -152,11 +165,14 @@ sends30 AS (
 -- email. Phones compare on their last 10 digits, so a leading 1 does not matter.
 win AS MATERIALIZED (
   SELECT s.*,
+    (s.sent_at >= p.first_week::timestamp AT TIME ZONE p.tz) AS in_win,
     (coalesce(s.delivery_method, '') = 'sms' OR coalesce(s.email, '') LIKE '%@sms.asknice.ly') AS is_sms,
     CASE WHEN s.email LIKE '%@sms.asknice.ly' THEN NULL ELSE s.email END AS real_email,
     CASE WHEN length(s.phone) >= 10 THEN right(s.phone, 10) END AS phone10
   FROM sends s, p
   WHERE s.sent_at >= p.first_week::timestamp AT TIME ZONE p.tz
+    -- Answered in the weeks shown though sent before them: for the map only.
+    OR s.responded_at >= p.first_week::timestamp AT TIME ZONE p.tz
 ),
 -- HubSpot contacts (warehouse copy, hs contacts sync) whose email or phone is
 -- on one of those sends. Preferred: on an NPS list, then not archived, then
@@ -196,17 +212,29 @@ matched AS (
 -- weeks shown. Unmatched sends stay, one row per AskNicely contact.
 per_contact AS (
   SELECT DISTINCT ON (k) *, count(*) OVER (PARTITION BY k) AS sends_n
-  FROM (SELECT m.*, coalesce('hs:' || m.hs_contact_id, 'an:' || m.contact_id, 'r:' || m.response_id) AS k FROM matched m) x
+  FROM (SELECT m.*, coalesce('hs:' || m.hs_contact_id, 'an:' || m.contact_id, 'r:' || m.response_id) AS k FROM matched m WHERE m.in_win) x
   ORDER BY k, sent_at DESC
+),
+-- Each AskNicely contact's newest answer, whichever send it was for.
+last_answer AS (
+  SELECT DISTINCT ON (contact_id) contact_id, answer AS nps_score, responded_at AS nps_at, comment AS nps_comment
+  FROM sends WHERE answer IS NOT NULL AND contact_id IS NOT NULL
+  ORDER BY contact_id, responded_at DESC NULLS LAST
+),
+scored AS (
+  SELECT pc.*, coalesce(la.nps_score, pc.answer) AS nps_score, coalesce(la.nps_at, pc.responded_at) AS nps_at,
+    CASE WHEN la.contact_id IS NOT NULL THEN la.nps_comment ELSE pc.comment END AS nps_comment,
+    row_number() OVER (ORDER BY pc.sent_at DESC) AS rn
+  FROM per_contact pc LEFT JOIN last_answer la ON la.contact_id = pc.contact_id
 ),
 listed0 AS (
   SELECT pc.*, c.hs_id AS hs_key, nullif(btrim(concat_ws(' ', c.firstname, c.lastname)), '') AS hs_name,
     c.firstname AS hs_first, c.lastname AS hs_last, c.title AS hs_title, c.emails AS hs_emails, c.phones AS hs_phones,
     to_jsonb(c)->>'all_phones' AS hs_all_phones
-  FROM per_contact pc
+  FROM scored pc
   LEFT JOIN hs_contacts c ON c.hs_id::text = pc.hs_contact_id
-  ORDER BY pc.sent_at DESC
-  LIMIT 2000
+  -- The newest 2,000, and everyone with a score.
+  WHERE pc.rn <= 2000 OR pc.nps_score IS NOT NULL
 ),
 -- The contact's customers (hs_contact_companies, as the Contacts page's
 -- contacts list builds them, without the order counts), for the contact
@@ -226,6 +254,26 @@ listed AS (
     JOIN hs_customers h ON h.hs_id = cc.company_id AND NOT coalesce(h.archived, false)
     WHERE l.hs_key IS NOT NULL AND cc.contact_id = l.hs_key
   ) cu ON true
+),
+-- Where the contacts who answered are: the first of their customers that has
+-- coordinates.
+geo AS (
+  SELECT DISTINCT ON (cc.contact_id) cc.contact_id::text AS hs_id, h.name AS customer, h.city, h.state_2char AS state, h.latitude, h.longitude
+  FROM hs_contact_companies cc
+  JOIN hs_customers h ON h.hs_id = cc.company_id AND NOT coalesce(h.archived, false)
+  WHERE cc.contact_id IN (SELECT hs_contact_id FROM matched WHERE answer IS NOT NULL AND hs_contact_id IS NOT NULL)
+    AND h.latitude IS NOT NULL AND h.longitude IS NOT NULL AND NOT (h.latitude = 0 AND h.longitude = 0)
+  ORDER BY cc.contact_id, lower(h.name), h.hs_id
+),
+answers AS (
+  SELECT s.responded_at, (s.responded_at AT TIME ZONE p.tz)::date AS d, s.answer, s.segment, s.comment,
+    m.response_id IS NOT NULL AS shown, m.hs_contact_id, g.customer, g.city, g.state, g.latitude, g.longitude,
+    coalesce(nullif(btrim(concat_ws(' ', c.firstname, c.lastname)), ''), s.name) AS name
+  FROM sends s CROSS JOIN p
+  LEFT JOIN matched m ON m.response_id = s.response_id AND m.responded_at >= p.first_week::timestamp AT TIME ZONE p.tz
+  LEFT JOIN geo g ON g.hs_id = m.hs_contact_id
+  LEFT JOIN hs_contacts c ON c.hs_id::text = m.hs_contact_id
+  WHERE s.answer IS NOT NULL AND s.responded_at IS NOT NULL
 )
 SELECT json_build_object(
   'weeks', (SELECT json_agg(json_build_object('week', w.week,
@@ -237,6 +285,7 @@ SELECT json_build_object(
       'segment', segment, 'delivery', CASE WHEN is_sms THEN 'sms' ELSE coalesce(delivery_method, 'email') END,
       'order_id', order_id, 'writer', writer, 'sends', sends_n,
       'sent_at', sent_at, 'opened_at', opened_at, 'responded_at', responded_at, 'answer', answer,
+      'nps_score', nps_score, 'nps_at', nps_at, 'nps_comment', nps_comment,
       -- The HubSpot contact, shaped like e-order-placement/contacts' rows.
       'contact', CASE WHEN hs_key IS NOT NULL THEN json_build_object('id', hs_contact_id,
         'firstname', coalesce(hs_first, ''), 'lastname', coalesce(hs_last, ''), 'title', coalesce(hs_title, ''),
@@ -244,7 +293,13 @@ SELECT json_build_object(
         'all_phones', coalesce(hs_all_phones, ''), 'customers', coalesce(customers, '[]'::json), 'suggest', '[]'::json) END
       ) ORDER BY sent_at DESC), '[]'::json)
     FROM listed),
+  'answers', (SELECT coalesce(json_agg(CASE WHEN shown
+      THEN json_build_object('d', d, 'a', answer, 's', segment, 'c', comment, 'name', name, 'id', hs_contact_id, 'customer', customer,
+        'city', city, 'state', state, 'lat', latitude::float8, 'lng', longitude::float8)
+      ELSE json_build_object('d', d, 'a', answer, 's', segment) END ORDER BY responded_at), '[]'::json)
+    FROM answers),
   'summary', json_build_object(
+    'today', (SELECT (now() AT TIME ZONE tz)::date FROM p),
     'last_sync', (SELECT max(last_seen_at) FROM nps_segment_members),
     'last_send_sync', (SELECT max(last_seen_at) FROM asknicely_sends),
     'last_sent', (SELECT max(sent_at) FROM sends),
@@ -262,10 +317,10 @@ SELECT json_build_object(
     'answered_ecomm', (SELECT count(*) FROM sends30 WHERE responded_at IS NOT NULL AND segment = 'eComm'),
     'answered_branches', (SELECT count(*) FROM sends30 WHERE responded_at IS NOT NULL AND segment = 'branches'),
     -- Matching, over every send in the weeks shown.
-    'email_sends', (SELECT count(*) FROM matched WHERE NOT is_sms),
-    'email_matched', (SELECT count(*) FROM matched WHERE NOT is_sms AND hs_contact_id IS NOT NULL),
-    'sms_sends', (SELECT count(*) FROM matched WHERE is_sms),
-    'sms_matched', (SELECT count(*) FROM matched WHERE is_sms AND hs_contact_id IS NOT NULL),
+    'email_sends', (SELECT count(*) FROM matched WHERE in_win AND NOT is_sms),
+    'email_matched', (SELECT count(*) FROM matched WHERE in_win AND NOT is_sms AND hs_contact_id IS NOT NULL),
+    'sms_sends', (SELECT count(*) FROM matched WHERE in_win AND is_sms),
+    'sms_matched', (SELECT count(*) FROM matched WHERE in_win AND is_sms AND hs_contact_id IS NOT NULL),
     'contacts_total', (SELECT count(*) FROM per_contact),
     'contacts_with_customer', (SELECT count(*) FROM per_contact pc JOIN hs_contacts c ON c.hs_id::text = pc.hs_contact_id
       WHERE EXISTS (SELECT 1 FROM hs_contact_companies cc JOIN hs_customers h ON h.hs_id = cc.company_id AND NOT coalesce(h.archived, false)

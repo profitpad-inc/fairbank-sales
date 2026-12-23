@@ -4,7 +4,6 @@
    are this page's only: the weekly chart and the list heading. */
 
 /* Contact search above the table (2026-12-18). */
-.fnps-search { margin-top: 20px; }
 /* .fcu-toolbar is display: flex, which beats the hidden attribute: the box
    stays hidden until the report is in (found in the 2026-12-18 preview). */
 .fnps-search[hidden] { display: none; }
@@ -49,11 +48,114 @@ html:not([data-theme="light"]) .fnps-bar--added { box-shadow: inset 0 0 0 1px rg
   transform-origin: 100% 0; transform: rotate(-45deg);
 }
 
+/* NPS score card (2026-12-23): score and gauge on the left, the trend or the
+   map on the right, counts along the bottom. */
+.fnps-k--pro { background: #1f9d63; color: #fff; }
+.fnps-k--pas { background: #f2c037; color: #213343; }
+.fnps-k--det { background: #d9363e; color: #fff; }
+.fnps-score__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fnps-score__top h2 { margin: 0; }
+.fnps-score__top .fcu-toggle { flex: none; }
+.fnps-score__top .fcu-toggle button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.fnps-score__top .fcu-toggle svg { width: 16px; height: 16px; }
+.fnps-score__body { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; margin-top: 8px; }
+.fnps-score__side { display: flex; flex-direction: column; }
+.fnps-big b { display: block; font-size: 52px; line-height: 1.1; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+.fnps-delta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; margin: 4px 0; font-size: 15px; font-weight: 600; color: var(--muted); }
+.fnps-delta svg { width: 16px; height: 16px; }
+.fnps-delta.is-up { color: var(--success); }
+.fnps-delta.is-down { color: var(--error); }
+.fnps-delta small { font-size: 12px; font-weight: 400; color: var(--muted); }
+/* The same height on every tab (2026-12-23, on request): the view is fixed,
+   and the chart or map takes what its legend and note leave. */
+.fnps-score__view { display: flex; flex-direction: column; height: 370px; min-width: 0; }
+.fnps-score__view > * { flex: none; }
+.fnps-score__view > .fnps-chart { display: flex; flex: 1 1 0; min-height: 0; box-sizing: border-box; }
+.fnps-score__view .fnps-plot { flex: 1 1 0; min-width: 0; height: auto; }
+.fnps-score__view > .fnps-map, .fnps-score__view > .fnps-none { flex: 1 1 0; min-height: 0; }
+.fnps-sends { margin: 0 0 8px; }
+.fnps-sends dt { font-size: 12px; color: var(--muted); }
+.fnps-sends dd { margin: 0 0 12px; font-size: 24px; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+.fnps-sends dd.is-big { font-size: 52px; line-height: 1.1; }
+.fnps-gauge { margin-top: auto; padding-bottom: 26px; }
+.fnps-gauge__l { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.fnps-gauge__b { position: relative; height: 12px; margin-top: 4px; border-radius: 6px; background: linear-gradient(90deg, #d9363e 0 45%, #f2c037 65%, #1f9d63 90%); }
+.fnps-gauge__b i { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--white); box-shadow: 0 0 0 2px var(--panel); }
+.fnps-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.fnps-stats dt { font-size: 12px; color: var(--muted); }
+.fnps-stats dd { margin: 2px 0 0; font-size: 18px; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+.fnps-stats .is-pro { color: var(--success); }
+.fnps-stats .is-det { color: var(--error); }
+.fnps-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fnps-line { fill: none; stroke: #1F6FB2; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.fnps-area { fill: #1F6FB2; opacity: .14; }
+html:not([data-theme="light"]) .fnps-line { stroke: #6fb1ea; }
+html:not([data-theme="light"]) .fnps-area { fill: #6fb1ea; }
+.fnps-dot { position: absolute; left: 50%; width: 9px; height: 9px; margin: 0 0 -4.5px -4.5px; border-radius: 50%; background: #1F6FB2; box-shadow: 0 0 0 2px var(--panel); opacity: 0; }
+html:not([data-theme="light"]) .fnps-dot { background: #6fb1ea; }
+.fnps-dot.is-on, .fnps-col--on .fnps-dot { opacity: 1; }
+.fnps-avg { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--muted); }
+.fnps-key--avg { width: 22px; border-top: 2px dashed var(--muted); }
+.fnps-key--nps { background: #1F6FB2; }
+html:not([data-theme="light"]) .fnps-key--nps { background: #6fb1ea; }
+/* The customer's words, cut to one short line (firstLine, app.js). */
+.fnps-comment > div { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fnps-said .fcu-card__val { white-space: pre-line; overflow-wrap: anywhere; }
+.fnps-trend { padding-top: 10px; }
+.fnps-trend .fnps-x.is-skip { visibility: hidden; }
+.fnps-none { display: flex; align-items: center; justify-content: center; min-height: 220px; color: var(--muted); }
+.fnps-note { margin: 6px 0 0; }
+.fnps-map { border-radius: 8px; overflow: hidden; background: var(--surface-head); }
+.fnps-pin { display: flex; align-items: center; justify-content: center; width: var(--d, 30px); height: var(--d, 30px); border: 2px solid #fff; border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .4); font: 600 12px 'Lexend Deca', 'Barlow', sans-serif; cursor: pointer; transform: translateY(50%); }
+.fnps-pin--one { width: 16px; height: 16px; }
+.fnps-chip { display: inline-block; min-width: 26px; padding: 1px 6px; border-radius: 999px; text-align: center; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Google's popup is white in light and dark (its own colors here). */
+.fnps-info { max-width: 260px; color: #213343; font-family: 'Lexend Deca', 'Barlow', sans-serif; }
+.gm-style .gm-style-iw-c:has(.fnps-info), .gm-style .gm-style-iw-d:has(.fnps-info) { background: #fff; }
+.fnps-info h3 { margin: 0 0 6px; font-size: 13px; color: #213343; }
+.fnps-info__row { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; }
+.fnps-info__row b, .fnps-info__row div > span { display: block; font-size: 12px; }
+.fnps-info__row div > span { color: #516f90; }
+.fnps-info__row div > span.fnps-info__said { margin-top: 2px; color: #213343; white-space: pre-line; overflow-wrap: anywhere; }
+
 /* The list: a heading over the shared table frame. The header row is
    sticky inside .fcu-frame (.fcu-grid th). Rows are not clickable here;
    the name links to HubSpot. */
 .fnps-list h2 { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 8px; font-size: 15px; font-weight: 600; color: var(--white); }
-.fnps-list .fcu-frame { max-height: calc(100vh - 120px); }
+.fnps-search { margin-top: 0; }
+/* The frozen part: the page scrolls under it, so it needs a solid background
+   (--fbz-cover, the page's color, from order placement's styles.css). */
+.fnps-freeze { position: sticky; top: 0; z-index: 5; margin-top: 8px; padding-top: 12px; }
+.fnps-freeze.is-stuck { background: var(--fbz-cover); }
+.fnps-headrow { overflow: hidden; border: 1px solid var(--border); border-radius: 10px 10px 0 0; background: var(--surface-head); }
+.fnps-headrow .fcu-grid { table-layout: fixed; min-width: 0; }
+.fnps-headrow .fcu-grid th { border-bottom: 0; }
+/* The headers follow the rows' sideways scroll in the same frame (CSS_SYNC in
+   app.js; --fnps-max is how far the rows can scroll). The Name header moves
+   back by as much, so it stays put. */
+@supports (animation-timeline: --x) and (timeline-scope: --x) {
+  .fnps { timeline-scope: --fnps-x; }
+  .fnps-list .fcu-frame { scroll-timeline: --fnps-x inline; }
+  .fnps-headrow .fcu-grid { animation: fnps-head linear both; animation-timeline: --fnps-x; }
+  .fnps-headrow .fcu-grid .fcu-lead { animation: fnps-lead linear both; animation-timeline: --fnps-x; }
+}
+@keyframes fnps-head { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--fnps-max, 0px))); } }
+@keyframes fnps-lead { from { transform: translateX(0); } to { transform: translateX(var(--fnps-max, 0px)); } }
+/* The rows: as tall as they are, no scrolling of their own but sideways,
+   whose scrollbar is .fnps-xbar at the bottom of the window. */
+.fnps-list .fcu-frame { max-height: none; min-height: 0; overflow-x: auto; overflow-y: hidden; border-radius: 0 0 10px 10px; scrollbar-width: none; }
+.fnps-list .fcu-frame::-webkit-scrollbar { display: none; }
+.fnps-list .fcu-frame.is-whole { border-radius: 10px; }
+.fnps-ghost th { height: 0; padding-top: 0; padding-bottom: 0; border: 0; line-height: 0; }
+.fnps-ghost th > div { height: 0; overflow: hidden; visibility: hidden; }
+.fnps-xbar { position: sticky; bottom: 0; z-index: 4; overflow-x: auto; overflow-y: hidden; }
+.fnps-xbar::-webkit-scrollbar { height: 12px; }
+.fnps-xbar::-webkit-scrollbar-track { background: var(--surface-head); }
+.fnps-xbar::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: var(--muted); background-clip: padding-box; }
+.fnps-xbar { background: var(--fbz-cover); }
+.fnps-xbar > div { height: 1px; }
+.fnps-xbar[hidden] { display: none; }
 .fnps-list .fcu-grid tbody tr { cursor: default; }
 /* A row with a HubSpot contact opens the contact sidebar (app.js openRow). */
 .fnps-list .fcu-grid tbody tr.fnps-open { cursor: pointer; }
@@ -67,12 +169,22 @@ html .fnps-panel-host *:not(svg):not(path) {
   text-transform: none !important;
 }
 html .fnps-panel-host { font-size: 14px; color: var(--text); }
+/* The answer in the sidebar's header. That header stays put while the tabs
+   scroll, so a very long comment scrolls in place. */
+.fnps-when { margin-left: 4px; color: var(--muted); font-size: 13px; }
+.fnps-full { max-height: 30vh; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.4; }
 /* The note when a row has no HubSpot contact. */
 .fnps-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; max-width: min(92vw, 420px);
   padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 18px var(--shadow);
   color: var(--text); font-size: 13px; font-family: 'Lexend Deca', 'Barlow', sans-serif; }
 .fnps-toast[hidden] { display: none; }
-.fnps-list .fex-desc { margin: 0 0 8px; }
+/* The heading and its "i" (the button and bubble are Sales Blitz's). */
+.fnps-lead { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; }
+.fnps-list .fnps-lead h2 { margin: 0; }
+.fnps-i { position: relative; display: inline-flex; }
+.fnps-i .fbz-ign__pop { width: 420px; }
+.fnps-i.is-open .fbz-ign__pop, .fnps-i .fbz-ign__btn:focus-visible + .fbz-ign__pop { display: block; }
+@media (hover: hover) { .fnps-i:hover .fbz-ign__pop { display: block; } }
 .fnps-num { text-align: right; font-variant-numeric: tabular-nums; }
 /* A send that matches no HubSpot contact by email or phone. */
 .fnps-unmatched { color: var(--warning); font-weight: 600; }
@@ -88,4 +200,29 @@ html .fnps-panel-host { font-size: 14px; color: var(--text); }
   .fnps-x.is-skip { visibility: hidden; }
   .fnps-x { left: 50%; right: auto; transform: translateX(-50%); font-size: 11px; }
   .fnps-chart { padding-bottom: 30px; }
+  .fnps-score__body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .fnps-gauge { padding-bottom: 0; }
+  .fnps-score__top .fcu-toggle { flex: 1 1 100%; }
+  .fnps-score__top .fcu-toggle button { padding: 0 6px; white-space: nowrap; }
+  .fnps-stats { gap: 8px 4px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* The last column fits "Added to the lists" on one line. */
+  .fnps-stats--sends { grid-template-columns: 1fr 1.2fr 1.5fr; }
+  .fnps-stats dt { white-space: nowrap; font-size: 11.5px; }
+  .fnps-score__view { height: 400px; }
+  /* The score or the two sends numbers, side by side here: same height. */
+  .fnps-score__side { min-height: 158px; }
+  .fnps-sends { display: grid; grid-template: auto auto / auto auto; grid-auto-flow: column; justify-content: space-between; gap: 0 12px; }
+  .fnps-sends dd { margin: 0; font-size: 20px; }
+  .fnps-sends dd.is-big { font-size: 40px; }
+}
+
+/* Phones: contact cards instead of the table (cardsHtml, app.js). The "i"
+   bubble starts at the heading's left edge, so it fits the screen. */
+@media (max-width: 767px) {
+  .fnps-freeze { margin-top: 0; padding-top: 8px; padding-bottom: 1px; }
+  .fnps-lead { position: relative; }
+  .fnps-i { position: static; }
+  .fnps-i .fbz-ign__pop { width: 100%; max-width: 420px; }
+  .fnps-search { flex-wrap: wrap; }
+  .fnps-search .fcu-search { flex: 1 1 0; max-width: none; }
 }

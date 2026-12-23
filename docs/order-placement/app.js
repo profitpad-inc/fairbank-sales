@@ -13375,7 +13375,9 @@
         (hsContactLinks() ? '<a class="fcu-link fct-cp__hs" target="_blank" rel="noopener" href="' + esc(HS_CONTACT + encodeURIComponent(c.id)) + '">Open in HubSpot' + EXT_ICON + "</a>" : "") +
         "</div>" +
         '<button type="button" class="fcu-panel__x" data-action="cp-close" aria-label="Close contact">' + lucideIcon("x") + "</button></div>" +
-        '<div class="fct-cp__info">' + prop("Emails", cpVals(c.emails, "email")) + prop("Phones", cuPhonesHtml(ctPhoneList(c), "phone")) + "</div>" +
+        '<div class="fct-cp__info">' + prop("Emails", cpVals(c.emails, "email")) + prop("Phones", cuPhonesHtml(ctPhoneList(c), "phone")) +
+        // The page's own rows (openContact's info; NPS Surveys' score and comment).
+        (cp.info || []).map(function (x) { return prop(esc(x.label), x.html); }).join("") + "</div>" +
         '<div class="fop-switch fcu-tabs" role="tablist" aria-label="Contact">' + tab("customers", "Customers") + tab("emails", "Emails") + "</div></div>" +
         '<div class="fcu-pane fct-pane" data-cp-pane="customers"' + (cp.tab === "customers" ? "" : " hidden") + "></div>" +
         '<div class="fcu-pane fcu-mail" data-cp-pane="emails"' + (cp.tab === "emails" ? "" : " hidden") + "></div>";
@@ -13661,7 +13663,7 @@
         return;
       }
       if (!ordersBox.hidden) closeOrders();
-      cp = { c: c, tab: tab, focus: focus, list: null, reading: "", seq: cp.seq + 1, readSeq: cp.readSeq + 1, busy: false, err: "", pick: null };
+      cp = { c: c, info: opts && opts.info, tab: tab, focus: focus, list: null, reading: "", seq: cp.seq + 1, readSeq: cp.readSeq + 1, busy: false, err: "", pick: null };
       cpEl.hidden = false;
       cpEl.scrollTop = 0;
       // The page moves over for it, as for the customer panel (2026-12-07, on
@@ -13671,7 +13673,8 @@
       document.body.classList.add("fcu-panel-open");
       cpRender();
       cpReport();
-      var xb = cpEl.querySelector('[data-action="cp-close"]');
+      // focus: false leaves the focus where it was (NPS Surveys, 2026-12-23).
+      var xb = !(opts && opts.focus === false) && cpEl.querySelector('[data-action="cp-close"]');
       if (xb) xb.focus({ preventScroll: true });
     }
     function cpClose() {
@@ -18970,6 +18973,8 @@
     });
     return bzMapsPromise;
   }
+  // The same Google Maps loader for NPS Surveys' map (docs/nps/app.js, 2026-12-23).
+  window.FbMaps = { load: bzLoadMaps, mapId: GMAPS_MAP_ID };
   // Google's encoded polyline (precision 5) → [{ lat, lng }, ...]
   function bzDecode(str) {
     var out = [], i = 0, lat = 0, lng = 0;
@@ -21239,7 +21244,9 @@
   //   var kit = FbContactSidebar.mount(rootEl, { contactChanged: fn });
   //   kit.openContact(contact, { tab: "emails", subject: "Re: ..." });
   // contact: a row shaped like e-order-placement/contacts' (id, firstname,
-  // lastname, title, emails, phones, customers, suggest). Set window.FOP_BASE
+  // lastname, title, emails, phones, customers, suggest). info (2026-12-23):
+  // extra rows under Phones, [{ label, html }], html already escaped by the
+  // page. focus: false: the close button is not focused on open. Set window.FOP_BASE
   // to order placement's folder first, for the links.
   window.FbContactSidebar = {
     mount: function (root, hooks) {

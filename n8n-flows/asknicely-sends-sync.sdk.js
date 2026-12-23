@@ -22,6 +22,10 @@ import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
 // ... it should be phone or email"): phone (AskNicely's phone_c, digits only)
 // is stored so SMS sends can be matched to HubSpot contacts by phone; the
 // match itself is done by the report (nps-report.sdk.js) against hs_contacts.
+// 2026-12-23 (Chris: "can we also have it show the actual nps response text"):
+// comment = what the customer wrote: AskNicely's comment, then the answers to
+// its follow-up questions (ai_question_1_c, ai_question_2_c) when they say
+// something else, one per line. Staff notes (note) are not read.
 // Read by GET e-order-placement/nps-report (nps-report.sdk.js).
 
 const PG = { postgres: { id: 'wiJjdZBJJ71KnbxL', name: 'fairbank warehouse' } };
@@ -57,18 +61,21 @@ CREATE INDEX IF NOT EXISTS asknicely_sends_sent_idx ON asknicely_sends (sent_at)
 CREATE INDEX IF NOT EXISTS asknicely_sends_email_idx ON asknicely_sends (email);
 -- 2026-12-18: phone (digits only), for matching SMS sends to HubSpot contacts.
 ALTER TABLE asknicely_sends ADD COLUMN IF NOT EXISTS phone TEXT;
+-- 2026-12-23: comment, the customer's own words.
+ALTER TABLE asknicely_sends ADD COLUMN IF NOT EXISTS comment TEXT;
 
 -- One page of sends, shaped by the flow's "to rows" Code node:
 -- [{ response_id, contact_id, name, email, segment_name, delivery_method,
---    order_id, writer, sent, opened, responded, answer, phone }], times as
--- ISO UTC, phone digits only.
+--    order_id, writer, sent, opened, responded, answer, phone, comment }],
+-- times as ISO UTC, phone digits only. A run that sends no comment keeps
+-- the stored one.
 -- segment: 'eComm' or 'branches' from AskNicely's segment name.
 CREATE OR REPLACE FUNCTION asknicely_sends_upsert(rows JSONB)
 RETURNS INTEGER LANGUAGE plpgsql AS $fn$
 DECLARE n INTEGER := 0;
 BEGIN
   INSERT INTO asknicely_sends (response_id, contact_id, name, email, segment, segment_name, delivery_method,
-    order_id, writer, sent_at, opened_at, responded_at, answer, phone, last_seen_at)
+    order_id, writer, sent_at, opened_at, responded_at, answer, phone, comment, last_seen_at)
   SELECT r->>'response_id',
     NULLIF(btrim(r->>'contact_id'), ''),
     NULLIF(btrim(r->>'name'), ''),
@@ -85,6 +92,7 @@ BEGIN
     CASE WHEN coalesce(r->>'responded', '') ~ '^\\d{4}-' THEN (r->>'responded')::timestamptz END,
     CASE WHEN coalesce(r->>'answer', '') ~ '^\\d+$' THEN (r->>'answer')::int END,
     NULLIF(regexp_replace(coalesce(r->>'phone', ''), '\\D', '', 'g'), ''),
+    NULLIF(btrim(r->>'comment'), ''),
     now()
   FROM jsonb_array_elements(rows) r
   WHERE coalesce(r->>'response_id', '') <> '' AND coalesce(r->>'sent', '') ~ '^\\d{4}-'
@@ -96,7 +104,8 @@ BEGIN
     segment = EXCLUDED.segment, segment_name = EXCLUDED.segment_name,
     delivery_method = EXCLUDED.delivery_method, order_id = EXCLUDED.order_id, writer = EXCLUDED.writer,
     sent_at = EXCLUDED.sent_at, opened_at = EXCLUDED.opened_at, responded_at = EXCLUDED.responded_at,
-    answer = EXCLUDED.answer, phone = EXCLUDED.phone, last_seen_at = EXCLUDED.last_seen_at;
+    answer = EXCLUDED.answer, phone = EXCLUDED.phone,
+    comment = coalesce(EXCLUDED.comment, asknicely_sends.comment), last_seen_at = EXCLUDED.last_seen_at;
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END
@@ -138,6 +147,22 @@ const b = $input.first().json || {};
 if (b.success !== true && b.success !== 'true') throw new Error('AskNicely did not answer success: ' + JSON.stringify(b).slice(0, 300));
 if (Number(b.totalpages || 1) > 1) throw new Error('AskNicely answer has ' + b.totalpages + ' pages; only page 1 is read.');
 const clean = (s) => (s == null ? '' : String(s)).trim();
+// AskNicely stores some text HTML-escaped, some of it twice (&amp;amp;).
+const plain = (s) => {
+  let t = clean(s);
+  for (let i = 0; i < 3; i++) t = t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+  return t.replace(/\\r\\n?/g, '\\n').trim();
+};
+// What the customer wrote: the comment and the follow-up answers, each once,
+// leaving out ones with no letter or digit in them (a lone comma).
+const said = (r) => {
+  const out = [];
+  for (const v of [r.comment, r.ai_question_1_c, r.ai_question_2_c]) {
+    const t = plain(v);
+    if (/[\\p{L}\\p{N}\\p{Extended_Pictographic}]/u.test(t) && !out.includes(t)) out.push(t);
+  }
+  return out.join('\\n');
+};
 const iso = (v) => { const n = Number(v); return n > 0 ? new Date(n * 1000).toISOString() : ''; };
 const rows = (Array.isArray(b.data) ? b.data : []).map((r) => ({
   response_id: clean(r.response_id),
@@ -154,6 +179,7 @@ const rows = (Array.isArray(b.data) ? b.data : []).map((r) => ({
   // -1 means not answered.
   answer: Number(r.answer) >= 0 && iso(r.responded) ? clean(r.answer) : '',
   phone: clean(r.phone_c).replace(/\\D/g, ''),
+  comment: Number(r.answer) >= 0 && iso(r.responded) ? said(r) : '',
 })).filter((r) => r.response_id && r.sent);
 if (!rows.length) return [];
 const pages = [];

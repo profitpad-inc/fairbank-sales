@@ -14,6 +14,8 @@
    phone slash email") the table became one row per contact with its newest
    send: email sends matched to HubSpot by email, SMS sends by phone (digits
    only, last 10); sends that match no contact stay, marked Unmatched.
+   2026-12-23 (on request): the NPS score card on top (score, change, Trend
+   or Map, promoters / passives / detractors) and an NPS score column.
    Data: GET e-order-placement/nps-report (n8n-flows/nps-report.sdk.js),
    which auth.js signs with the session token. The page is reached by URL;
    its sidebar item shows only here (rail.js). */
@@ -49,6 +51,11 @@
   // Table columns; sort: the key a header click sorts on.
   var COLUMNS = [
     { key: "name", label: "Name", sort: "name", lead: true },
+    // The contact's newest answer, 0 to 10 (2026-12-23, on request: "the
+    // contacts surveyed list needs a column for their nps score").
+    { key: "nps_score", label: "NPS score", sort: "nps_score" },
+    // What the customer wrote (2026-12-23, on request).
+    { key: "nps_comment", label: "Comment" },
     { key: "email", label: "Email or phone" },
     { key: "segment", label: "Segment" },
     { key: "order_id", label: "Order", sort: "order_id" },
@@ -56,7 +63,7 @@
     { key: "sent_at", label: "Last sent", sort: "sent_at" },
     { key: "sends", label: "Sends", sort: "sends" },
     { key: "opened_at", label: "Opened", sort: "opened_at" },
-    { key: "answer", label: "Answered", sort: "responded_at" },
+    { key: "answer", label: "Answered", sort: "nps_at" },
     // Last column (Chris, 2026-12-18: "move the HubSpot match column to the very end").
     { key: "matched_by", label: "HubSpot match", sort: "matched_by" },
   ];
@@ -64,16 +71,42 @@
   var ICONS = {
     smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
     search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    mapPin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+    send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+    trend: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     arrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
     arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
     arrowUpDown: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
   };
   var root = document.getElementById("app");
-  var st = { segment: "all", sort: "sent_at", dir: "desc", data: null, q: "", range: urlRange(), seq: 0 };
+  var st = { segment: urlSegment(), sort: urlSort().sort, dir: urlSort().dir, data: null, q: new URLSearchParams(window.location.search).get("q") || "", range: urlRange(), seq: 0,
+    // The top card's tab: "trend" (default), "map" or "sends"; ?view=.
+    view: urlView(),
+    // The list's All / Answered toggle; ?answered=1.
+    answered: new URLSearchParams(window.location.search).get("answered") === "1", trend: [] };
   function urlRange() {
     var r = new URLSearchParams(window.location.search).get("range");
     return r === "all" || r === "3m" ? r : "30d";
+  }
+  function urlView() {
+    var v = new URLSearchParams(window.location.search).get("view");
+    return v === "map" || v === "sends" ? v : "trend";
+  }
+  // Segment filter and sort (2026-12-23, on request): ?segment=branches|ecomm
+  // and ?sort=<key>&dir=asc|desc. The defaults (All; Last sent, newest first)
+  // are not written, and anything unknown falls back to them.
+  function urlSegment() {
+    var v = (new URLSearchParams(window.location.search).get("segment") || "").toLowerCase();
+    return (SEGMENTS.filter(function (s) { return s.key.toLowerCase() === v; })[0] || SEGMENTS[0]).key;
+  }
+  // Dates and numbers start newest / highest first, text A to Z.
+  function firstDir(key) { return /_at$|^sends$|^nps_score$/.test(key) ? "desc" : "asc"; }
+  function urlSort() {
+    var p = new URLSearchParams(window.location.search), k = p.get("sort"), d = p.get("dir");
+    if (!COLUMNS.some(function (c) { return c.sort && c.sort === k; })) return { sort: "sent_at", dir: "desc" };
+    return { sort: k, dir: d === "asc" || d === "desc" ? d : firstDir(k) };
   }
   function rangeQuery() { return RANGES.filter(function (x) { return x.key === st.range; })[0].query; }
   // The chart's columns are days (Last 30 days) or weeks starting Monday.
@@ -125,7 +158,7 @@
 
   function shell() {
     root.innerHTML =
-      '<div class="fcu fnps">' +
+      '<div class="fcu fcu--full fnps">' +
       '<header class="fcu-head">' +
       '<div class="fcu-title">' + icon("smile") + "<h1>NPS Surveys</h1></div>" +
       '<span class="fcu-count" data-cell="fresh"></span>' +
@@ -142,25 +175,305 @@
       // Contact search (2026-12-18, Chris: "there should also be a search box
       // for the contact"), the Prospecting / Harvest filter box. Outside the
       // redrawn parts, so typing keeps focus; it filters the table only.
+      // The search, the list's heading and the column headers freeze at the top
+      // while the page scrolls (.fnps-freeze, 2026-12-23, on request: "i don't
+      // want two scrollboxes here").
+      '<div class="fnps-freeze">' +
       '<div class="fcu-toolbar fnps-search" data-cell="search" hidden>' +
       '<label class="fcu-search">' + icon("search") +
-      '<input type="search" id="fnps-q" placeholder="Filter contacts by name, email, phone or order" aria-label="Filter contacts" autocomplete="off">' +
-      '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + icon("x") + "</button></label></div>" +
+      '<input type="search" id="fnps-q" placeholder="Filter contacts by name, email, phone or order" aria-label="Filter contacts" autocomplete="off" value="' + esc(st.q) + '">' +
+      '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter"' + (st.q ? "" : " hidden") + ">" + icon("x") + "</button></label>" +
+      // Phones: the column headers' sorting (the cards have none), as on the
+      // Customers page.
+      '<div class="fcu-sortwrap"><button type="button" class="fcu-sortbtn" data-action="sortmenu" aria-label="Sort" aria-haspopup="menu" aria-expanded="false">' + icon("arrowUpDown") + "</button>" +
+      '<div class="fcu-menu" role="menu" data-cell="sortmenu" hidden></div></div>' +
+      // All / Answered (2026-12-23, on request): the list only.
+      '<div class="fcu-toggle fnps-answered" role="group" aria-label="Contacts shown">' +
+      '<button type="button" data-answered="0" aria-pressed="' + !st.answered + '">All</button>' +
+      '<button type="button" data-answered="1" aria-pressed="' + st.answered + '">Answered</button></div></div>' +
+      '<div data-cell="listhead"></div></div>' +
       '<div data-cell="list"></div>' +
       "</div>";
   }
 
-  function totalsHtml(s) {
-    function tile(l, v) {
-      return '<div class="frp-tile"><span class="frp-tile__l">' + esc(l) + '</span><span class="frp-tile__v">' + esc(v) + "</span></div>";
+  // The Survey sends tab's left side, in place of the score (2026-12-23, on
+  // request; they were tiles under the card).
+  function sendsSideHtml(s) {
+    return '<dl class="fnps-sends"><dt>Surveys sent</dt><dd class="is-big">' + fmt(pick(s, "sent")) + "</dd>" +
+      "<dt>Last survey sent</dt><dd>" + esc(s.last_sent ? timeLabel(s.last_sent) : "--") + "</dd></dl>";
+  }
+
+  // ── NPS score card (2026-12-23, on request: "add actual nps scores ... need
+  // the nps over time"; "i really like the map vs over time feature that
+  // asknicely has") ─────────────────────────────────────────────────────────
+  // NPS = % promoters (9, 10) less % detractors (0 to 6). Answers count on
+  // the day they came in (US/Eastern), as in AskNicely. The report sends every
+  // answer ever as { d, a, s }, so the score for the range shown, the one for
+  // the same length of time before it and the trend are all worked out here.
+  var DAY = 864e5;
+  function dayMs(ymd) { return Date.parse(ymd + "T00:00:00Z"); }
+  function addDays(ymd, n) { return new Date(dayMs(ymd) + n * DAY).toISOString().slice(0, 10); }
+  function band(a) { return a >= 9 ? "pro" : a >= 7 ? "pas" : "det"; }
+  var BAND = { pro: "Promoter", pas: "Passive", det: "Detractor" };
+  // An NPS score's color: good from 50, middling from 0, bad below 0.
+  function npsBand(n) { return n >= 50 ? "pro" : n >= 0 ? "pas" : "det"; }
+  function tally(list) {
+    var t = { n: list.length, pro: 0, pas: 0, det: 0, nps: null };
+    list.forEach(function (r) { t[band(r.a)]++; });
+    if (t.n) t.nps = (t.pro - t.det) / t.n * 100;
+    return t;
+  }
+  function npsText(v) { return v == null ? "--" : (Math.round(v * 10) / 10).toFixed(1).replace(/^-0\.0$/, "0.0"); }
+  // Answers from..to (days, both included), for the segment filter.
+  function answersIn(from, to) {
+    return (st.data.answers || []).filter(function (r) {
+      return (st.segment === "all" || r.s === st.segment) && r.d >= from && r.d <= to;
+    });
+  }
+  function today() { return st.data.summary.today; }
+  function shownAnswers() { return answersIn(st.data.summary.first_week, today()); }
+
+  // The trend's points. All time: one per calendar month, from the first
+  // answer. The shorter ranges: one per column of the Survey sends chart (day or
+  // week), each the score over the 30 days ending then; a day has only a few
+  // answers, so its own score would jump between -100 and 100.
+  function trendPoints() {
+    var out = [];
+    if (st.range === "all") {
+      var first = ((st.data.answers || [])[0] || {}).d;
+      if (!first) return out;
+      for (var m = first.slice(0, 7); m <= today().slice(0, 7);) {
+        var next = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 1)).toISOString().slice(0, 10);
+        out.push({ label: MONTHS[+m.slice(5) - 1], head: MONTHS[+m.slice(5) - 1] + " " + m.slice(0, 4), t: tally(answersIn(m + "-01", addDays(next, -1))) });
+        m = next.slice(0, 7);
+      }
+      return out;
     }
-    return '<div class="frp-totals">' +
-      // Over the range shown (the last 30 days until the range toggle).
-      tile("Added to the lists", fmt(pick(s, "added"))) +
-      tile("Surveys sent", fmt(pick(s, "sent"))) +
-      tile("Answered", fmt(pick(s, "answered"))) +
-      tile("Last survey sent", s.last_sent ? timeLabel(s.last_sent) : "--") +
-      "</div>";
+    return (st.data.weeks || []).map(function (w) {
+      var end = byDay() ? w.week : addDays(w.week, 6);
+      if (end > today()) end = today();
+      return { label: dayLabel(end), head: "Avg. of " + dayLabel(addDays(end, -29)) + " to " + dayLabel(end, true), t: tally(answersIn(addDays(end, -29), end)) };
+    });
+  }
+
+  // AskNicely's industry average, the dashed line on the trend. Typed in from
+  // their dashboard on 2026-12-23 (Chris: "just hardcode the industry average
+  // that's fine"); their API does not give it, so change it here.
+  var INDUSTRY_NPS = 64.4;
+  function trendHtml() {
+    var pts = st.trend = trendPoints();
+    var vals = pts.filter(function (p) { return p.t.n; }).map(function (p) { return p.t.nps; });
+    if (!vals.length) return '<div class="fnps-none">No answers in this range.</div>';
+    // 0 to 100, or down to -50 or -100 when a point is below 0.
+    var low = Math.min.apply(null, vals), min = low >= 0 ? 0 : low >= -50 ? -50 : -100;
+    var y = function (v) { return (v - min) / (100 - min) * 100; };
+    var ticks = min === 0 ? [0, 50, 100] : min === -50 ? [-50, 0, 50, 100] : [-100, -50, 0, 50, 100];
+    var grid = ticks.map(function (v) {
+      return '<span class="fnps-grid" style="bottom:' + y(v) + '%"></span><span class="fnps-ytick" style="bottom:' + y(v) + '%">' + v + "</span>";
+    }).join("");
+    // The line breaks where there were no answers.
+    var runs = [], run = null;
+    pts.forEach(function (p, i) {
+      if (!p.t.n) { run = null; return; }
+      if (!run) runs.push(run = []);
+      run.push([i + 0.5, 100 - y(p.t.nps)]);
+    });
+    var paths = runs.map(function (q) {
+      var line = q.map(function (c) { return c[0] + " " + c[1].toFixed(2); }).join("L");
+      return '<path class="fnps-area" d="M' + q[0][0] + " 100L" + line + "L" + q[q.length - 1][0] + ' 100Z"/><path class="fnps-line" d="M' + line + '"/>';
+    }).join("");
+    var daily = byDay() && st.range !== "all";
+    var step = labelStep(pts.length, daily, false);
+    var few = pts.length <= 16;
+    var cols = pts.map(function (p, i) {
+      var skip = (pts.length - 1 - i) % step !== 0;
+      // A lone point has no line to show it, so its dot always shows.
+      var lone = p.t.n && !(pts[i - 1] && pts[i - 1].t.n) && !(pts[i + 1] && pts[i + 1].t.n);
+      return '<div class="fnps-col" data-i="' + i + '">' +
+        (p.t.n ? '<i class="fnps-dot' + (few || lone ? " is-on" : "") + '" style="bottom:' + y(p.t.nps).toFixed(2) + '%"></i>' : "") +
+        '<span class="fnps-x' + (skip ? " is-skip" : "") + '">' + esc(p.label) + "</span></div>";
+    }).join("");
+    var label = "NPS over time" + (st.segment === "all" ? "" : ", " + segLabel()) + ", industry average " + INDUSTRY_NPS + ". " + pts.map(function (p) {
+      return p.head + ": " + (p.t.n ? npsText(p.t.nps) + " from " + p.t.n + (p.t.n === 1 ? " answer" : " answers") : "no answers") + ".";
+    }).join(" ");
+    return '<div class="fnps-chart fnps-trend' + (daily ? " fnps-chart--daily" : "") + '" role="img" aria-label="' + esc(label) + '">' +
+      '<div class="fnps-plot">' + grid +
+      '<span class="fnps-avg" style="bottom:' + y(INDUSTRY_NPS).toFixed(2) + '%"></span>' +
+      '<svg class="fnps-svg" viewBox="0 0 ' + pts.length + ' 100" preserveAspectRatio="none" aria-hidden="true">' + paths + "</svg>" +
+      '<div class="fnps-cols">' + cols + "</div></div>" +
+      '<div class="fex-tip" role="tooltip" hidden></div></div>' +
+      '<div class="fex-legend"><span><i class="fex-key fnps-key--nps"></i>NPS</span><span><i class="fnps-key--avg"></i>Industry average ' + INDUSTRY_NPS + "</span></div>" +
+      '<p class="fex-desc fnps-note">' + (st.range === "all"
+        ? "Each point is the NPS for that month, based on when customers answered."
+        : "Each point shows the rolling 30-day average NPS up to that date.") + "</p>";
+  }
+  function trendTipHtml(p) {
+    function row(b, label) {
+      return '<div class="fex-tip__row"><i class="fex-key fnps-k--' + b + '"></i><span>' + label + "</span><b>" + fmt(p.t[b]) + "</b><em></em></div>";
+    }
+    return '<div class="fex-tip__head">' + esc(p.head) + '</div><div class="fex-tip__body">' +
+      (st.segment === "all" ? "" : '<div class="fex-tip__sub">' + esc(segLabel()) + "</div>") +
+      '<div class="fex-tip__row fex-tip__line"><i></i><span>NPS</span><b>' + npsText(p.t.nps) + "</b><em></em></div>" +
+      row("pro", "Promoters (9 to 10)") + row("pas", "Passives (7 to 8)") + row("det", "Detractors (0 to 6)") +
+      '<div class="fex-tip__row fex-tip__total"><i></i><span>Answers</span><b>' + fmt(p.t.n) + "</b><em></em></div></div>";
+  }
+
+  function scoreHtml(s) {
+    var t = tally(shownAnswers()), sent = pick(s, "sent");
+    // Against the same number of days just before; not for All time, nor when
+    // surveys had not started by then.
+    var delta = "";
+    var len = Math.round((dayMs(today()) - dayMs(s.first_week)) / DAY) + 1;
+    var from = addDays(s.first_week, -len);
+    if (st.range !== "all" && t.n && s.first_sent && from >= s.first_sent.slice(0, 10)) {
+      var was = tally(answersIn(from, addDays(s.first_week, -1)));
+      if (was.n) {
+        var d = Math.round((t.nps - was.nps) * 10) / 10;
+        delta = '<span class="fnps-delta' + (d > 0 ? " is-up" : d < 0 ? " is-down" : "") + '" title="' +
+          esc(npsText(was.nps) + " from " + was.n + " answers, " + dayLabel(from, true) + " to " + dayLabel(addDays(s.first_week, -1), true)) + '">' +
+          (d ? icon(d > 0 ? "arrowUp" : "arrowDown") : "") + npsText(Math.abs(d)) + "<small>vs. the " + len + " days before</small></span>";
+      }
+    }
+    function stat(l, v, cls) { return "<div><dt>" + l + "</dt><dd" + (cls ? ' class="' + cls + '"' : "") + ">" + v + "</dd></div>"; }
+    function btn(k, ic, l) { return '<button type="button" data-view="' + k + '" aria-pressed="' + (st.view === k) + '">' + icon(ic) + l + "</button>"; }
+    var sends = st.view === "sends";
+    var range = '<p class="fex-desc">' + esc(dayLabel(st.range === "all" ? (s.first_sent || s.first_week) : s.first_week, true) + " to " + dayLabel(today(), true)) + "</p>";
+    return '<section class="fex-card fnps-score">' +
+      '<div class="fnps-score__top"><h2>' + (sends ? "Survey sends" : "NPS score") + (st.segment === "all" ? "" : ", " + esc(segLabel())) + "</h2>" +
+      '<div class="fcu-toggle" role="group" aria-label="View">' + btn("trend", "trend", "Trend") + btn("map", "mapPin", "Map") + btn("sends", "send", "Survey sends") + "</div></div>" +
+      '<div class="fnps-score__body"><div class="fnps-score__side">' +
+      (sends ? sendsSideHtml(s) + range :
+        '<div class="fnps-big"><b>' + npsText(t.nps) + "</b>" + delta + "</div>" + range +
+        '<div class="fnps-gauge" aria-hidden="true"><div class="fnps-gauge__l"><span>-100</span><span>0</span><span>100</span></div>' +
+        '<div class="fnps-gauge__b">' + (t.n ? '<i style="left:' + ((t.nps + 100) / 2).toFixed(1) + '%"></i>' : "") + "</div></div>") +
+      '</div><div class="fnps-score__view" data-cell="view">' + (sends ? chartHtml(st.data.weeks || []) : st.view === "trend" ? trendHtml() : "") + "</div></div>" +
+      '<dl class="fnps-stats' + (sends ? " fnps-stats--sends" : "") + '">' +
+      // Surveys sent is the big number on the Survey sends tab, so there this
+      // row has Added to the lists instead, last (2026-12-23, on request).
+      (sends ? "" : stat("Surveys sent", fmt(sent))) + stat("Responses", fmt(t.n)) +
+      stat("Response rate", sent ? (t.n / sent * 100).toFixed(1) + "%" : "--") +
+      stat("Promoters", fmt(t.pro), "is-pro") + stat("Passives", fmt(t.pas)) + stat("Detractors", fmt(t.det), "is-det") +
+      (sends ? stat("Added to the lists", fmt(pick(s, "added"))) : "") +
+      "</dl></section>";
+  }
+
+  // ── The map: Google Maps with the key and map ID Sales Blitz uses
+  // (FbMaps, ../order-placement/app.js), loaded only when Map is picked. One
+  // map for the page's life, moved into the card on each redraw, since every
+  // new one is billed. A dot is an answer in the range shown, at the
+  // contact's customer; dots that would overlap join into one with their
+  // count, colored by the NPS of the group. ──────────────────────────────
+  var mp = null;   // { el, note, g, map, info, marks, zoom }
+  function mapRows() { return shownAnswers().filter(function (r) { return r.lat != null && r.lng != null; }); }
+  function mapNote(msg) { mp.note.textContent = msg; mp.note.hidden = !msg; }
+  function showMap() {
+    var cellEl = root.querySelector('[data-cell="view"]');
+    if (!cellEl) return;
+    if (!mp) {
+      mp = { el: document.createElement("div"), note: document.createElement("p"), marks: [], g: null };
+      mp.el.className = "fnps-map";
+      mp.note.className = "fex-desc fnps-note";
+      if (!window.FbMaps) mapNote("The map could not load. Reload the page.");
+      else window.FbMaps.load().then(function (g) {
+        mp.g = g;
+        mp.map = new g.Map(mp.el, {
+          center: { lat: 39.5, lng: -98.35 }, zoom: 4, maxZoom: 16, mapId: window.FbMaps.mapId,
+          colorScheme: document.documentElement.getAttribute("data-theme") === "light" ? "LIGHT" : "DARK",
+          mapTypeControl: false, streetViewControl: false, fullscreenControl: false, clickableIcons: false, gestureHandling: "cooperative",
+        });
+        mp.info = new g.InfoWindow();
+        // Drawn once the map has settled on its first view, so the groups are
+        // made for that zoom.
+        g.event.addListenerOnce(mp.map, "idle", function () { mp.ready = true; drawMarks(); });
+        mp.map.addListener("zoom_changed", function () { mp.info.close(); drawMarks(); });
+        if (st.data && st.view === "map") fillMap();
+      }).catch(function () { mapNote("Google Maps could not load. The Trend view still works."); });
+    }
+    cellEl.appendChild(mp.el);
+    cellEl.appendChild(mp.note);
+    if (mp.g) fillMap();
+  }
+  function fillMap() {
+    var rows = mapRows(), off = shownAnswers().length - rows.length;
+    mp.info.close();
+    mapNote((rows.length ? "Each dot is a customer who answered, placed near their ZIP code. Click one for the scores." : "No answers with a location in this range.") +
+      (off ? " Not on the map, no customer location: " + fmt(off) + "." : ""));
+    if (rows.length) {
+      var b = new mp.g.LatLngBounds();
+      // Fitted to the lower 48 when anyone is there: one customer in Alaska
+      // would otherwise shrink everyone else to a corner.
+      var near = rows.filter(function (r) { return r.lat > 24 && r.lat < 50 && r.lng > -125 && r.lng < -66; });
+      (near.length ? near : rows).forEach(function (r) { b.extend({ lat: r.lat, lng: r.lng }); });
+      mp.map.fitBounds(b, 40);
+      if (rows.length === 1) mp.g.event.addListenerOnce(mp.map, "idle", function () { if (mp.map.getZoom() > 9) mp.map.setZoom(9); });
+    }
+    drawMarks();
+  }
+  // Web Mercator, in pixels at the zoom.
+  function px(r, z) {
+    var k = 256 * Math.pow(2, z), sin = Math.sin(r.lat * Math.PI / 180);
+    return { x: (r.lng + 180) / 360 * k, y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * k };
+  }
+  function drawMarks() {
+    mp.marks.forEach(function (m) { m.map = null; });
+    mp.marks = [];
+    if (!mp.ready || !st.data) return;
+    var z = mp.map.getZoom() || 4, groups = [];
+    mapRows().forEach(function (r) {
+      var q = px(r, z);
+      var hit = groups.filter(function (c) { return Math.hypot(c.x - q.x, c.y - q.y) < 50; })[0];
+      if (hit) hit.rows.push(r); else groups.push({ x: q.x, y: q.y, rows: [r] });
+    });
+    groups.forEach(function (c) {
+      var n = c.rows.length, t = tally(c.rows);
+      var el = document.createElement("div");
+      el.className = "fnps-pin fnps-k--" + (n === 1 ? band(c.rows[0].a) : npsBand(t.nps)) + (n === 1 ? " fnps-pin--one" : "");
+      if (n > 1) { el.textContent = fmt(n); el.style.setProperty("--d", Math.min(52, 26 + Math.sqrt(n) * 3) + "px"); }
+      var pos = { lat: 0, lng: 0 };
+      c.rows.forEach(function (r) { pos.lat += r.lat / n; pos.lng += r.lng / n; });
+      var m = new mp.g.marker.AdvancedMarkerElement({
+        map: mp.map, position: pos, content: el, gmpClickable: true,
+        title: n === 1 ? (c.rows[0].customer || c.rows[0].name || "Answer") + ": " + c.rows[0].a : n + " answers, NPS " + npsText(t.nps),
+      });
+      m.addEventListener("gmp-click", function () { openMark(c, m, t); });
+      mp.marks.push(m);
+    });
+  }
+  function openMark(c, m, t) {
+    var spread = c.rows.some(function (r) { return Math.abs(r.lat - c.rows[0].lat) > 0.002 || Math.abs(r.lng - c.rows[0].lng) > 0.002; });
+    if (spread && mp.map.getZoom() < 16) {
+      var b = new mp.g.LatLngBounds();
+      c.rows.forEach(function (r) { b.extend({ lat: r.lat, lng: r.lng }); });
+      var z = mp.map.getZoom();
+      mp.map.fitBounds(b, 60);
+      // Always at least one step in, or the same group would come back.
+      mp.g.event.addListenerOnce(mp.map, "idle", function () { if (mp.map.getZoom() <= z) mp.map.setZoom(z + 1); });
+      return;
+    }
+    var rows = c.rows.slice().reverse();   // newest first
+    mp.info.setContent('<div class="fnps-info">' +
+      (rows.length > 1 ? "<h3>" + rows.length + " answers, NPS " + npsText(t.nps) + "</h3>" : "") +
+      rows.slice(0, 12).map(function (r) {
+        return '<div class="fnps-info__row">' + scoreChip(r.a) + "<div><b>" + esc(r.name || r.customer || "No name") + "</b>" +
+          (r.name && r.customer ? "<span>" + esc(r.customer) + "</span>" : "") +
+          "<span>" + esc([[r.city, r.state].filter(Boolean).join(", "), dayLabel(r.d, true)].filter(Boolean).join(" · ")) + "</span>" +
+          (r.c ? '<span class="fnps-info__said">' + esc(r.c) + "</span>" : "") + "</div></div>";
+      }).join("") + (rows.length > 12 ? "<p>and " + (rows.length - 12) + " more</p>" : "") + "</div>");
+    mp.info.open({ map: mp.map, anchor: m });
+  }
+  function scoreChip(a) {
+    return '<span class="fnps-chip fnps-k--' + band(a) + '" title="' + BAND[band(a)] + '">' + Number(a) + "</span>";
+  }
+
+  // A date label every this many columns, counted back from the newest (see
+  // the notes in chartHtml).
+  function labelStep(n, daily, dense) {
+    var step = daily ? 2 : dense ? 4 : 1;
+    if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
+      var colW = Math.max(1, (window.innerWidth - 24 - 26 - 30) / Math.max(1, n));
+      step = Math.max(step, daily || dense || n > 8 ? 2 : 1, Math.ceil((daily ? 20 : 44) / colW));
+    }
+    return step;
   }
 
   // Per week, two bars: contacts added to the lists (navy) and surveys sent
@@ -191,11 +504,7 @@
     // you have enough space to show every other day"): labels at 45 degrees
     // (.fnps-chart--daily), every other day counted back from today; on
     // phones as often as about 20px a label allows (every 3rd day at 320px).
-    var step = daily ? 2 : dense ? 4 : 1;
-    if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
-      var colW = Math.max(1, (window.innerWidth - 24 - 26 - 30) / Math.max(1, weeks.length));
-      step = Math.max(step, 2, Math.ceil((daily ? 20 : 44) / colW));
-    }
+    var step = labelStep(weeks.length, daily, dense);
     var cols = weeks.map(function (w, i) {
       var a = weekVal(w, "entered"), sn = weekVal(w, "sent");
       var skip = (weeks.length - 1 - i) % step !== 0;
@@ -207,15 +516,12 @@
     }).join("");
     var label = "Per " + (daily ? "day" : "week") + ", contacts added to the survey lists and surveys sent" + (st.segment === "all" ? "" : ", " + segLabel()) + ". " +
       weeks.map(function (w) { return (daily ? "" : "Week of ") + dayLabel(w.week) + ": " + weekVal(w, "entered") + " added, " + weekVal(w, "sent") + " sent."; }).join(" ");
-    return '<section class="fex-card">' +
-      "<h2>Added to the lists vs. surveys sent, per " + (daily ? "day" : "week") + (st.segment === "all" ? "" : ", " + esc(segLabel())) + "</h2>" +
-      '<p class="fex-desc">' + (daily ? "Days in US/Eastern time." : "Weeks start Monday.") + ' Added counts a contact who joined both lists once; sent counts every survey, SMS included.</p>' +
-      '<div class="fnps-chart' + (dense ? " fnps-chart--dense" : "") + (daily ? " fnps-chart--daily" : "") + '" role="img" aria-label="' + esc(label) + '">' +
+    return '<div class="fnps-chart' + (dense ? " fnps-chart--dense" : "") + (daily ? " fnps-chart--daily" : "") + '" role="img" aria-label="' + esc(label) + '">' +
         '<div class="fnps-plot">' + grid + '<div class="fnps-cols">' + cols + "</div></div>" +
         '<div class="fex-tip" role="tooltip" hidden></div>' +
       "</div>" +
       '<div class="fex-legend"><span><i class="fex-key fex-navy"></i>Added to the lists</span><span><i class="fex-key fex-gold"></i>Surveys sent</span></div>' +
-      "</section>";
+      '<p class="fex-desc fnps-note">' + (daily ? "Per day, US/Eastern time." : "Per week, starting Monday.") + " Added counts a contact who joined both lists once; sent counts every survey, SMS included.</p>";
   }
 
   // Notes shown in the popup of every day or week that overlaps from..to
@@ -264,13 +570,14 @@
   }
   function showTip(col) {
     var chart = col.closest(".fnps-chart");
-    var w = st.data && (st.data.weeks || [])[Number(col.getAttribute("data-i"))];
+    var trend = !!chart && chart.classList.contains("fnps-trend");
+    var w = st.data && (trend ? st.trend : st.data.weeks || [])[Number(col.getAttribute("data-i"))];
     if (!chart || !w) return;
     var tip = chart.querySelector(".fex-tip");
     if (!tip.hidden && tip.getAttribute("data-i") === col.getAttribute("data-i")) return;
     hideTip(chart);
     col.classList.add("fnps-col--on");
-    tip.innerHTML = tipHtml(w);
+    tip.innerHTML = trend ? trendTipHtml(w) : tipHtml(w);
     tip.setAttribute("data-i", col.getAttribute("data-i"));
     tip.hidden = false;
     // Beside the column, flipped to the left near the right edge.
@@ -297,7 +604,7 @@
     var q = st.q.trim().toLowerCase();
     if (!q) return true;
     var c = r.contact || {};
-    var hay = [r.name, r.email, r.order_id, phoneLabel(r.phone || ""), c.firstname, c.lastname]
+    var hay = [r.name, r.email, r.order_id, r.nps_comment, phoneLabel(r.phone || ""), c.firstname, c.lastname]
       .concat(c.emails || []).join(" ").toLowerCase();
     var digits = [r.phone || ""].concat(c.phones || []).map(function (p) { return String(p).replace(/\D/g, ""); });
     return q.split(/\s+/).every(function (w) {
@@ -307,11 +614,17 @@
     });
   }
 
+  // The contact's score: its newest answer (nps_score; answer is the newest
+  // send's, all the report sent before 2026-12-23).
+  function scoreOf(r) { return r.nps_score != null ? r.nps_score : r.answer; }
+
   function sortedRows() {
-    var rows = (st.data.contacts || []).filter(function (r) { return inSegment(r) && matchesQ(r); });
+    var rows = (st.data.contacts || []).filter(function (r) { return inSegment(r) && (!st.answered || scoreOf(r) != null) && matchesQ(r); });
     var k = st.sort, sign = st.dir === "asc" ? 1 : -1;
     function v(r) {
       if (k === "name") return String(r.name || r.email || "").toLowerCase();
+      if (k === "nps_score") return scoreOf(r) == null ? "" : ("00" + scoreOf(r)).slice(-2);
+      if (k === "nps_at") return String(r.nps_at || r.responded_at || "");
       // Numbers sort as numbers (padded); unmatched sorts as a word.
       if (k === "sends") return ("000000" + Number(r.sends || 0)).slice(-6);
       if (k === "matched_by") return r.matched_by ? MATCH[r.matched_by] || r.matched_by : "unmatched";
@@ -326,10 +639,82 @@
     });
   }
 
-  function tableHtml() {
+  // Phones (as in order placement's app.js): cards instead of the table
+  // (2026-12-23, Chris: "any table should always do that on mobile ... have
+  // it show NPS, email/phone, segment, last sent").
+  var PHONE_MQ = window.matchMedia ? window.matchMedia("(max-width: 767px)") : null;
+  function isPhone() { return !!(PHONE_MQ && PHONE_MQ.matches); }
+  var wasPhone = isPhone();
+  window.addEventListener("resize", function () {
+    if (isPhone() === wasPhone) return;
+    wasPhone = isPhone();
+    sortMenu(false);
+    if (st.data) renderList();
+  });
+  // The email or phone the survey went to (the report drops the made-up
+  // ...@sms.asknice.ly address of SMS sends).
+  function reachOf(r) {
+    return r.delivery === "sms" ? (r.phone ? phoneLabel(r.phone) + " (SMS)" : "SMS") : r.email;
+  }
+  function nameOf(r) { return r.name || r.email || (r.delivery === "sms" ? "SMS contact" : "--"); }
+  // The table's comment (2026-12-23, on request): the first line only, "…"
+  // when there is more; the full text is in the hover title and the sidebar.
+  function firstLine(t) {
+    var lines = String(t || "").split("\n");
+    return lines[0] + (lines.length > 1 ? "…" : "");
+  }
+  function cardsHtml(rows) {
+    function field(l, v) {
+      return '<span class="fcu-card__field"><span class="fcu-card__lbl">' + l + '</span><span class="fcu-card__val">' + v + "</span></span>";
+    }
+    return '<ul class="fcu-cards">' + rows.map(function (r, i) {
+      var score = scoreOf(r);
+      return '<li><button type="button" class="fcu-card" data-row="' + i + '"><span class="fcu-card__title">' + esc(nameOf(r)) + "</span>" +
+        field("NPS", score == null ? cell("") : scoreChip(score)) +
+        (r.nps_comment ? '<span class="fcu-card__field fnps-said"><span class="fcu-card__lbl">Comment</span><span class="fcu-card__val">' + esc(r.nps_comment) + "</span></span>" : "") +
+        field(r.delivery === "sms" ? "Phone" : "Email", cell(reachOf(r))) +
+        field("Segment", cell(r.segment)) +
+        field("Last sent", cell(timeLabel(r.sent_at))) + "</button></li>";
+    }).join("") + "</ul>";
+  }
+  // The heading's "i": a click or tap keeps it open (hover shows it too).
+  function listInfo(open) {
+    var el = root.querySelector(".fnps-i");
+    if (!el) return;
+    el.classList.toggle("is-open", open);
+    el.firstChild.setAttribute("aria-expanded", String(open));
+  }
+  function sortMenu(open) {
+    var menu = root.querySelector('[data-cell="sortmenu"]');
+    if (!menu || menu.hidden === !open) return;
+    if (open) {
+      menu.innerHTML = '<div class="fcu-menu__lbl">Sort by</div>' + COLUMNS.filter(function (c) { return c.sort; }).map(function (c) {
+        var on = st.sort === c.sort;
+        return '<button type="button" role="menuitemradio" aria-checked="' + on + '" data-sort="' + c.sort + '"' + (on ? ' class="fcu-menu__on"' : "") + '><span class="fcu-menu__t">' + esc(c.label) + "</span>" +
+          (on ? '<span class="fcu-menu__dir">' + icon(st.dir === "asc" ? "arrowUp" : "arrowDown") + "</span>" : "") + "</button>";
+      }).join("");
+    }
+    menu.hidden = !open;
+    root.querySelector('[data-action="sortmenu"]').setAttribute("aria-expanded", String(open));
+  }
+  document.addEventListener("click", function (e) {
+    if (!(e.target.closest && e.target.closest(".fcu-sortwrap"))) sortMenu(false);
+    if (!(e.target.closest && e.target.closest(".fnps-i"))) listInfo(false);
+  });
+
+  // Draws the list: its heading and column headers into the frozen part, the
+  // rows below. The headers are a table of their own, since a table that
+  // scrolls sideways cannot freeze its header against the page; the rows'
+  // table keeps a flat copy of them (.fnps-ghost) for the column widths, and
+  // sizeHead() copies those over.
+  function drawTable() {
     var rows = sortedRows();
+    var phone = isPhone();
     var all = (st.data.contacts || []).length;
     var total = Number((st.data.summary || {}).contacts_total || 0);
+    var ghost = "<tr>" + COLUMNS.map(function (c) {
+      return "<th" + (c.lead ? ' class="fcu-lead"' : "") + '><div><span class="fcu-sort">' + esc(c.label) + (c.sort ? icon("arrowUpDown") : "") + "</span></div></th>";
+    }).join("") + '<th class="fcu-fill"></th></tr>';
     var head = "<tr>" + COLUMNS.map(function (c) {
       if (!c.sort) return "<th>" + esc(c.label) + "</th>";
       var on = st.sort === c.sort;
@@ -338,19 +723,17 @@
         '<button type="button" class="fcu-sort" data-sort="' + c.sort + '">' + esc(c.label) + ic + "</button></th>";
     }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     st.shown = rows;
-    var body = rows.map(function (r, i) {
-      var sms = r.delivery === "sms";
-      // SMS sends: the phone AskNicely texted (the report drops the made-up
-      // ...@sms.asknice.ly address).
-      var reach = sms ? (r.phone ? phoneLabel(r.phone) + " (SMS)" : "SMS") : r.email;
-      var name = r.name || r.email || (sms ? "SMS contact" : "--");
+    var body = phone ? "" : rows.map(function (r, i) {
+      var reach = reachOf(r), name = nameOf(r);
       var match = r.matched_by ? esc(MATCH[r.matched_by] || r.matched_by) : '<span class="fnps-unmatched">Unmatched</span>';
       // A row opens the contact sidebar (see openRow); "Open in HubSpot" is
       // in the sidebar, so the name is plain text.
       var nameCell = '<span class="fcu-name">' + esc(name) + "</span>";
-      var answered = r.responded_at ? esc((r.answer == null ? "" : r.answer + ", ") + timeLabel(r.responded_at)) : '<span class="fcu-empty">--</span>';
-      return '<tr data-row="' + i + '"' + (hasCustomer(r) ? ' class="fnps-open"' : ' title="' + esc(noCustomerText(r)) + '"') + ">" +
+      var score = scoreOf(r);
+      return '<tr data-row="' + i + '"' + (r.contact ? ' class="fnps-open"' : ' title="' + NO_CONTACT + '"') + ">" +
         '<td class="fcu-lead">' + nameCell + "</td>" +
+        '<td class="fnps-num">' + (score == null ? cell("") : scoreChip(score)) + "</td>" +
+        '<td class="fnps-comment"' + (r.nps_comment ? ' title="' + esc(r.nps_comment) + '"' : "") + "><div>" + cell(firstLine(r.nps_comment)) + "</div></td>" +
         "<td>" + cell(reach) + "</td>" +
         "<td>" + cell(r.segment) + "</td>" +
         '<td class="fcu-id">' + cell(r.order_id) + "</td>" +
@@ -358,23 +741,90 @@
         "<td>" + cell(timeLabel(r.sent_at)) + "</td>" +
         '<td class="fnps-num">' + cell(fmt(r.sends)) + "</td>" +
         "<td>" + cell(timeLabel(r.opened_at)) + "</td>" +
-        '<td title="' + esc(r.responded_at ? "Score " + r.answer : "") + '">' + answered + "</td>" +
+        "<td>" + cell(timeLabel(r.nps_at || r.responded_at)) + "</td>" +
         "<td>" + match + "</td>" +
         '<td class="fcu-fill" aria-hidden="true"></td></tr>';
     }).join("");
-    // The report sends at most 2,000 contacts, newest send first.
+    // The report sends the 2,000 contacts with the newest sends, and every
+    // contact with a score.
     var more = total > all
-      ? '<div class="fcu-foot">Showing the ' + fmt(all) + " contacts with the newest sends of " + fmt(total) + ".</div>" : "";
-    return '<section class="fnps-list">' +
+      ? '<div class="fcu-foot">Showing the ' + fmt(all) + " of " + fmt(total) + " contacts: the newest 2,000 surveyed, and everyone who answered.</div>" : "";
+    // The "i" beside the heading (2026-12-23, on request; it was a paragraph
+    // under it), in Sales Blitz's style.
+    var note = '<span class="fnps-i"><button type="button" class="fbz-ign__btn" data-action="listinfo" aria-label="About this list" aria-expanded="false">' + icon("info") + '</button>' +
+      '<span class="fbz-ign__pop" role="note">One row per HubSpot contact, over the ' + (byDay() ? "days" : "weeks") + ' in the chart. Email surveys are matched to HubSpot by email, SMS surveys by phone. A survey that matches no contact is listed as Unmatched, one row per AskNicely contact.</span></span>';
+    root.querySelector('[data-cell="listhead"]').innerHTML = '<div class="fnps-list">' +
       // Chris, 2026-12-18: "drop the newest send first. And put ... the number
       // of contacts in brackets"; the count follows the filter.
-      "<h2>Contacts surveyed (" + fmt(rows.length) + ")</h2>" +
-      '<p class="fex-desc">One row per HubSpot contact, over the ' + (byDay() ? "days" : "weeks") + ' in the chart. Email surveys are matched to HubSpot by email, SMS surveys by phone. A survey that matches no contact is listed as Unmatched, one row per AskNicely contact.</p>' +
-      '<div class="fcu-frame">' +
-      (rows.length
-        ? '<table class="fcu-grid"><thead>' + head + "</thead><tbody>" + body + "</tbody></table>" + more
-        : '<div class="fcu-empty-state">' + (st.q.trim() ? "No contacts match the filter." : "No surveys were sent in these " + (byDay() ? "days." : "weeks.")) + "</div>") +
-      "</div></section>";
+      '<div class="fnps-lead"><h2>Contacts surveyed (' + fmt(rows.length) + ")</h2>" + note + "</div>" + (rows.length && !phone ? '<div class="fnps-headrow"><table class="fcu-grid"><thead>' + head + "</thead></table></div>" : "") + "</div>";
+    root.querySelector('[data-cell="list"]').innerHTML = '<div class="fnps-list">' +
+      '<div class="fcu-frame' + (rows.length && !phone ? "" : " is-whole") + '">' +
+      (rows.length && phone ? cardsHtml(rows) + more
+        : rows.length
+        ? '<table class="fcu-grid"><thead class="fnps-ghost" aria-hidden="true">' + ghost + "</thead><tbody>" + body + "</tbody></table>" + more
+        : '<div class="fcu-empty-state">' + (st.q.trim() ? "No contacts match the filter." : st.answered && (st.data.contacts || []).some(inSegment) ? "No one surveyed in these " + (byDay() ? "days" : "weeks") + " has answered." : "No surveys were sent in these " + (byDay() ? "days." : "weeks.")) + "</div>") +
+      "</div>" + (rows.length && !phone ? '<div class="fnps-xbar" aria-hidden="true"><div></div></div>' : "") + "</div>";
+    sizeHead();
+    if (sizer) {
+      sizer.disconnect();
+      var grid = root.querySelector('[data-cell="list"] .fcu-grid');
+      if (grid) { sizer.observe(grid); sizer.observe(grid.parentNode); }
+    }
+  }
+  var sizer = window.ResizeObserver ? new ResizeObserver(function () { sizeHead(); }) : null;
+  function listParts() {
+    return { frame: root.querySelector(".fnps-list .fcu-frame"), head: root.querySelector(".fnps-headrow"), bar: root.querySelector(".fnps-xbar") };
+  }
+  // Where the browser can (Chrome, Edge, Safari 26), the frozen headers follow
+  // the rows' sideways scroll in CSS (scroll-timeline, styles.css), in the
+  // same frame; copying scrollLeft over in a scroll event ran a frame or two
+  // behind (2026-12-23, on request). Others still get the copy.
+  // Read from the page's own styles, not from what the browser supports: with
+  // an older styles.css still cached, the headers would not move at all.
+  var CSS_SYNC = false;
+  function sizeHead() {
+    var p = listParts();
+    paintStuck();
+    if (!p.head || !p.frame) return;
+    CSS_SYNC = getComputedStyle(p.head.firstChild).animationName === "fnps-head";
+    var from = p.frame.querySelectorAll(".fnps-ghost th"), to = p.head.querySelectorAll("th");
+    var table = p.frame.querySelector(".fcu-grid");
+    var w = Array.prototype.map.call(from, function (th) { return th.getBoundingClientRect().width; });
+    w.forEach(function (n, i) { to[i].style.width = to[i].style.minWidth = to[i].style.maxWidth = n + "px"; });
+    p.head.firstChild.style.width = table.getBoundingClientRect().width + "px";
+    // The scrollbar goes exactly as far as the rows do.
+    var max = Math.max(0, p.frame.scrollWidth - p.frame.clientWidth);
+    p.bar.hidden = !max;
+    p.bar.firstChild.style.width = p.bar.clientWidth + max + "px";
+    p.head.style.setProperty("--fnps-max", max + "px");
+    p.bar.scrollLeft = p.frame.scrollLeft;
+    if (!CSS_SYNC) p.head.scrollLeft = p.frame.scrollLeft;
+  }
+  // The rows, the frozen headers and the sideways scrollbar at the bottom of
+  // the window move together (scroll events do not bubble: capture).
+  root.addEventListener("scroll", function (e) {
+    var p = listParts(), t = e.target;
+    if (!p.head || (t !== p.frame && t !== p.head && t !== p.bar)) return;
+    if (CSS_SYNC && t === p.head) {
+      // Tabbing to a header off to the side scrolls the header row itself:
+      // hand that to the rows, which carry the headers along.
+      if (t.scrollLeft) { p.frame.scrollLeft += t.scrollLeft; t.scrollLeft = 0; }
+      return;
+    }
+    (CSS_SYNC ? [p.frame, p.bar] : [p.frame, p.head, p.bar]).forEach(function (el) { if (el !== t && el.scrollLeft !== t.scrollLeft) el.scrollLeft = t.scrollLeft; });
+  }, true);
+  // Solid only while stuck: in dark the page is a gradient, and the block
+  // would show on it.
+  function paintStuck() {
+    var f = root.querySelector(".fnps-freeze");
+    if (f) f.classList.toggle("is-stuck", f.getBoundingClientRect().top < 1);
+  }
+  window.addEventListener("scroll", paintStuck, { passive: true });
+  window.addEventListener("resize", paintStuck);
+  // A new sort or filter while scrolled into the list: back to its first row.
+  function listToTop() {
+    var y = root.querySelector('[data-cell="list"]').getBoundingClientRect().top + window.pageYOffset - root.querySelector(".fnps-freeze").offsetHeight;
+    if (window.pageYOffset > y) window.scrollTo(window.pageXOffset, y);
   }
 
   function render() {
@@ -388,22 +838,32 @@
     var s = st.data.summary || {};
     root.querySelector('[data-cell="fresh"]').textContent = s.last_send_sync ? "Sends updated daily, last on " + timeLabel(s.last_send_sync) : "";
     // Keep the table's sideways scroll across a sort or filter.
-    root.querySelector('[data-cell="body"]').innerHTML = totalsHtml(s) + chartHtml(st.data.weeks || []);
+    renderCard();
     root.querySelector('[data-cell="search"]').hidden = false;
     renderList();
   }
+  // The top card alone: switching its tabs leaves the list as it is (redrawing
+  // that too took about 0.4 s, 2026-12-23).
+  function renderCard() {
+    root.querySelector('[data-cell="body"]').innerHTML = scoreHtml(st.data.summary || {});
+    if (st.view === "map") showMap();
+  }
   // The table alone (the search redraws only this).
   function renderList() {
-    var frame = root.querySelector(".fcu-frame");
+    var frame = listParts().frame;
     var x = frame ? frame.scrollLeft : 0;
-    root.querySelector('[data-cell="list"]').innerHTML = tableHtml();
-    frame = root.querySelector(".fcu-frame");
-    if (frame) frame.scrollLeft = x;
+    drawTable();
+    frame = listParts().frame;
+    if (frame) { frame.scrollLeft = x; sizeHead(); }
+  }
+
+  function clearList() {
+    ["listhead", "list"].forEach(function (k) { root.querySelector('[data-cell="' + k + '"]').innerHTML = ""; });
   }
 
   function showError(msg) {
     root.querySelector('[data-cell="search"]').hidden = true;
-    root.querySelector('[data-cell="list"]').innerHTML = "";
+    clearList();
     root.querySelector('[data-cell="body"]').innerHTML = '<div class="fop-alert fop-alert--error">' + esc(msg) + "</div>";
   }
 
@@ -421,16 +881,12 @@
         }
         st.data = r.body;
         render();
+        reopenContact();
       })
       .catch(function () { if (seq === st.seq) showError("The report could not be loaded. Check your connection and reload."); });
   }
 
-  function hasCustomer(r) {
-    return !!(r.contact && r.contact.customers && r.contact.customers.length);
-  }
-  function noCustomerText(r) {
-    return r.hs_contact_id ? "No customer is linked to this contact in HubSpot." : "This survey matches no HubSpot contact, so there is no customer to open.";
-  }
+  var NO_CONTACT = "This survey matches no HubSpot contact, so there is nothing to open.";
 
   // ── Contact sidebar (2026-12-18, Chris: "clicking on the contact should
   // open that contacts customer ... in the side tab ... in the same way as it
@@ -441,13 +897,31 @@
   // panel. The report sends each matched contact shaped like the Contacts
   // page's rows (r.contact). Mounted on first use outside #app, since
   // render() replaces #app's contents.
+  // The open contact stays in the URL (2026-12-23, on request): ?contact=
+  // its HubSpot id, and &tab=emails on the Emails tab. A reload or a shared
+  // link opens it again once the report is in (reopenContact()).
+  function contactUrl(state) {
+    var u = new URL(window.location.href);
+    if (state) u.searchParams.set("contact", state.contact.id); else u.searchParams.delete("contact");
+    if (state && state.tab === "emails") u.searchParams.set("tab", "emails"); else u.searchParams.delete("tab");
+    history.replaceState(null, "", u.toString());
+  }
+  var reopen = new URLSearchParams(window.location.search);
+  function reopenContact() {
+    var id = reopen && reopen.get("contact"), tab = reopen && reopen.get("tab");
+    reopen = null;   // on the first load only, not on a range change
+    if (!id) return;
+    var r = (st.data.contacts || []).filter(function (x) { return x.contact && String(x.contact.id) === id; })[0];
+    // Not surveyed in the range shown: the link has nothing to open.
+    if (r) openRow(r, tab === "emails" ? "emails" : "customers"); else contactUrl(null);
+  }
   var kit = null;
   function contactKit() {
     if (kit || !window.FbContactSidebar) return kit;
     var host = document.createElement("div");
     host.className = "fnps-panel-host";
     document.body.appendChild(host);
-    kit = window.FbContactSidebar.mount(host, {});
+    kit = window.FbContactSidebar.mount(host, { contactState: contactUrl });
     return kit;
   }
   var toastTimer = 0;
@@ -464,26 +938,31 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, 4000);
   }
-  function openRow(r) {
-    // No customer: a note, and the row stays unlinked (Chris, 2026-12-18:
-    // "If a contact has no customer, say so on click").
-    // The sidebar of the contact before closes, so the note is not read as
-    // being about it (2026-12-18 preview).
-    if (!hasCustomer(r)) {
+  function openRow(r, tab) {
+    // A contact with no customer opens too, its Customers tab empty
+    // (2026-12-23, on request; it was a note until then). Only a survey that
+    // matches no HubSpot contact still gets the note, and the sidebar of the
+    // contact before closes, so the note is not read as being about it.
+    if (!r.contact) {
       if (kit && kit.closeContact) kit.closeContact();
-      toast(noCustomerText(r));
+      toast(NO_CONTACT);
       return;
     }
     var k = contactKit();
     if (!k) { toast("The contact sidebar could not load. Reload the page."); return; }
-    k.openContact(r.contact, { tab: "customers" });
+    // The score and what they wrote, under the phones (2026-12-23, on request).
+    var score = scoreOf(r), info = [];
+    info.push({ label: "NPS", html: score == null ? cell("") : scoreChip(score) + ' <span class="fnps-when">' + esc(timeLabel(r.nps_at || r.responded_at)) + "</span>" });
+    if (score == null) info.push({ label: "Last sent", html: esc(timeLabel(r.sent_at)) || "--" });   // not answered: when they were surveyed
+    if (score != null) info.push({ label: "Comment", html: r.nps_comment ? '<div class="fnps-full">' + esc(r.nps_comment) + "</div>" : cell("") });
+    k.openContact(r.contact, { tab: tab || "customers", info: info, focus: false });
   }
 
   root.addEventListener("click", function (e) {
     var b;
-    // A table row (not a header button): the contact sidebar.
-    var tr = e.target.closest && e.target.closest("tr[data-row]");
-    if (tr && st.shown && !e.target.closest("a, button")) {
+    // A table row or a phone card: the contact sidebar.
+    var tr = e.target.closest && e.target.closest("[data-row]");
+    if (tr && st.shown) {
       var r0 = st.shown[Number(tr.getAttribute("data-row"))];
       if (r0) openRow(r0);
       return;
@@ -492,6 +971,14 @@
     var col = e.target.closest && e.target.closest(".fnps-col");
     root.querySelectorAll(".fnps-chart").forEach(function (c) { if (!col || !c.contains(col)) hideTip(c); });
     if (col) showTip(col);
+    if ((b = e.target.closest('[data-action="listinfo"]'))) {
+      listInfo(b.getAttribute("aria-expanded") !== "true");
+      return;
+    }
+    if ((b = e.target.closest('[data-action="sortmenu"]'))) {
+      sortMenu(b.getAttribute("aria-expanded") !== "true");
+      return;
+    }
     if ((b = e.target.closest('[data-action="clear"]'))) {
       var qb = root.querySelector("#fnps-q");
       qb.value = "";
@@ -509,33 +996,72 @@
       // The whole report reloads for the new weeks; the search box stays.
       st.data = null;
       render();
-      root.querySelector('[data-cell="list"]').innerHTML = "";
+      clearList();
       root.querySelector('[data-cell="search"]').hidden = true;
       root.querySelector('[data-cell="body"]').innerHTML = '<div class="fnps-loading"><span class="fop-spinner" aria-hidden="true"></span> Loading the report…</div>';
       load();
       return;
     }
+    if ((b = e.target.closest("[data-answered]"))) {
+      st.answered = b.getAttribute("data-answered") === "1";
+      root.querySelectorAll("[data-answered]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+      var au = new URL(window.location.href);
+      if (st.answered) au.searchParams.set("answered", "1"); else au.searchParams.delete("answered");
+      history.replaceState(null, "", au.toString());
+      if (st.data) { renderList(); listToTop(); }
+      return;
+    }
+    if ((b = e.target.closest("[data-view]"))) {
+      st.view = b.getAttribute("data-view");
+      var vu = new URL(window.location.href);
+      if (st.view !== "trend") vu.searchParams.set("view", st.view); else vu.searchParams.delete("view");
+      history.replaceState(null, "", vu.toString());
+      renderCard();
+      root.querySelector('[data-view="' + st.view + '"]').focus();
+      return;
+    }
     if ((b = e.target.closest("[data-segment]"))) {
       st.segment = b.getAttribute("data-segment");
+      var gu = new URL(window.location.href);
+      if (st.segment !== "all") gu.searchParams.set("segment", st.segment.toLowerCase()); else gu.searchParams.delete("segment");
+      history.replaceState(null, "", gu.toString());
       render();
     } else if ((b = e.target.closest("[data-sort]"))) {
       var s = b.getAttribute("data-sort");
       if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
-      // Dates start newest first, text A to Z.
-      else { st.sort = s; st.dir = /_at$|^sends$/.test(s) ? "desc" : "asc"; }
-      render();
+      else { st.sort = s; st.dir = firstDir(s); }
+      var su = new URL(window.location.href);
+      if (st.sort === "sent_at" && st.dir === "desc") { su.searchParams.delete("sort"); su.searchParams.delete("dir"); }
+      else { su.searchParams.set("sort", st.sort); su.searchParams.set("dir", st.dir); }
+      history.replaceState(null, "", su.toString());
+      renderList();
+      listToTop();
+      sortMenu(false);
+      (root.querySelector('.fnps-headrow [data-sort="' + s + '"]') || root.querySelector('[data-action="sortmenu"]')).focus({ preventScroll: true });
     }
   });
 
+  var qTimer = 0;
   function setQ(v) {
     st.q = v;
+    // Kept in the URL as ?q= (2026-12-23, on request), like Customers. Once
+    // the typing pauses: Safari refuses too many URL changes in a row.
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () {
+      var qu = new URL(window.location.href);
+      if (st.q.trim()) qu.searchParams.set("q", st.q.trim()); else qu.searchParams.delete("q");
+      history.replaceState(null, "", qu.toString());
+    }, 300);
     root.querySelector('[data-action="clear"]').hidden = !v;
-    if (st.data) renderList();
+    if (st.data) { renderList(); listToTop(); }
   }
   root.addEventListener("input", function (e) {
     if (e.target && e.target.id === "fnps-q") setQ(e.target.value);
   });
   root.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") listInfo(false);
+    var menuOpen = root.querySelector('[data-action="sortmenu"][aria-expanded="true"]');
+    if (e.key === "Escape" && menuOpen) { sortMenu(false); menuOpen.focus(); return; }
     if (e.key === "Escape" && e.target && e.target.id === "fnps-q" && e.target.value) { e.target.value = ""; setQ(""); }
   });
 
