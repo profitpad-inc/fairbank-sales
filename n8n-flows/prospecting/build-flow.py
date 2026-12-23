@@ -17,6 +17,7 @@ VALIDATE = r"""// Prospecting (docs/prospecting/), read-only, from the fairbank 
 //   &owner_id=N|none    one HubSpot owner, or companies with no owner; replaces mine
 //   &e_user_id=X        the rep (the page's FB_USER, so acting as a rep works)
 //   &report=qualified|first_purchase   the monthly report behind a metric box (2026-12-23); stage is then ignored
+//   &year=2025 or later   with report: that year only; without it, everything since 2026-01-01
 const p = $input.first().json.query || {};
 const bad = (msg) => ({ "ok": false, "statusCode": 400, "body": { "error": msg } });
 const STAGES = ['new', 'attempting', 'connected', 'nurture', 'qualified', 'customer', 'disqualified'];
@@ -25,6 +26,8 @@ const stage = stage0 === 'prospect' ? 'qualified' : stage0;
 if (!STAGES.includes(stage)) return bad('Bad stage');
 const report = String(p.report || '').toLowerCase();
 if (report && !['qualified', 'first_purchase'].includes(report)) return bad('Bad report');
+const year = String(p.year || '');
+if (year && (!/^20\d\d$/.test(year) || Number(year) < 2025)) return bad('Bad year');
 const ownerId = String(p.owner_id || '').trim().toLowerCase();
 if (ownerId && !/^(\d{1,15}|none)$/.test(ownerId)) return bad('Bad owner_id');
 const eUserId = String(p.e_user_id || '').trim().toUpperCase();
@@ -35,6 +38,7 @@ return {
   "ok": true,
   "stage": stage,
   "report": report,
+  "year": year,
   "mine": mine,
   "ownerId": ownerId,
   "eUserId": eUserId
@@ -78,9 +82,19 @@ const BILL_TO = "(CASE WHEN coalesce(b.billto_shipto_flag, '') LIKE '%bill_to%' 
 // count shiptos"): everything but bill-to-only companies. Companies that are
 // both count once; ones with no flag (HubSpot only, not in Eclipse) count too.
 const COUNTED = "NOT (coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' AND coalesce(a.billto_shipto_flag, '') NOT LIKE '%ship_to%')";
-// First invoiced order shipped to the company, in ph_orders.
-const FIRST = "(CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL " +
-  "ELSE (SELECT min(o.order_date) FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) END)";
+// Invoiced before 2025: ph_orders starts at 2025-01-01, e_sorders_v2 holds
+// orders back to 2020 (2026-12-23, on request: "Yes, use 2020"). Same rules as
+// v_ph_lines (ph-views.sql): Invoice, not deleted, not only excluded products.
+const OLDER = "EXISTS (SELECT 1 FROM e_sorders_v2 o WHERE o.ship_to_id = a.e_customer_id::text AND o.status = 'Invoice' AND o.order_date < DATE '2025-01-01' " +
+  "AND NOT EXISTS (SELECT 1 FROM e_sorders_deleted d WHERE d.e_sorder_id = o.e_sorder_id) " +
+  "AND EXISTS (SELECT 1 FROM e_sorder_lines l WHERE l.e_sorder_id = o.e_sorder_id AND (l.product_id IS NULL OR l.product_id NOT IN (" +
+  "10508, 71443, 86798, 144109, 88318, 99744, 15500, 17752, 15675, 17736, 28643, 21899, 102140, 68436, 144728, 57000, 13406, 63062, 15680, 73096, " +
+  "60512, 29472, 143798, 15676, 21732, 17657, 49809, 144537, 25397, 144536, 144535, 144534, 144533))))";
+// First invoiced order shipped to the company, when it is on or after since
+// (SQL date), else NULL. Only those few are checked for older orders.
+const firstSince = (since) => "(CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL ELSE " +
+  "(SELECT CASE WHEN m.f >= " + since + " THEN CASE WHEN " + OLDER + " THEN NULL ELSE m.f END END " +
+  "FROM (SELECT min(o.order_date) AS f FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) m) END)";
 // Now in Disqualified: not a qualified prospect, even with a qualified date.
 const QUALIFIED = "(CASE WHEN a.stage_key = 'disqualified' THEN NULL ELSE a.qualified_on END)";
 const accSql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(NULLIF(c.state_2char, ''), c.state) AS state, " +
@@ -92,17 +106,18 @@ const accSql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, co
   'c.prospecting_stage, ' + QON + ' AS qualified_on, ' + stageKey + ' AS stage_key ' +
   "FROM hs_customers c CROSS JOIN LATERAL (SELECT lower(regexp_replace(coalesce(c.prospecting_stage, ''), '[^a-zA-Z]', '', 'g')) AS k) z " +
   'WHERE NOT c.archived AND c.prospecting_stage IS NOT NULL' + ownerSql + ")";
-// The monthly reports (2026-12-23): every counted company added since
-// 2026-01-01 (orders before 2025-01-01 are not in the warehouse, so 2025 "first
-// purchases" would be wrong), by the same date as its metric box. Sales and the
+// The monthly reports (2026-12-23): every counted company added in the year
+// (without one, since 2026-01-01), by the same date as its metric box. Sales and the
 // first order's amount are by ship-to; ph_orders / ph_revenue hold this year
 // and last year only, so an older first order has no amount (null).
 if (v.report) {
   const REPORT_LIMIT = 10000;
+  const SINCE = "DATE '" + (v.year || '2026') + "-01-01'";
+  const UNTIL = v.year ? " AND added_on < DATE '" + (Number(v.year) + 1) + "-01-01'" : '';
   const LY = "(" + TY + " - interval '1 year')::date";
   const reportSql = accSql + ",\n" +
-    "added AS (SELECT a.*, " + (v.report === 'qualified' ? QUALIFIED : FIRST) + " AS added_on FROM acc a WHERE " + COUNTED + "),\n" +
-    "hit AS (SELECT * FROM added WHERE added_on >= DATE '2026-01-01'),\n" +
+    "added AS (SELECT a.*, " + (v.report === 'qualified' ? QUALIFIED : firstSince(SINCE)) + " AS added_on FROM acc a WHERE " + COUNTED + "),\n" +
+    "hit AS (SELECT * FROM added WHERE added_on >= " + SINCE + UNTIL + "),\n" +
     "sel AS (SELECT b.*, coalesce(" + BILL_TO + ", CASE WHEN coalesce(b.billto_shipto_flag, '') LIKE '%bill_to%' THEN b.e_customer_id::text END) AS bill_to_id " +
     "FROM (SELECT * FROM hit ORDER BY added_on DESC, name LIMIT " + REPORT_LIMIT + ") b)\n" +
     "SELECT (SELECT coalesce(json_agg(x ORDER BY x.added_on DESC, x.name), '[]'::json) FROM (" +
@@ -162,7 +177,7 @@ const sql = accSql + ",\n" +
   //  - first_purchase_*: the company's earliest invoiced order in ph_orders
   //    (Project Harvest's orders: Eclipse invoices since 2025-01-01, deleted
   //    generations and the excluded products left out), by order date, by
-  //    ship_to_id. Both count COUNTED companies only (2026-12-23).
+  //    ship_to_id, with no invoiced order from 2020 to 2024 either (OLDER). Both count COUNTED companies only (2026-12-23).
   "  (SELECT json_build_object('qualified_last_month', count(*) FILTER (WHERE qo >= " + LM + "::date AND qo < " + TM + "::date), " +
   "'qualified_this_month', count(*) FILTER (WHERE qo >= " + TM + "::date), " +
   "'qualified_this_year', count(*) FILTER (WHERE qo >= " + TY + "::date), " +
@@ -172,7 +187,7 @@ const sql = accSql + ",\n" +
   // A company now in Disqualified is left out of qualified_* even if it has a
   // qualified date (2026-12-09, on request: "do not count disqualified
   // prospects toward the prospects qualified metric").
-  "FROM (SELECT " + QUALIFIED + " AS qo, " + FIRST + " AS f FROM acc a WHERE " + COUNTED + ") m) AS metrics,\n" +
+  "FROM (SELECT " + QUALIFIED + " AS qo, " + firstSince("LEAST(" + TY + ", " + LM + ")::date") + " AS f FROM acc a WHERE " + COUNTED + ") m) AS metrics,\n" +
   "  (SELECT coalesce(json_agg(DISTINCT prospecting_stage), '[]'::json) FROM acc WHERE stage_key IS NULL) AS unknown_stages,\n" +
   '  ' + LIMIT + ' AS row_limit;';
 return {

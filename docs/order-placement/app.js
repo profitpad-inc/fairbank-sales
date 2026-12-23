@@ -16676,7 +16676,7 @@
   // which customers were added each month ... export the customers based on
   // whatever sorting/filters"). Same page, prospecting/?report=qualified or
   // first_purchase; rows from e-order-placement/prospecting?report=. Every
-  // company added since January 2026 loads at once, so the month bars, the
+  // company added in the picked year loads at once, so the month bars, the
   // filters, the sorting and the export all work on the page. Only ship-tos
   // are counted (on request); prospects not in Eclipse yet count too.
   // Open to everyone; execs start on All owners, others on their own.
@@ -16685,10 +16685,10 @@
       desc: "Companies by the date they became qualified in HubSpot. Ship-tos and prospects not in Eclipse yet; disqualified companies are left out.",
       tip: "The date the prospect became qualified in HubSpot." },
     first_purchase: { title: "Customers with first purchase", one: "customer", many: "customers", name: "Customer", added: "First purchase", file: "first-purchases",
-      desc: "Ship-tos by the order date of their first invoiced order. Orders before January 2025 are not on record, so an older customer coming back can show as a first purchase.",
-      tip: "Order date of the first invoiced order shipped to this customer, since January 2025." },
+      desc: "Ship-tos by the order date of their first invoiced order. Orders are checked back to January 2020.",
+      tip: "Order date of the first invoiced order shipped to this customer, since January 2020." },
   };
-  var PX_FIRST_YEAR = 2026;
+  var PX_FIRST_YEAR = 2025;
   var PX_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var PX_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   // Today in US/Eastern, "YYYY-MM-DD", as the flow counts months.
@@ -16739,7 +16739,9 @@
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
       '<section class="fpx-chart" aria-label="Added each month"><div class="fpx-chart__h"><h2>By month</h2>' +
       '<select class="fop-input fcu-owner" data-cell="year" aria-label="Year"></select></div><div class="fpx-bars" data-cell="bars"></div></section>' +
-      '<div class="fcu-toolbar fpx-filters">' +
+      // The filters and the column headers freeze at the top (2026-12-23, on
+      // request); on phones nothing does, as the filters are three rows there.
+      '<div class="fpr-freeze" data-cell="freeze"><div class="fcu-toolbar fpx-filters">' +
       '<label class="fcu-search">' + lucideIcon("search") +
       '<input type="search" id="fpx-q" placeholder="Filter by name, ID, city or owner" aria-label="Filter by name, ID, city or owner" autocomplete="off">' +
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
@@ -16749,12 +16751,12 @@
       '<select class="fop-input fcu-owner" data-cell="stage" aria-label="Prospecting stage"></select>' +
       '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset" hidden>Clear filters</button>' +
       "</div>" +
-      '<div class="fpr-headrow" data-cell="head" hidden></div>' +
+      '<div class="fpr-headrow" data-cell="head" hidden></div></div>' +
       '<div class="fcu-frame" data-cell="frame"></div>' +
       '<div class="fpr-xbar" data-cell="xbar" aria-hidden="true" hidden><div></div></div></div>';
 
     function cellEl(k) { return root.querySelector('[data-cell="' + k + '"]'); }
-    var frame = cellEl("frame"), headrow = cellEl("head"), xbar = cellEl("xbar"), qBox = root.querySelector("#fpx-q"), clearBtn = root.querySelector('[data-action="clear"]');
+    var frame = cellEl("frame"), headrow = cellEl("head"), freeze = cellEl("freeze"), xbar = cellEl("xbar"), qBox = root.querySelector("#fpx-q"), clearBtn = root.querySelector('[data-action="clear"]');
     var exportBtn = root.querySelector('[data-action="export"]'), exportMenu = cellEl("exportmenu");
     qBox.value = st.q;
     headerTips(headrow);
@@ -16901,7 +16903,14 @@
     // sideways scroll; the scrollbar sits at the bottom of the window. Same
     // parts and CSS as the stage tabs (sizeHead() in initProspecting()).
     var cssSync = false;
+    // Solid only while stuck, as on the stage tabs.
+    function paintStuck() {
+      freeze.classList.toggle("is-stuck", freeze.getBoundingClientRect().top < 1);
+      root.style.setProperty("--fpr-top", (cuIsPhone() ? 0 : freeze.offsetHeight) + "px");
+    }
+    window.addEventListener("scroll", paintStuck, { passive: true });
     function fit() {
+      paintStuck();
       var table = frame.querySelector(".fcu-grid");
       headrow.hidden = !table;
       frame.classList.toggle("is-whole", !table);
@@ -16933,7 +16942,7 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
     // A new filter or sort while scrolled into the list: back to its top.
     function listToTop() {
-      var y = frame.getBoundingClientRect().top + window.pageYOffset - headrow.offsetHeight;
+      var y = frame.getBoundingClientRect().top + window.pageYOffset - freeze.offsetHeight;
       if (window.pageYOffset > y) window.scrollTo(window.pageXOffset, y);
     }
     function paintRows() {
@@ -16995,7 +17004,7 @@
     var answers = {};
     function load(quiet) {
       var id = ++st.req;
-      var q = { report: st.report, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      var q = { report: st.report, year: st.year, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
       var key = JSON.stringify(q);
       function apply(d) {
         st.rows = d.rows || [];
@@ -17064,6 +17073,7 @@
       setUrlParam("year", !m && st.year !== Number(today.slice(0, 4)) ? String(st.year) : null);
       setUrlParam("month", m ? st.year + "-" + m : null);
       render();
+      listToTop();
     }
     root.addEventListener("change", function (e) {
       var k = e.target.getAttribute && e.target.getAttribute("data-cell"), v = e.target.value;
@@ -17072,9 +17082,9 @@
         st.ownerId = v;
         setUrlParam("owner_id", v || null);
         load();
-      } else if (k === "year") { st.year = Number(v); setMonth(""); }
+      } else if (k === "year") { st.year = Number(v); st.rows = null; setMonth(""); load(); }
       else if (k === "month") setMonth(v);
-      else if (k === "state" || k === "stage") { st[k] = v; setUrlParam(k, v || null); render(); }
+      else if (k === "state" || k === "stage") { st[k] = v; setUrlParam(k, v || null); render(); listToTop(); }
     });
     function typed() {
       var q = qBox.value.trim();
@@ -17082,6 +17092,7 @@
       st.q = q;
       setUrlParam("q", q || null);
       render();
+      listToTop();
     }
     var filterSoon = debounce(typed, 150);
     qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; filterSoon(); });
@@ -17663,7 +17674,7 @@
         { report: "qualified", title: "Prospects qualified", year: m.qualified_this_year, last: m.qualified_last_month, now: m.qualified_this_month,
           tip: "Prospects counted by the date they became qualified in HubSpot. Ship-tos and prospects not in Eclipse yet. Click for the monthly report." },
         { report: "first_purchase", title: "Customers with first purchase", year: m.first_purchase_this_year, last: m.first_purchase_last_month, now: m.first_purchase_this_month,
-          tip: "Ship-to customers with at least one invoiced order, counted by first order date. Click for the monthly report." },
+          tip: "Ship-to customers counted by their first invoiced order since January 2020. Click for the monthly report." },
       ];
       var nowYm = pxToday().slice(0, 7);
       var lastYm = nowYm.slice(5) === "01" ? Number(nowYm.slice(0, 4)) - 1 + "-12" : nowYm.slice(0, 5) + ("0" + (Number(nowYm.slice(5)) - 1)).slice(-2);

@@ -3400,10 +3400,10 @@ a.fpr-box__t:hover, a.fpr-box__c:hover .fpr-box__v, a.fpr-box__t:hover svg { col
 .fpx-bar1__m { font-size: 12px; color: var(--muted); }
 .fpx-bar1.is-off .fpx-bar1__t i { opacity: .35; }
 .fpx-bar1[aria-pressed="true"] .fpx-bar1__m { color: var(--text); font-weight: 600; }
-/* Scrolls as a page like the stage tabs (.fpr); only the headers freeze. */
+/* Scrolls as a page like the stage tabs (.fpr); the filters and the headers freeze. */
 .fpx.fpr > .fcu-head { padding-right: 0; }
-.fpx > .fpr-headrow { position: sticky; top: 0; z-index: 5; }
-html:not([data-theme="light"]) .fpx > .fpr-headrow { background: var(--panel-hi); }
+.fpx .fpx-filters { margin-top: 0; }
+html:not([data-theme="light"]) .fpx .fpr-headrow { background: var(--panel-hi); }
 .fpx .fcu-namecell .fcu-name { max-width: 190px; }
 .fpx .fcu-grid .fcu-lead { max-width: 380px; }
 .fpx .fcu-grid td, .fpx .fcu-grid th { max-width: 220px; }
@@ -3414,6 +3414,7 @@ html:not([data-theme="light"]) .fpx > .fpr-headrow { background: var(--panel-hi)
   .fpx-bar1__m { font-size: 10.5px; }
   .fpx-bar1__t { height: 72px; }
   .fpx .fpx-bar .fcu-toggle button { padding: 0 6px; }
+  .fpx .fpx-filters { margin-top: 12px; }
   .fpx > .fcu-head { flex-wrap: nowrap; align-items: flex-start; }
   .fpx .fcu-title { flex-wrap: wrap; gap: 0 8px; }
   .fpx .fcu-title > svg { display: none; }

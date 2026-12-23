@@ -2,6 +2,10 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-23, First purchases checked against orders back to 2020** (Chris: "can you just do a one-time check of the first order date for customers back to 2020?"). Of 3,567 ship-tos counted as a 2026 first purchase, 1,649 had bought between 2020 and 2024; 1,918 are new since 2020. Then fixed ("Yes, use 2020"): the first purchase box and report leave out ship-tos invoiced in 2020 to 2024 (this year 1,918, was 3,567), and the reports can show 2025. Flow `bwYkkgaPficKtkTb` published as `ddd49566-47bf-49a1-a257-3768d6b1dae2`, rollback `25538037-f592-4ac0-bf1b-95c8e3128e49`. Page local, not pushed. See `handoff/dashboards.md` (Prospecting, Monthly reports).
+
+**2026-12-23, Prospecting monthly reports: the search and filter row freezes too** (Chris: "it should freeze the searchbar as well"). It stays at the top with the column headers; not on phones. Page only; checked in the browser pane. Local, not pushed.
+
 **2026-12-23, Prospecting: the metric boxes no longer push the table down** (Chris: "this box should appear before its loaded"). They show from the first paint with "--" until the numbers load. Page only; checked in the browser pane at desktop and 320px. Local, not pushed.
 
 **2026-12-23, Prospecting: monthly reports behind the two metric boxes, with export** (Chris: "if they click on either of the two reports, to a more exec view which allows them to see which customers were added each month", "they should be able to export the customers based on whatever sorting/filters"). `prospecting/?report=qualified|first_purchase`: month bars, filters, sortable table, Excel and CSV export. Only ship-tos count, in the boxes too. Checked in the browser pane against real query results, including 320px. Flow `bwYkkgaPficKtkTb` published the same day (on request) as `25538037-f592-4ac0-bf1b-95c8e3128e49`, rollback `5836ad57-761d-4f95-8e0e-6f1747b23162`. Page local, not pushed. See `handoff/dashboards.md` (Prospecting).
