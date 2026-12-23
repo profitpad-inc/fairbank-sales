@@ -3309,6 +3309,54 @@ body.fop-frame-modal .fdl-drawer__x::after {
 /* The tiles sit between the title and the stage bar (2026-12-09, on request:
    "this spacing looks weird"): 16px above, and the stage bar's own 16px below. */
 .frp-totals.fpr-totals { margin: 16px 0 0; }
+/* Prospecting scrolls as a page, like NPS Surveys (2026-12-23, on request):
+   the stage tabs, the filters and the column headers freeze at the top, and
+   Add prospect sticks at the right end of the tabs. The rows' frame scrolls
+   sideways only; its scrollbar is .fpr-xbar at the bottom of the window.
+   sizeHead() / paintStuck() in initProspecting(), app.js. */
+.fpr > .fcu-head { min-height: 40px; padding-right: 160px; }
+/* No height of its own: the button hangs over the title row, then over the
+   tabs, which keep its room free on the right. */
+.fpr-create { position: sticky; top: 9px; z-index: 6; align-self: flex-end; display: flex; align-items: flex-start; height: 0; }
+.fpr-create .fcu-create { flex: none; box-sizing: border-box; height: 40px; }
+.fpr-freeze { position: sticky; top: 0; z-index: 5; margin-top: 4px; padding-top: 12px; }
+.fpr-freeze > .frp-bar { margin-top: 0; padding-right: 160px; }
+.fpr-freeze.is-stuck, .fpr-freeze > .frp-bar.is-stuck { background: var(--fbz-cover); }
+.fpr-headrow { overflow: hidden; border: 1px solid var(--border); border-radius: 10px 10px 0 0; background: var(--surface-head); }
+.fpr-headrow[hidden], .fpr-xbar[hidden] { display: none; }
+.fpr-headrow .fcu-grid { table-layout: fixed; min-width: 0; }
+.fpr-headrow .fcu-grid th { border-bottom: 0; }
+.fpr > .fcu-frame { max-height: none; min-height: 0; overflow-x: auto; overflow-y: hidden; border-radius: 0 0 10px 10px; scrollbar-width: none; }
+.fpr > .fcu-frame::-webkit-scrollbar { display: none; }
+.fpr > .fcu-frame.is-whole { border-radius: 10px; }
+.fpr > .fcu-frame.is-loading { min-height: calc(100vh + 40px); }
+/* The headers come and go while a tab loads; the browser must not scroll to
+   make up for that, or the first row ends up under them. */
+.fpr { overflow-anchor: none; }
+.fpr-ghost th { height: 0; padding-top: 0; padding-bottom: 0; border: 0; line-height: 0; }
+.fpr-ghost th > div { height: 0; overflow: hidden; visibility: hidden; }
+/* Arrow keys through the rows: not under the frozen part. */
+.fpr > .fcu-frame [data-open] { scroll-margin: calc(var(--fpr-top, 0px) + 12px) 0 24px; }
+@supports (animation-timeline: --x) and (timeline-scope: --x) {
+  .fpr { timeline-scope: --fpr-x; }
+  .fpr > .fcu-frame { scroll-timeline: --fpr-x inline; }
+  .fpr-headrow .fcu-grid { animation: fpr-head linear both; animation-timeline: --fpr-x; }
+  .fpr-headrow .fcu-grid .fcu-lead { animation: fpr-lead linear both; animation-timeline: --fpr-x; }
+}
+@keyframes fpr-head { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--fpr-max, 0px))); } }
+@keyframes fpr-lead { from { transform: translateX(0); } to { transform: translateX(var(--fpr-max, 0px)); } }
+.fpr-xbar { position: sticky; bottom: 0; z-index: 4; overflow-x: auto; overflow-y: hidden; background: var(--fbz-cover); }
+.fpr-xbar::-webkit-scrollbar { height: 12px; }
+.fpr-xbar::-webkit-scrollbar-track { background: var(--surface-head); }
+.fpr-xbar::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: var(--muted); background-clip: padding-box; }
+.fpr-xbar > div { height: 1px; }
+@media (max-width: 767px) {
+  .fpr > .fcu-head, .fpr-freeze > .frp-bar { padding-right: 48px; }
+  .fpr-create { top: 6px; }
+  /* Only the tabs freeze: the filters are two more rows on a phone. */
+  .fpr-freeze { display: contents; }
+  .fpr-freeze > .frp-bar { position: sticky; top: 0; z-index: 5; margin-top: 8px; padding-top: 8px; padding-bottom: 8px; }
+}
 /* Two boxes (2026-12-09, on request): a title over Last month | This month,
    no inner lines (This year added first, 2026-12-09); tooltip on hover or focus (headerTips()). */
 .fpr-box { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 18px; row-gap: 2px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-head); text-align: center; cursor: default; }
@@ -3324,6 +3372,54 @@ body.fop-frame-modal .fdl-drawer__x::after {
   .fpr-box { column-gap: 8px; padding: 6px 8px; }
   .fpr-box__t { font-size: 12px; }
   .fpr-box__l { font-size: 11px; }
+}
+/* The boxes' title and numbers link to the monthly report (2026-12-23). */
+a.fpr-box__t, a.fpr-box__c { text-decoration: none; border-radius: 6px; }
+a.fpr-box__t { display: flex; align-items: center; justify-content: center; gap: 5px; }
+a.fpr-box__t svg { width: 13px; height: 13px; color: var(--muted); }
+a.fpr-box__t:hover, a.fpr-box__c:hover .fpr-box__v, a.fpr-box__t:hover svg { color: var(--gold-lt); }
+/* Prospecting monthly reports (2026-12-23): initProspectingReport() in app.js. */
+.fpx-back { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin-bottom: 8px; }
+.fpx-back svg { width: 14px; height: 14px; }
+.fpx .fpx-bar { margin-bottom: 8px; }
+.fpx-export { position: relative; margin-left: auto; }
+.fpx-chart { padding: 12px 16px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-bg); }
+.fpx-chart__h { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+.fpx-chart__h h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.fpx .fpx-chart__h select.fop-input.fcu-owner { flex: none; width: auto; }
+.fpx-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-top: 4px; }
+.fpx-bar1 {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 4px 0; border: 0; border-radius: 6px;
+  background: none; color: var(--text); font: inherit; cursor: pointer;
+}
+.fpx-bar1:disabled { cursor: default; }
+.fpx-bar1:not(:disabled):hover { background: var(--row-hover); }
+.fpx-bar1__n { height: 18px; font-size: 13px; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
+.fpx-bar1__t { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 96px; border-bottom: 1px solid var(--border); }
+.fpx-bar1__t i { width: 24px; max-width: 60%; border-radius: 4px 4px 0 0; background: var(--gold); }
+.fpx-bar1__m { font-size: 12px; color: var(--muted); }
+.fpx-bar1.is-off .fpx-bar1__t i { opacity: .35; }
+.fpx-bar1[aria-pressed="true"] .fpx-bar1__m { color: var(--text); font-weight: 600; }
+/* Scrolls as a page like the stage tabs (.fpr); only the headers freeze. */
+.fpx.fpr > .fcu-head { padding-right: 0; }
+.fpx > .fpr-headrow { position: sticky; top: 0; z-index: 5; }
+html:not([data-theme="light"]) .fpx > .fpr-headrow { background: var(--panel-hi); }
+.fpx .fcu-namecell .fcu-name { max-width: 190px; }
+.fpx .fcu-grid .fcu-lead { max-width: 380px; }
+.fpx .fcu-grid td, .fpx .fcu-grid th { max-width: 220px; }
+.fpx [data-action="reset"][hidden] { display: none; }
+@media (max-width: 767px) {
+  .fpx-chart { padding: 10px 8px 6px; }
+  .fpx-bar1__n { font-size: 10px; letter-spacing: -.02em; }
+  .fpx-bar1__m { font-size: 10.5px; }
+  .fpx-bar1__t { height: 72px; }
+  .fpx .fpx-bar .fcu-toggle button { padding: 0 6px; }
+  .fpx > .fcu-head { flex-wrap: nowrap; align-items: flex-start; }
+  .fpx .fcu-title { flex-wrap: wrap; gap: 0 8px; }
+  .fpx .fcu-title > svg { display: none; }
+  .fpx .fcu-title h1 { font-size: 18px; }
+  .fpx .fpx-filters > .fcu-search { flex: 1 1 calc(100% - 46px); }
+  .fpx .fpx-filters > select.fop-input.fcu-owner { flex: 1 1 40%; min-width: 0; }
 }
 /* Phones (2026-12-09, on request: "buncha whitespace under here"): Prospecting
    and Project Harvest have no fixed action bar, so the 96px #app keeps for
@@ -3350,13 +3446,13 @@ body.fop-frame-modal .fdl-drawer__x::after {
 /* Customers, Orders and Users too (2026-11-27, on request: "there's a gap
    at the bottom here"): the fixed 100vh - 190px left an empty strip under
    the table on tall windows; now the table reaches the window's bottom. */
-/* Prospecting too (2026-12-09, on request: "like ph, prospecting should not
-   have two scrollbars on desktop"). */
+/* Prospecting left this list on 2026-12-23: the page scrolls there, with the
+   tabs and headers frozen (.fpr-freeze). */
 @media (min-width: 768px) {
-  body:has(> .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"])) { height: 100vh; display: flex; flex-direction: column; }
-  .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"]) > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
-  .fop-app:is([data-page="reports"], [data-page="prospecting"], [data-page="customers"], [data-page="deals"], [data-page="users"]) .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
+  body:has(> .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"])) { height: 100vh; display: flex; flex-direction: column; }
+  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) > .fcu { flex: 1 1 auto; min-height: 0; width: 100%; }
+  .fop-app:is([data-page="reports"], [data-page="customers"], [data-page="deals"], [data-page="users"]) .fcu-frame { flex: 0 1 auto; max-height: none; min-height: 200px; }
 }
 /* Phones: the five report buttons and the five total tiles each in one row
    that scrolls sideways (like the Deals stage switch), instead of wrapping

@@ -53,6 +53,7 @@ docs/
   index.html                      redirect to order-placement (was product-inquiry until 2026-10-19)
   auth.js                         Sign in with HubSpot gate + session token on webhook calls (all pages); also adds the installable web app tags
   shared/manifest.webmanifest     web app manifest (home screen install, iOS and Android), icons in shared/icons/
+  shared/table-export.js          CSV and Excel downloads made in the page, no library (Prospecting monthly reports, 2026-12-23)
   favicon.png
   product-inquiry/                old page (do not edit beyond the auth.js line); its content lives on as product-lookup's Product tab since 2026-12-08, nothing links here
   order-placement/                new keyboard-first order entry (plain page: index.html, styles.css, app.js)

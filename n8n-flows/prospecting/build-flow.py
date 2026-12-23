@@ -16,12 +16,15 @@ VALIDATE = r"""// Prospecting (docs/prospecting/), read-only, from the fairbank 
 //   &owner=mine|all     mine (default) = the rep's HubSpot owner (from e_user_id)
 //   &owner_id=N|none    one HubSpot owner, or companies with no owner; replaces mine
 //   &e_user_id=X        the rep (the page's FB_USER, so acting as a rep works)
+//   &report=qualified|first_purchase   the monthly report behind a metric box (2026-12-23); stage is then ignored
 const p = $input.first().json.query || {};
 const bad = (msg) => ({ "ok": false, "statusCode": 400, "body": { "error": msg } });
 const STAGES = ['new', 'attempting', 'connected', 'nurture', 'qualified', 'customer', 'disqualified'];
 const stage0 = String(p.stage || 'new').toLowerCase();
 const stage = stage0 === 'prospect' ? 'qualified' : stage0;
 if (!STAGES.includes(stage)) return bad('Bad stage');
+const report = String(p.report || '').toLowerCase();
+if (report && !['qualified', 'first_purchase'].includes(report)) return bad('Bad report');
 const ownerId = String(p.owner_id || '').trim().toLowerCase();
 if (ownerId && !/^(\d{1,15}|none)$/.test(ownerId)) return bad('Bad owner_id');
 const eUserId = String(p.e_user_id || '').trim().toUpperCase();
@@ -31,6 +34,7 @@ if (mine && !eUserId) return bad('My prospects needs your Eclipse user id (e_use
 return {
   "ok": true,
   "stage": stage,
+  "report": report,
   "mine": mine,
   "ownerId": ownerId,
   "eUserId": eUserId
@@ -70,7 +74,16 @@ const QON = "(CASE WHEN btrim(coalesce(" + QD + ", '')) = '' THEN NULL WHEN " + 
 const BILL_TO = "(CASE WHEN coalesce(b.billto_shipto_flag, '') LIKE '%bill_to%' OR coalesce(b.e_customer_id::text, '') = '' THEN NULL " +
   "ELSE coalesce(b.hs_bill_to_id, (SELECT o.bill_to_id FROM ph_orders o WHERE o.ship_to_id = b.e_customer_id::text AND coalesce(o.bill_to_id, '') <> '' " +
   "ORDER BY o.order_date DESC LIMIT 1)) END)";
-const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(NULLIF(c.state_2char, ''), c.state) AS state, " +
+// What the two metrics and their reports count (2026-12-23, on request: "only
+// count shiptos"): everything but bill-to-only companies. Companies that are
+// both count once; ones with no flag (HubSpot only, not in Eclipse) count too.
+const COUNTED = "NOT (coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' AND coalesce(a.billto_shipto_flag, '') NOT LIKE '%ship_to%')";
+// First invoiced order shipped to the company, in ph_orders.
+const FIRST = "(CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL " +
+  "ELSE (SELECT min(o.order_date) FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) END)";
+// Now in Disqualified: not a qualified prospect, even with a qualified date.
+const QUALIFIED = "(CASE WHEN a.stage_key = 'disqualified' THEN NULL ELSE a.qualified_on END)";
+const accSql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coalesce(NULLIF(c.state_2char, ''), c.state) AS state, " +
   'c.owner_id, c.billto_shipto_flag, c.hs_created_at, c.address, c.phone, c.props->>\'all_phones\' AS all_phones, c.props->>\'email\' AS company_email, c.props->>\'disqualified_reason\' AS disqualified_reason, ' +
   // The ship-to's bill-to (2026-12-09, for the Customer tab's grouped rows):
   // the e_bill_to_id column (or props key), which hs customers sync stopped
@@ -78,7 +91,38 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   "NULLIF(btrim(coalesce(c.e_bill_to_id::text, c.props->>'e_bill_to_id', '')), '') AS hs_bill_to_id, " +
   'c.prospecting_stage, ' + QON + ' AS qualified_on, ' + stageKey + ' AS stage_key ' +
   "FROM hs_customers c CROSS JOIN LATERAL (SELECT lower(regexp_replace(coalesce(c.prospecting_stage, ''), '[^a-zA-Z]', '', 'g')) AS k) z " +
-  'WHERE NOT c.archived AND c.prospecting_stage IS NOT NULL' + ownerSql + "),\n" +
+  'WHERE NOT c.archived AND c.prospecting_stage IS NOT NULL' + ownerSql + ")";
+// The monthly reports (2026-12-23): every counted company added since
+// 2026-01-01 (orders before 2025-01-01 are not in the warehouse, so 2025 "first
+// purchases" would be wrong), by the same date as its metric box. Sales and the
+// first order's amount are by ship-to; ph_orders / ph_revenue hold this year
+// and last year only, so an older first order has no amount (null).
+if (v.report) {
+  const REPORT_LIMIT = 10000;
+  const LY = "(" + TY + " - interval '1 year')::date";
+  const reportSql = accSql + ",\n" +
+    "added AS (SELECT a.*, " + (v.report === 'qualified' ? QUALIFIED : FIRST) + " AS added_on FROM acc a WHERE " + COUNTED + "),\n" +
+    "hit AS (SELECT * FROM added WHERE added_on >= DATE '2026-01-01'),\n" +
+    "sel AS (SELECT b.*, coalesce(" + BILL_TO + ", CASE WHEN coalesce(b.billto_shipto_flag, '') LIKE '%bill_to%' THEN b.e_customer_id::text END) AS bill_to_id " +
+    "FROM (SELECT * FROM hit ORDER BY added_on DESC, name LIMIT " + REPORT_LIMIT + ") b)\n" +
+    "SELECT (SELECT coalesce(json_agg(x ORDER BY x.added_on DESC, x.name), '[]'::json) FROM (" +
+    'SELECT b.hs_id, b.e_customer_id, b.name, b.city, b.state, b.owner_id, b.billto_shipto_flag, b.hs_created_at, b.prospecting_stage, b.added_on, b.bill_to_id, ' +
+    '(SELECT h.name FROM hs_customers h WHERE h.e_customer_id = b.bill_to_id AND NOT h.archived LIMIT 1) AS bill_to_name, ' +
+    'coalesce(r.ty_ytd, 0) AS sales_ty, coalesce(r.ly_full, 0) AS sales_ly, fo.order_id AS first_order_id, fo.order_date AS first_order_date, fo.amount AS first_order_amount ' +
+    "FROM sel b LEFT JOIN ph_revenue r ON r.key_type = 'ship_to' AND r.e_customer_id = b.e_customer_id::text " +
+    // The first order: every invoiced generation of it shipped to this company.
+    "LEFT JOIN LATERAL (SELECT split_part(o.e_sorder_id, '.', 1) AS order_id, min(o.order_date) AS order_date, " +
+    'CASE WHEN min(o.order_date) >= ' + LY + ' THEN round(sum(o.ty_ytd + o.ly_full), 2) END AS amount ' +
+    "FROM ph_orders o WHERE o.ship_to_id = b.e_customer_id::text GROUP BY 1 ORDER BY 2, 1 LIMIT 1) fo ON true) x) AS rows,\n" +
+    '  (SELECT count(*) FROM hit) AS total,\n' +
+    '  ' + ET + "::date::text AS today,\n" +
+    '  ' + REPORT_LIMIT + ' AS row_limit;';
+  return {
+    "sql": reportSql,
+    "myOwnerId": myOwnerId
+  };
+}
+const sql = accSql + ",\n" +
   "base AS (SELECT * FROM acc WHERE stage_key = '" + v.stage + "'),\n" +
   // The rows sent, at most LIMIT. Customer tab (2026-12-09): whole bill-to
   // groups (a bill-to and its ship-tos), newest bill-to first, so a ship-to
@@ -117,8 +161,8 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   //    create date + address, email and phone rule (same day).
   //  - first_purchase_*: the company's earliest invoiced order in ph_orders
   //    (Project Harvest's orders: Eclipse invoices since 2025-01-01, deleted
-  //    generations and the excluded products left out), by order date; a bill-to
-  //    by bill_to_id, otherwise by ship_to_id (Harvest's rule).
+  //    generations and the excluded products left out), by order date, by
+  //    ship_to_id. Both count COUNTED companies only (2026-12-23).
   "  (SELECT json_build_object('qualified_last_month', count(*) FILTER (WHERE qo >= " + LM + "::date AND qo < " + TM + "::date), " +
   "'qualified_this_month', count(*) FILTER (WHERE qo >= " + TM + "::date), " +
   "'qualified_this_year', count(*) FILTER (WHERE qo >= " + TY + "::date), " +
@@ -128,10 +172,7 @@ const sql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, coale
   // A company now in Disqualified is left out of qualified_* even if it has a
   // qualified date (2026-12-09, on request: "do not count disqualified
   // prospects toward the prospects qualified metric").
-  "FROM (SELECT CASE WHEN a.stage_key = 'disqualified' THEN NULL ELSE a.qualified_on END AS qo, " +
-  "CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL " +
-  "WHEN coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' THEN (SELECT min(o.order_date) FROM ph_orders o WHERE o.bill_to_id = a.e_customer_id::text) " +
-  "ELSE (SELECT min(o.order_date) FROM ph_orders o WHERE o.ship_to_id = a.e_customer_id::text) END AS f FROM acc a) m) AS metrics,\n" +
+  "FROM (SELECT " + QUALIFIED + " AS qo, " + FIRST + " AS f FROM acc a WHERE " + COUNTED + ") m) AS metrics,\n" +
   "  (SELECT coalesce(json_agg(DISTINCT prospecting_stage), '[]'::json) FROM acc WHERE stage_key IS NULL) AS unknown_stages,\n" +
   '  ' + LIMIT + ' AS row_limit;';
 return {
@@ -166,6 +207,27 @@ owners.sort((a, c2) => a.name.localeCompare(c2.name));
 if (v.mine && !b.myOwnerId) warnings.push('No HubSpot owner was found for Eclipse user ' + v.eUserId + ', so My prospects is empty.');
 const asJson = (x) => { if (typeof x !== 'string') return x; try { return JSON.parse(x); } catch (e) { return null; } };
 const arr = (x) => { x = asJson(x); return Array.isArray(x) ? x : []; };
+// The monthly reports (2026-12-23): { success, report, rows, total, today, row_limit, owners, my_owner_id, warnings }.
+// today: US/Eastern, so the page's "this year" is the metric boxes'.
+if (v.report) {
+  const num = (x) => (x == null || x === '' || !isFinite(Number(x)) ? null : Number(x));
+  const day = (x) => (x ? String(x).slice(0, 10) : null);
+  const list = arr(r.rows).map((x) => ({
+    hs_id: x.hs_id == null ? '' : String(x.hs_id),
+    e_customer_id: x.e_customer_id == null ? '' : String(x.e_customer_id), name: x.name || '', city: x.city || '', state: x.state || '',
+    owner_id: x.owner_id || '', owner_name: x.owner_id ? (ownerName[String(x.owner_id)] || '') : '',
+    billto_shipto_flag: x.billto_shipto_flag || '', hs_created_at: x.hs_created_at || null, prospecting_stage: x.prospecting_stage || '',
+    added_on: day(x.added_on), bill_to_id: x.bill_to_id == null ? '' : String(x.bill_to_id).trim(), bill_to_name: x.bill_to_name || '',
+    sales_ty: num(x.sales_ty), sales_ly: num(x.sales_ly),
+    first_order_id: x.first_order_id || '', first_order_date: day(x.first_order_date), first_order_amount: num(x.first_order_amount),
+  }));
+  const n = Number(r.total) || 0;
+  if (n > list.length) warnings.push('Showing the newest ' + list.length.toLocaleString('en-US') + ' of ' + n.toLocaleString('en-US') + '.');
+  return {
+    "statusCode": 200,
+    "body": { success: true, report: v.report, rows: list, total: n, today: r.today, row_limit: r.row_limit, owners, my_owner_id: b.myOwnerId, warnings }
+  };
+}
 const rows = arr(r.rows).map((x) => {
   // The company's own emails first (HubSpot company "email", 2026-12-09, on
   // request: a company showed none here while its panel had one): joined with

@@ -8615,6 +8615,9 @@
     arrowUpRight: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
     // Email thread "to ..." caret (2026-12-07).
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    arrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
     // Email attachments in the reader (2026-11-30).
     paperclip: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
@@ -16667,7 +16670,493 @@
       (list.length > 1 ? '<span class="fpr-more">+' + (list.length - 1) + " more</span>" : "");
   }
 
+  // ── Prospecting monthly reports (2026-12-23) ─────────────────────────────
+  // The exec view behind the two metric boxes (on request: "if they click on
+  // either of the two reports, to a more exec view which allows them to see
+  // which customers were added each month ... export the customers based on
+  // whatever sorting/filters"). Same page, prospecting/?report=qualified or
+  // first_purchase; rows from e-order-placement/prospecting?report=. Every
+  // company added since January 2026 loads at once, so the month bars, the
+  // filters, the sorting and the export all work on the page. Only ship-tos
+  // are counted (on request); prospects not in Eclipse yet count too.
+  // Open to everyone; execs start on All owners, others on their own.
+  var PX_REPORTS = {
+    qualified: { title: "Prospects qualified", one: "prospect", many: "prospects", name: "Prospect", added: "Qualified date", file: "prospects-qualified",
+      desc: "Companies by the date they became qualified in HubSpot. Ship-tos and prospects not in Eclipse yet; disqualified companies are left out.",
+      tip: "The date the prospect became qualified in HubSpot." },
+    first_purchase: { title: "Customers with first purchase", one: "customer", many: "customers", name: "Customer", added: "First purchase", file: "first-purchases",
+      desc: "Ship-tos by the order date of their first invoiced order. Orders before January 2025 are not on record, so an older customer coming back can show as a first purchase.",
+      tip: "Order date of the first invoiced order shipped to this customer, since January 2025." },
+  };
+  var PX_FIRST_YEAR = 2026;
+  var PX_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var PX_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  // Today in US/Eastern, "YYYY-MM-DD", as the flow counts months.
+  function pxToday() {
+    try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }); }
+    catch (e) { return new Date().toISOString().slice(0, 10); }
+  }
+  function pxCount(n, rep) { return n.toLocaleString("en-US") + " " + (n === 1 ? rep.one : rep.many); }
+
+  function initProspectingReport(root, user) {
+    initHeader(root, user, "prospecting");
+    var params = readParams();
+    var actAs = params.get("e_user_id") || "";
+    function withActAs(path, q) {
+      var p = new URLSearchParams(q || {});
+      if (actAs) p.set("e_user_id", actAs);
+      var s = p.toString();
+      return path + (s ? "?" + s : "");
+    }
+    var homeOwner = FbRail.isExec(user) || FbRail.isAdmin(user) ? "all" : "mine";
+    var today = pxToday();
+    var ym = /^(\d{4})(?:-(0[1-9]|1[0-2]))?$/.exec(params.get("month") || params.get("year") || "") || [];
+    var st = {
+      report: params.get("report"),
+      owner: params.get("owner") === "all" || params.get("owner") === "mine" ? params.get("owner") : homeOwner,
+      ownerId: params.get("owner_id") || "", owners: [],
+      year: Math.max(PX_FIRST_YEAR, Math.min(Number(ym[1]) || Number(today.slice(0, 4)), Number(today.slice(0, 4)))),
+      month: ym[2] || "",
+      state: String(params.get("state") || "").trim(), stage: String(params.get("stage") || "").trim(),
+      q: String(params.get("q") || "").trim(),
+      sort: "added_on", dir: "desc", limit: 100,
+      rows: null, warnings: [], loading: false, error: "", req: 0,
+    };
+    function rep() { return PX_REPORTS[st.report]; }
+
+    root.innerHTML =
+      '<div class="fcu fcu--full fpr fpx">' +
+      '<a class="fcu-link fpx-back" data-cell="back">' + lucideIcon("arrowLeft") + "Prospecting</a>" +
+      '<header class="fcu-head"><div class="fcu-title">' + lucideIcon("cowboyHat") + '<h1 data-cell="title"></h1><span class="fcu-count" data-cell="count" role="status"></span></div>' +
+      '<div class="fpx-export"><button type="button" class="fop-btn fcu-create" data-action="export" aria-haspopup="menu" aria-expanded="false" title="Export">' + lucideIcon("download") + '<span class="fcu-create__lbl">Export</span></button>' +
+      '<div class="fcu-menu" role="menu" data-cell="exportmenu" hidden><div class="fcu-menu__lbl" data-cell="exportlbl"></div>' +
+      '<button type="button" role="menuitem" data-export="xlsx">Excel (.xlsx)</button><button type="button" role="menuitem" data-export="csv">CSV</button></div></div>' +
+      "</header>" +
+      '<div class="fcu-toolbar fpx-bar"><div class="fcu-toggle" role="group" aria-label="Report">' +
+      Object.keys(PX_REPORTS).map(function (k) { return '<button type="button" data-report="' + k + '" aria-label="' + esc(PX_REPORTS[k].title) + '"><span class="frp-reports__full">' + esc(PX_REPORTS[k].title) + '</span><span class="frp-reports__short">' + PX_REPORTS[k].added.replace(" date", "") + "</span></button>"; }).join("") +
+      "</div>" + cuWhoHtml() + "</div>" +
+      '<p class="frp-desc fpx-desc" data-cell="desc"></p>' +
+      '<div class="fcu-warn" data-cell="warn" hidden></div>' +
+      '<section class="fpx-chart" aria-label="Added each month"><div class="fpx-chart__h"><h2>By month</h2>' +
+      '<select class="fop-input fcu-owner" data-cell="year" aria-label="Year"></select></div><div class="fpx-bars" data-cell="bars"></div></section>' +
+      '<div class="fcu-toolbar fpx-filters">' +
+      '<label class="fcu-search">' + lucideIcon("search") +
+      '<input type="search" id="fpx-q" placeholder="Filter by name, ID, city or owner" aria-label="Filter by name, ID, city or owner" autocomplete="off">' +
+      '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
+      cuSortBtnHtml() +
+      '<select class="fop-input fcu-owner" data-cell="month" aria-label="Month"></select>' +
+      '<select class="fop-input fcu-owner" data-cell="state" aria-label="State"></select>' +
+      '<select class="fop-input fcu-owner" data-cell="stage" aria-label="Prospecting stage"></select>' +
+      '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset" hidden>Clear filters</button>' +
+      "</div>" +
+      '<div class="fpr-headrow" data-cell="head" hidden></div>' +
+      '<div class="fcu-frame" data-cell="frame"></div>' +
+      '<div class="fpr-xbar" data-cell="xbar" aria-hidden="true" hidden><div></div></div></div>';
+
+    function cellEl(k) { return root.querySelector('[data-cell="' + k + '"]'); }
+    var frame = cellEl("frame"), headrow = cellEl("head"), xbar = cellEl("xbar"), qBox = root.querySelector("#fpx-q"), clearBtn = root.querySelector('[data-action="clear"]');
+    var exportBtn = root.querySelector('[data-action="export"]'), exportMenu = cellEl("exportmenu");
+    qBox.value = st.q;
+    headerTips(headrow);
+    var shown = [];
+
+    // ── Rows ──
+    function added(r) { return String(r.added_on || ""); }
+    function stageOf(r) { return String(r.prospecting_stage || "").trim(); }
+    function stateOf(r) { return String(r.state || "").trim(); }
+    // The flow has this year's and last year's sales only.
+    function salesOf(r) {
+      var y = Number(today.slice(0, 4));
+      return st.year === y ? rpNum(r.sales_ty) : st.year === y - 1 ? rpNum(r.sales_ly) : null;
+    }
+    function cols() {
+      var R = rep();
+      return [
+        { key: "name", label: R.name, kind: "text", tip: "Name of the " + R.one + "." },
+        { key: "owner_name", label: "Owner", kind: "text", tip: "The company's HubSpot owner." },
+        { key: "place", label: "City", kind: "text", tip: "City and state from HubSpot." },
+        { key: "added_on", label: R.added, kind: "date", tip: R.tip },
+      ].concat(st.report === "first_purchase" ? [{ key: "first_order_amount", label: "First order", kind: "money", tip: "Invoiced revenue on that first order." }] : [], [
+        { key: "sales", label: st.year + " sales", kind: "money", tip: "Invoiced revenue shipped to this " + R.one + " in " + st.year + (st.year === Number(today.slice(0, 4)) ? " to date." : ".") },
+        { key: "prospecting_stage", label: "Stage", kind: "text", tip: "Prospecting stage in HubSpot now." },
+        { key: "hs_created_at", label: "Create date", kind: "date", tip: "The date the company was created in HubSpot." },
+        { key: "bill_to", label: "Bill-to", kind: "text", tip: "The Eclipse bill-to this ship-to belongs to." },
+      ]);
+    }
+    function value(r, key) {
+      if (key === "name") return cuShortName(r.name);
+      if (key === "place") return [r.city, r.state].filter(Boolean).join(", ");
+      if (key === "sales") return salesOf(r);
+      if (key === "bill_to") return [r.bill_to_id, cuShortName(r.bill_to_name)].filter(Boolean).join(" ");
+      return r[key];
+    }
+    // skipMonth: the bars show every month under the other filters.
+    function matches(r, skipMonth) {
+      if (added(r).slice(0, 4) !== String(st.year)) return false;
+      if (!skipMonth && st.month && added(r).slice(5, 7) !== st.month) return false;
+      if (st.state && stateOf(r) !== st.state) return false;
+      if (st.stage && stageOf(r) !== st.stage) return false;
+      var q = st.q.toLowerCase();
+      return !q || [r.name, r.e_customer_id, value(r, "place"), r.owner_name, r.bill_to_id, r.bill_to_name].some(function (v) {
+        return String(v || "").toLowerCase().indexOf(q) !== -1;
+      });
+    }
+    function sorted(list) {
+      var kind = (cols().filter(function (c) { return c.key === st.sort; })[0] || {}).kind, dir = st.dir === "asc" ? 1 : -1;
+      return list.map(function (r) { return { r: r, v: value(r, st.sort) }; }).sort(function (a, b) {
+        var ea = a.v == null || a.v === "", eb = b.v == null || b.v === "";
+        if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1; // blanks last either way
+        return (kind === "money" ? a.v - b.v : String(a.v).localeCompare(String(b.v))) * dir;
+      }).map(function (x) { return x.r; });
+    }
+
+    // ── Panel: the customer opens on the right, as on the stage tabs ──
+    var kit = cuPanelKit(root, user, withActAs, {
+      indexOf: function (r) {
+        for (var i = 0; i < shown.length; i++) if (shown[i] === r || (r.hs_id && String(shown[i].hs_id) === String(r.hs_id))) return i;
+        return -1;
+      },
+      prospectingStage: true,
+      saved: function () { answers = {}; load(true); },
+    });
+    function openCustomer(r) {
+      kit.openPending(r);
+      getJson(CUSTOMERS_API, { hs_id: r.hs_id, owner: "all", e_user_id: user.e_user_id || "" }, LOAD_TIMEOUT_MS).then(function (d) {
+        if (!kit.isPending(r)) return;
+        var c = (d.customers || []).filter(function (x) { return String(x.hs_id) === String(r.hs_id); })[0];
+        if (c) kit.openPanel(c); else kit.failPending(r, "This company was not found in HubSpot.");
+      }).catch(function (err) { kit.failPending(r, (err && err.message) || "Could not load the company."); });
+    }
+    function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
+
+    // ── Render ──
+    function cellText(r, c) {
+      var v = value(r, c.key);
+      if (v == null || v === "") return "";
+      if (c.kind === "money") return rpMoney(v);
+      if (c.kind === "date") return cuDate(String(v).length === 10 ? v + "T12:00:00" : v);
+      return String(v);
+    }
+    function headHtml(cs) {
+      return '<table class="fcu-grid"><thead><tr>' + cs.map(function (c) {
+        var on = st.sort === c.key;
+        var icon = on ? lucideIcon(st.dir === "asc" ? "arrowUp" : "arrowDown") : lucideIcon("arrowUpDown").replace('class="fop-rail__icon"', 'class="fop-rail__icon fcu-sort-idle"');
+        return '<th class="' + (c.key === "name" ? "fcu-lead" : c.kind === "money" ? "fop-num" : "") + (on ? " fcu-sorted" : "") + '" aria-sort="' + (on ? (st.dir === "asc" ? "ascending" : "descending") : "none") + '" data-tip="' + esc(c.tip) + '">' +
+          '<button type="button" class="fcu-sort" data-sort="' + c.key + '" aria-description="' + esc(c.tip) + '">' + esc(c.label) + icon + "</button></th>";
+      }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr></thead></table>';
+    }
+    // The rows carry a flattened copy of the headers (.fpr-ghost), which sets
+    // the column widths, as on the stage tabs.
+    function tableHtml(list) {
+      var cs = cols();
+      return '<table class="fcu-grid"><thead class="fpr-ghost" aria-hidden="true"><tr>' + cs.map(function (c) {
+        return '<th class="' + (c.key === "name" ? "fcu-lead" : c.kind === "money" ? "fop-num" : "") + '"><div><span class="fcu-sort">' + esc(c.label) + lucideIcon("arrowUpDown") + "</span></div></th>";
+      }).join("") + '<th class="fcu-fill"></th></tr></thead><tbody>' + list.map(function (r, i) {
+        return '<tr data-row="' + i + '"' + (isPicked(r) ? ' class="fcu-picked"' : "") + '><td class="fcu-lead"><div class="fcu-namecell">' +
+          '<span class="fcu-slot fcu-slot--id">' + cuIdPill(r.e_customer_id) + "</span>" +
+          '<span class="fcu-slot fcu-slot--kind">' + cuKindPill(cuKind(r.name)) + "</span>" +
+          '<span class="fcu-slot fcu-slot--flag">' + cuFlagPills(r.billto_shipto_flag) + "</span>" +
+          '<button type="button" class="fcu-name" data-open="' + i + '" title="' + esc(r.name) + '"><span class="fcu-name__t">' + esc(cuShortName(r.name) || "--") + "</span></button></div></td>" +
+          cs.slice(1).map(function (c) {
+            var t = cellText(r, c);
+            return "<td" + (c.kind === "money" ? ' class="fop-num"' : c.key === "bill_to" ? ' title="' + esc(t) + '"' : "") + ">" + (t ? esc(t) : '<span class="fcu-empty">--</span>') + "</td>";
+          }).join("") + '<td class="fcu-fill" aria-hidden="true"></td></tr>';
+      }).join("") + "</tbody></table>";
+    }
+    function cardItem(r, i) {
+      var by = {};
+      cols().forEach(function (c) { by[c.key] = { label: c.label, text: cellText(r, c) }; });
+      return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name),
+        pills: cuIdPill(r.e_customer_id) + cuKindPill(cuKind(r.name)) + cuFlagPills(r.billto_shipto_flag),
+        fields: [by.added_on, by.owner_name, by.place, by.first_order_amount || by.prospecting_stage, by.sales].filter(Boolean) };
+    }
+    function paintSelect(key, blank, opts, cur) {
+      var sel = cellEl(key);
+      if (cur && !opts.some(function (o) { return o[0] === cur; })) opts = opts.concat([[cur, cur]]);
+      var html = (blank ? '<option value="">' + esc(blank) + "</option>" : "") + opts.map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
+      if (sel.getAttribute("data-html") !== html) { sel.innerHTML = html; sel.setAttribute("data-html", html); }
+      sel.value = cur || "";
+      sel.classList.toggle("fcu-owner--on", !!blank && !!cur);
+    }
+    function lastMonth() { return st.year === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) : 12; }
+    function periodLabel() { return st.month ? PX_MONTHS_LONG[Number(st.month) - 1] + " " + st.year : String(st.year); }
+    function barsHtml() {
+      var n = PX_MONTHS.map(function () { return 0; });
+      (st.rows || []).forEach(function (r) { if (matches(r, true)) n[Number(added(r).slice(5, 7)) - 1]++; });
+      var top = Math.max.apply(null, n.concat([1]));
+      return PX_MONTHS.map(function (m, i) {
+        var key = ("0" + (i + 1)).slice(-2), future = i >= lastMonth(), on = st.month === key;
+        return '<button type="button" class="fpx-bar1' + (st.month && !on ? " is-off" : "") + '" data-month="' + key + '" aria-pressed="' + on + '"' + (future || !st.rows ? " disabled" : "") +
+          ' title="' + esc(on ? "Show all of " + st.year : "Show " + PX_MONTHS_LONG[i] + " only") + '" aria-label="' + esc(PX_MONTHS_LONG[i] + " " + st.year + ": " + pxCount(n[i], rep())) + '">' +
+          '<span class="fpx-bar1__n">' + (st.rows && !future ? n[i].toLocaleString("en-US") : "") + "</span>" +
+          '<span class="fpx-bar1__t"><i style="height:' + (st.rows ? n[i] / top * 100 : 0) + '%"></i></span><span class="fpx-bar1__m">' + m + "</span></button>";
+      }).join("");
+    }
+    var moreObs = window.IntersectionObserver ? new IntersectionObserver(function (entries) {
+      if (!entries.some(function (en) { return en.isIntersecting; })) return;
+      st.limit += 100;
+      paintRows();
+    }, { rootMargin: "600px 0px" }) : null;
+    // The frozen headers take the rows' column widths and follow their
+    // sideways scroll; the scrollbar sits at the bottom of the window. Same
+    // parts and CSS as the stage tabs (sizeHead() in initProspecting()).
+    var cssSync = false;
+    function fit() {
+      var table = frame.querySelector(".fcu-grid");
+      headrow.hidden = !table;
+      frame.classList.toggle("is-whole", !table);
+      if (!table) { xbar.hidden = true; return; }
+      var grid = headrow.firstChild, to = headrow.querySelectorAll("th");
+      cssSync = getComputedStyle(grid).animationName === "fpr-head";
+      Array.prototype.map.call(frame.querySelectorAll(".fpr-ghost th"), function (th) { return th.getBoundingClientRect().width; })
+        .forEach(function (n, i) { to[i].style.width = to[i].style.minWidth = to[i].style.maxWidth = n + "px"; });
+      grid.style.width = table.getBoundingClientRect().width + "px";
+      var max = Math.max(0, frame.scrollWidth - frame.clientWidth);
+      xbar.hidden = !max;
+      xbar.firstChild.style.width = xbar.clientWidth + max + "px";
+      headrow.style.setProperty("--fpr-max", max + "px");
+      xbar.scrollLeft = frame.scrollLeft;
+      if (!cssSync) headrow.scrollLeft = frame.scrollLeft;
+    }
+    root.addEventListener("scroll", function (e) {
+      var t = e.target;
+      if (t !== frame && t !== headrow && t !== xbar) return;
+      if (cssSync && t === headrow) {
+        // Tabbing to a header off to the side: hand its scroll to the rows.
+        if (t.scrollLeft) { frame.scrollLeft += t.scrollLeft; t.scrollLeft = 0; }
+        return;
+      }
+      (cssSync ? [frame, xbar] : [frame, headrow, xbar]).forEach(function (el) { if (el !== t && el.scrollLeft !== t.scrollLeft) el.scrollLeft = t.scrollLeft; });
+    }, true);
+    window.addEventListener("resize", fit);
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(frame);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    // A new filter or sort while scrolled into the list: back to its top.
+    function listToTop() {
+      var y = frame.getBoundingClientRect().top + window.pageYOffset - headrow.offsetHeight;
+      if (window.pageYOffset > y) window.scrollTo(window.pageXOffset, y);
+    }
+    function paintRows() {
+      var page = moreObs ? shown.slice(0, st.limit) : shown, html = "";
+      if (page.length) html = cuIsPhone() ? cuCardsHtml(page.map(cardItem)) : tableHtml(page);
+      if (page.length < shown.length) html += '<div class="frp-more" data-cell="more"><div class="fop-spinner"></div></div>';
+      if (st.error) {
+        html += '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="retry">Retry</button></div>';
+      } else if (!st.rows) {
+        html += '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading ' + rep().many + "…</div></div>";
+      } else if (!shown.length) {
+        html += '<div class="fcu-empty-state"><strong>No ' + rep().many + " match in " + esc(periodLabel()) + "</strong></div>";
+      }
+      headrow.innerHTML = page.length && !cuIsPhone() ? headHtml(cols()) : "";
+      frame.innerHTML = html;
+      fit();
+      if (moreObs) {
+        moreObs.disconnect();
+        var more = cellEl("more");
+        if (more) moreObs.observe(more);
+      }
+    }
+    function render() {
+      var R = rep(), year = Number(today.slice(0, 4));
+      if (!cols().some(function (c) { return c.key === st.sort; })) { st.sort = "added_on"; st.dir = "desc"; }
+      st.limit = 100;
+      shown = st.rows ? sorted(st.rows.filter(function (r) { return matches(r); })) : [];
+      document.title = "Fairbank | " + R.title;
+      cellEl("title").textContent = R.title;
+      cellEl("desc").textContent = R.desc;
+      cellEl("count").textContent = st.rows ? pxCount(shown.length, R) + " in " + periodLabel() : "";
+      cellEl("back").href = withActAs(window.location.pathname, st.ownerId ? { owner_id: st.ownerId } : st.owner === "all" ? { owner: "all" } : {});
+      var warn = cellEl("warn");
+      warn.hidden = !st.warnings.length;
+      warn.textContent = st.warnings.join(" ");
+      root.querySelectorAll("[data-report]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-report") === st.report)); });
+      root.querySelectorAll("[data-owner]").forEach(function (b) { b.setAttribute("aria-pressed", String(!st.ownerId && b.getAttribute("data-owner") === st.owner)); });
+      cuPaintOwners(root, st.owners, st.ownerId);
+      var years = [];
+      for (var y = year; y >= PX_FIRST_YEAR; y--) years.push([String(y), String(y)]);
+      paintSelect("year", "", years, String(st.year));
+      paintSelect("month", "All months", PX_MONTHS_LONG.slice(0, lastMonth()).map(function (m, i) { return [("0" + (i + 1)).slice(-2), m]; }), st.month);
+      paintSelect("state", "All states", rowStates(st.rows).sort().map(function (s) { return [s, s]; }), st.state);
+      var stages = {};
+      (st.rows || []).forEach(function (r) { if (stageOf(r)) stages[stageOf(r)] = true; });
+      paintSelect("stage", "All stages", PR_STAGES.filter(function (x) { return stages[x.label]; }).map(function (x) { return [x.label, x.label]; }), st.stage);
+      cellEl("bars").innerHTML = barsHtml();
+      clearBtn.hidden = !qBox.value;
+      root.querySelector('[data-action="reset"]').hidden = !(st.q || st.month || st.state || st.stage);
+      exportBtn.disabled = !shown.length;
+      cellEl("exportlbl").textContent = pxCount(shown.length, R) + ", as filtered and sorted";
+      cuPaintSortMenu(root, cols().map(function (c) { return { sort: c.key, label: c.label, kind: c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
+      paintRows();
+    }
+
+    // ── Load ── Answers stay in memory, not in sessionStorage: a report can
+    // be about 2 MB, too much beside the other pages' saved answers.
+    var answers = {};
+    function load(quiet) {
+      var id = ++st.req;
+      var q = { report: st.report, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      var key = JSON.stringify(q);
+      function apply(d) {
+        st.rows = d.rows || [];
+        st.warnings = d.warnings || [];
+        if (d.owners && d.owners.length) st.owners = d.owners;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d.today || "")) today = d.today;
+      }
+      st.error = "";
+      if (answers[key]) { apply(answers[key]); render(); return; }
+      if (!quiet) { st.rows = null; st.warnings = []; }
+      render();
+      getJson(PROSPECTING_API, q, 60000).then(function (d) {
+        if (id !== st.req) return;
+        // A flow without ?report= answers with a stage's rows.
+        if (d.report !== st.report) throw new Error("This report is not available yet.");
+        answers[key] = d;
+        apply(d);
+      }).catch(function (err) {
+        if (id !== st.req) return;
+        if (st.rows) st.warnings = ["Could not refresh the list. " + ((err && err.message) || "")];
+        else st.error = (err && err.message) || "Could not load the report.";
+      }).then(function () { if (id === st.req) { render(); rowKeys.loaded(); } });
+    }
+
+    // ── Export: every row shown, in the order shown ──
+    function exportRows(type) {
+      var R = rep(), first = st.report === "first_purchase";
+      // HubSpot's create date is a time; its day as the table shows it.
+      function day(v) {
+        var d = v ? new Date(v) : null;
+        return d && !isNaN(d.getTime()) ? d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2) : "";
+      }
+      var defs = [
+        ["Eclipse ID", "text", 12, function (r) { return r.e_customer_id; }],
+        [R.name, "text", 36, function (r) { return cuShortName(r.name); }],
+        ["AG / LP", "text", 9, function (r) { return cuKind(r.name); }],
+        ["Bill / Ship", "text", 18, function (r) { return [cuIsBill(r) ? "Bill to" : "", cuIsShip(r) ? "Ship to" : ""].filter(Boolean).join(" / "); }],
+        ["Owner", "text", 22, function (r) { return r.owner_name; }],
+        ["City", "text", 20, function (r) { return r.city; }],
+        ["State", "text", 8, function (r) { return r.state; }],
+        [R.added, "date", 15, function (r) { return r.added_on; }],
+      ].concat(first ? [
+        ["First order", "text", 13, function (r) { return r.first_order_id; }],
+        ["First order amount", "money", 19, function (r) { return r.first_order_amount; }],
+      ] : [], [
+        [st.year + " sales", "money", 16, salesOf],
+        ["Stage", "text", 14, function (r) { return r.prospecting_stage; }],
+        ["Create date", "date", 15, function (r) { return day(r.hs_created_at); }],
+        ["Bill-to ID", "text", 12, function (r) { return r.bill_to_id; }],
+        ["Bill-to", "text", 36, function (r) { return cuShortName(r.bill_to_name); }],
+      ]);
+      var cs = defs.map(function (d) { return { label: d[0], type: d[1], width: d[2] }; });
+      var rows = shown.map(function (r) { return defs.map(function (d) { return d[3](r); }); });
+      var file = "fairbank-" + R.file + "-" + st.year + (st.month ? "-" + st.month : "");
+      if (type === "csv") FbExport.save(file + ".csv", FbExport.csv(cs, rows), FbExport.CSV);
+      else FbExport.save(file + ".xlsx", FbExport.xlsx(R.title, cs, rows), FbExport.XLSX);
+    }
+    function openExport(open) {
+      exportMenu.hidden = !open;
+      exportBtn.setAttribute("aria-expanded", String(open));
+    }
+
+    // ── Events ──
+    function setMonth(m) {
+      st.month = m;
+      setUrlParam("year", !m && st.year !== Number(today.slice(0, 4)) ? String(st.year) : null);
+      setUrlParam("month", m ? st.year + "-" + m : null);
+      render();
+    }
+    root.addEventListener("change", function (e) {
+      var k = e.target.getAttribute && e.target.getAttribute("data-cell"), v = e.target.value;
+      if (k === "owner") {
+        if (v === st.ownerId) return;
+        st.ownerId = v;
+        setUrlParam("owner_id", v || null);
+        load();
+      } else if (k === "year") { st.year = Number(v); setMonth(""); }
+      else if (k === "month") setMonth(v);
+      else if (k === "state" || k === "stage") { st[k] = v; setUrlParam(k, v || null); render(); }
+    });
+    function typed() {
+      var q = qBox.value.trim();
+      if (q === st.q) return;
+      st.q = q;
+      setUrlParam("q", q || null);
+      render();
+    }
+    var filterSoon = debounce(typed, 150);
+    qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; filterSoon(); });
+    var rowKeys = cuRowKeys(root, qBox);
+    qBox.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && qBox.value) { e.stopPropagation(); qBox.value = ""; typed(); }
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); typed(); rowKeys.enter(!st.rows); }
+    });
+    document.addEventListener("click", function (e) { if (!exportMenu.hidden && !e.target.closest(".fpx-export")) openExport(false); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !exportMenu.hidden) { e.preventDefault(); openExport(false); exportBtn.focus(); }
+    });
+    root.addEventListener("click", function (e) {
+      var t = e.target, b;
+      if (t.closest('[data-cell="panel"], [data-cell="orders"]')) return;
+      if ((b = t.closest("[data-report]"))) {
+        if (b.getAttribute("data-report") === st.report) return;
+        st.report = b.getAttribute("data-report");
+        setUrlParam("report", st.report);
+        load();
+      } else if ((b = t.closest("[data-owner]"))) {
+        var o = b.getAttribute("data-owner");
+        if (o === st.owner && !st.ownerId) return;
+        st.owner = o;
+        st.ownerId = "";
+        setUrlParam("owner", o === homeOwner ? null : o);
+        setUrlParam("owner_id", null);
+        load();
+      } else if ((b = t.closest("[data-month]"))) {
+        var m = b.getAttribute("data-month");
+        setMonth(st.month === m ? "" : m);
+        var again = root.querySelector('[data-month="' + m + '"]');
+        if (again) again.focus({ preventScroll: true });
+      } else if ((b = t.closest("[data-sort]"))) {
+        var s = b.getAttribute("data-sort"), col = cols().filter(function (c) { return c.key === s; })[0] || {};
+        if (st.sort === s) st.dir = st.dir === "asc" ? "desc" : "asc";
+        else { st.sort = s; st.dir = col.kind === "text" ? "asc" : "desc"; }
+        var x = frame.scrollLeft;
+        render();
+        frame.scrollLeft = x;
+        listToTop();
+        var hb = headrow.querySelector('[data-sort="' + s + '"]');
+        if (hb) hb.focus({ preventScroll: true });
+      } else if ((b = t.closest("[data-export]"))) {
+        openExport(false);
+        exportRows(b.getAttribute("data-export"));
+      } else if (t.closest('[data-action="export"]')) {
+        openExport(exportMenu.hidden);
+      } else if (t.closest('[data-action="retry"]')) {
+        load();
+      } else if (t.closest('[data-action="clear"]')) {
+        qBox.value = "";
+        typed();
+        clearBtn.hidden = true;
+        qBox.focus();
+      } else if (t.closest('[data-action="reset"]')) {
+        qBox.value = st.q = st.state = st.stage = "";
+        ["q", "state", "stage"].forEach(function (k) { setUrlParam(k, null); });
+        setMonth("");
+      } else if ((b = t.closest("[data-row]"))) {
+        var r = shown[Number(b.getAttribute("data-row"))];
+        if (!r || !r.hs_id) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey) window.open(withActAs(opBase() + "customers/", { hs_customer_id: r.hs_id }), "_blank", "noopener");
+        else openCustomer(r);
+      }
+    });
+
+    cuBindPhone(root, render);
+    load();
+    kit.restore(params);
+  }
+
   function initProspecting(root, user) {
+    // ?report=: the monthly report behind a metric box.
+    if (PX_REPORTS.hasOwnProperty(readParams().get("report") || "")) { initProspectingReport(root, user); return; }
     initHeader(root, user, "prospecting");
     var params = readParams();
     var actAs = params.get("e_user_id") || "";
@@ -16694,19 +17183,25 @@
     };
 
     root.innerHTML =
-      '<div class="fcu fcu--full">' +
-      '<header class="fcu-head">' +
-      // The count next to the title was taken out and then put back (both on
-      // request, 2026-12-09): the number of companies on the picked stage.
-      '<div class="fcu-title">' + lucideIcon("cowboyHat") + '<h1>Prospecting</h1><span class="fcu-count" data-cell="count"></span></div>' +
+      '<div class="fcu fcu--full fpr">' +
+      // Outside the title row, so it can stay on screen while the page
+      // scrolls: it sticks at the right end of the frozen stage tabs.
       // Add prospect, top right (2026-12-09, on request): Harvest's Add
       // customer form in the right panel, headed "New prospect" and starting
       // on Prospect. Still a link: Cmd / Ctrl / middle click opens the full
       // New customer page in a new tab.
-      '<div class="frp-head-end">' +
+      '<div class="fpr-create">' +
       '<a class="fop-btn fcu-create" data-action="create" href="' + esc(withActAs(opBase() + "new-customer/")) + '" title="Add prospect" aria-label="Add prospect">' + lucideIcon("plus") + '<span class="fcu-create__lbl">Add prospect</span></a></div>' +
+      '<header class="fcu-head">' +
+      // The count next to the title was taken out and then put back (both on
+      // request, 2026-12-09): the number of companies on the picked stage.
+      '<div class="fcu-title">' + lucideIcon("cowboyHat") + '<h1>Prospecting</h1><span class="fcu-count" data-cell="count"></span></div>' +
       "</header>" +
       '<div class="frp-totals fpr-totals" data-cell="totals"></div>' +
+      // The stage tabs, the filters and the column headers freeze at the top
+      // while the page scrolls, as on NPS Surveys (2026-12-23, on request).
+      // Phones: only the tabs and the + button.
+      '<div class="fpr-freeze">' +
       '<div class="fcu-toolbar frp-bar">' +
       '<div class="fcu-toggle frp-reports" role="group" aria-label="Prospecting stage">' +
       // data-tip: the stage's description on hover (on request).
@@ -16723,15 +17218,21 @@
       "</div>" +
       '<p class="frp-desc" data-cell="desc"></p>' +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
+      '<div class="fpr-headrow" data-cell="head" hidden></div></div>' +
       '<div class="fcu-frame" data-cell="frame"></div>' +
+      '<div class="fpr-xbar" data-cell="xbar" aria-hidden="true" hidden><div></div></div>' +
       "</div>";
 
     var qBox = root.querySelector("#fpr-q");
     var clearBtn = root.querySelector('[data-action="clear"]');
     var frame = root.querySelector('[data-cell="frame"]');
+    var headrow = root.querySelector('[data-cell="head"]');
+    var xbar = root.querySelector('[data-cell="xbar"]');
+    var freeze = root.querySelector(".fpr-freeze");
+    var tabBar = freeze.querySelector(".frp-bar");
     headerTips(root.querySelector(".frp-reports"), "button[data-tip]");
     watchTabs(root.querySelector(".frp-reports"));
-    headerTips(root.querySelector('[data-cell="totals"]'), ".fpr-box[data-tip]", { tap: true });
+    headerTips(root.querySelector('[data-cell="totals"]'), ".fpr-box[data-tip]");
     qBox.value = st.q;
     clearBtn.hidden = !st.q;
     var shown = [];
@@ -17016,13 +17517,78 @@
           '<button type="button" class="fcu-sort" data-sort="' + c.key + '" aria-description="' + esc(c.tip) + '">' + esc(c.label) + stateTag(c, st.state) + icon + "</button></th>";
       }).join("") + '<th class="fcu-fill" aria-hidden="true"></th></tr>';
     }
-    headerTips(frame, null, {
+    // The rows' own copy of the headers, flattened (.fpr-ghost): it sets the
+    // column widths, which sizeHead() copies to the frozen headers.
+    function ghostHtml(cols) {
+      return "<tr>" + cols.map(function (c) {
+        return '<th class="' + (c.key === "name" ? "fcu-lead" : c.kind === "contacts" ? "fop-num" : "") + '" data-ghost="' + c.key + '"><div><span class="fcu-sort">' + esc(c.label) + stateTag(c, st.state) + lucideIcon("arrowUpDown") + "</span></div></th>";
+      }).join("") + '<th class="fcu-fill"></th></tr>';
+    }
+    // The frozen headers follow the rows' sideways scroll in CSS where the
+    // browser can (scroll-timeline, .fpr-headrow in styles.css), else by
+    // copying scrollLeft; same as docs/nps/app.js.
+    var cssSync = false;
+    function sizeHead() {
+      paintStuck();
+      var table = frame.querySelector(".fcu-grid");
+      headrow.hidden = !table;
+      frame.classList.toggle("is-whole", !table);
+      if (!table) { xbar.hidden = true; return; }
+      var grid = headrow.firstChild;
+      cssSync = getComputedStyle(grid).animationName === "fpr-head";
+      var to = headrow.querySelectorAll("th");
+      var w = Array.prototype.map.call(frame.querySelectorAll(".fpr-ghost th"), function (th) { return th.getBoundingClientRect().width; });
+      w.forEach(function (n, i) { to[i].style.width = to[i].style.minWidth = to[i].style.maxWidth = n + "px"; });
+      grid.style.width = table.getBoundingClientRect().width + "px";
+      var max = Math.max(0, frame.scrollWidth - frame.clientWidth);
+      xbar.hidden = !max;
+      xbar.firstChild.style.width = xbar.clientWidth + max + "px";
+      headrow.style.setProperty("--fpr-max", max + "px");
+      xbar.scrollLeft = frame.scrollLeft;
+      if (!cssSync) headrow.scrollLeft = frame.scrollLeft;
+    }
+    // Scroll events do not bubble: capture.
+    root.addEventListener("scroll", function (e) {
+      var t = e.target;
+      if (t !== frame && t !== headrow && t !== xbar) return;
+      if (cssSync && t === headrow) {
+        // Tabbing to a header off to the side scrolls the header row itself:
+        // hand that to the rows, which carry the headers along.
+        if (t.scrollLeft) { frame.scrollLeft += t.scrollLeft; t.scrollLeft = 0; }
+        return;
+      }
+      (cssSync ? [frame, xbar] : [frame, headrow, xbar]).forEach(function (el) { if (el !== t && el.scrollLeft !== t.scrollLeft) el.scrollLeft = t.scrollLeft; });
+    }, true);
+    // Solid only while stuck (the dark page is a gradient). On phones the
+    // tabs alone are the frozen part (.fpr-freeze has no box there).
+    function frozen() { return cuIsPhone() ? tabBar : freeze; }
+    function paintStuck() {
+      var f = frozen();
+      [freeze, tabBar].forEach(function (el) { el.classList.toggle("is-stuck", el === f && el.getBoundingClientRect().top < 1); });
+      root.style.setProperty("--fpr-top", f.offsetHeight + "px");
+    }
+    window.addEventListener("scroll", paintStuck, { passive: true });
+    window.addEventListener("resize", sizeHead);
+    if (window.ResizeObserver) {
+      var sizer = new ResizeObserver(function () { sizeHead(); });
+      sizer.observe(frame);
+      sizer.observe(freeze);
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(sizeHead);
+    // A new tab, filter or sort while scrolled into the list: back to its
+    // first row, right under the frozen part.
+    function listToTop() {
+      var y = frame.getBoundingClientRect().top + window.pageYOffset - frozen().offsetHeight;
+      if (window.pageYOffset > y) window.scrollTo(window.pageXOffset, y);
+    }
+    headerTips(freeze, null, {
       extra: function (th) { return th.getAttribute("data-tip-filter") === "state" ? stateFilterHtml(rowStates(st.rows), st.state) : ""; },
       pick: function (v) {
         if (v === st.state) return;
         st.state = v;
         setUrlParam("state", v || null);
         render();
+        listToTop();
       },
     });
     function isPicked(r) { return !!(kit.selected && r.hs_id && String(kit.selected.hs_id) === String(r.hs_id)); }
@@ -17094,18 +17660,31 @@
       // address, an email and a phone. data-tip: the styled tooltip (headerTips()).
       var m = st.metrics || {};
       var boxes = [
-        { title: "Prospects qualified", year: m.qualified_this_year, last: m.qualified_last_month, now: m.qualified_this_month,
-          tip: "Prospects counted by the date they became qualified in HubSpot." },
-        { title: "Customers with first purchase", year: m.first_purchase_this_year, last: m.first_purchase_last_month, now: m.first_purchase_this_month,
-          tip: "Customers with at least one invoiced order, counted by first order date." },
+        { report: "qualified", title: "Prospects qualified", year: m.qualified_this_year, last: m.qualified_last_month, now: m.qualified_this_month,
+          tip: "Prospects counted by the date they became qualified in HubSpot. Ship-tos and prospects not in Eclipse yet. Click for the monthly report." },
+        { report: "first_purchase", title: "Customers with first purchase", year: m.first_purchase_this_year, last: m.first_purchase_last_month, now: m.first_purchase_this_month,
+          tip: "Ship-to customers with at least one invoiced order, counted by first order date. Click for the monthly report." },
       ];
-      function boxNum(v) { var n = rpNum(v); return esc(n == null ? "--" : n.toLocaleString("en-US")); }
-      root.querySelector('[data-cell="totals"]').innerHTML = rpNum(m.qualified_this_month) == null ? "" : boxes.map(function (b) {
-        return '<div class="fpr-box" tabindex="0" data-tip="' + esc(b.tip) + '" aria-description="' + esc(b.tip) + '">' +
-          '<div class="fpr-box__t">' + esc(b.title) + "</div>" +
-          '<div class="fpr-box__c"><span class="fpr-box__l">This year</span><span class="fpr-box__v">' + boxNum(b.year) + "</span></div>" +
-          '<div class="fpr-box__c"><span class="fpr-box__l">Last month</span><span class="fpr-box__v">' + boxNum(b.last) + "</span></div>" +
-          '<div class="fpr-box__c"><span class="fpr-box__l">This month</span><span class="fpr-box__v">' + boxNum(b.now) + "</span></div></div>";
+      var nowYm = pxToday().slice(0, 7);
+      var lastYm = nowYm.slice(5) === "01" ? Number(nowYm.slice(0, 4)) - 1 + "-12" : nowYm.slice(0, 5) + ("0" + (Number(nowYm.slice(5)) - 1)).slice(-2);
+      function reportHref(report, month) {
+        var q = { report: report };
+        if (month) q.month = month;
+        if (st.ownerId) q.owner_id = st.ownerId; else if (st.owner === "all") q.owner = "all";
+        return withActAs(window.location.pathname, q);
+      }
+      // The boxes are there from the first paint, "--" until the numbers are
+      // in (2026-12-23, on request), so the table does not move down.
+      function boxNum(v) { var n = rpNum(v); return n == null ? '<span class="fcu-empty">--</span>' : esc(n.toLocaleString("en-US")); }
+      root.querySelector('[data-cell="totals"]').innerHTML = boxes.map(function (b) {
+        // Links (2026-12-23, on request) to the monthly report: the title and
+        // This year open the year, the other two their month.
+        function cell(label, n, month) {
+          return '<a class="fpr-box__c" href="' + esc(reportHref(b.report, month)) + '"><span class="fpr-box__l">' + label + '</span><span class="fpr-box__v">' + boxNum(n) + "</span></a>";
+        }
+        return '<div class="fpr-box" data-tip="' + esc(b.tip) + '">' +
+          '<a class="fpr-box__t" href="' + esc(reportHref(b.report)) + '">' + esc(b.title) + lucideIcon("arrowRight") + "</a>" +
+          cell("This year", b.year) + cell("Last month", b.last, lastYm) + cell("This month", b.now, nowYm) + "</div>";
       }).join("");
       var warn = root.querySelector('[data-cell="warn"]');
       warn.hidden = !st.warnings.length;
@@ -17118,7 +17697,7 @@
       var html = "";
       if (page.length) {
         html = cuIsPhone() ? cuCardsHtml(page.map(cardItem))
-          : '<table class="fcu-grid"><thead>' + headHtml(cols) + "</thead><tbody>" + page.map(function (r, i) { return rowHtml(cols, r, i); }).join("") + "</tbody></table>";
+          : '<table class="fcu-grid"><thead class="fpr-ghost" aria-hidden="true">' + ghostHtml(cols) + "</thead><tbody>" + page.map(function (r, i) { return rowHtml(cols, r, i); }).join("") + "</tbody></table>";
       }
       if (page.length < shown.length) html += '<div class="frp-more" data-cell="more"><div class="fop-spinner"></div></div>';
       // Spinner only with no answer yet (st.total null): a saved answer for an
@@ -17133,7 +17712,12 @@
           (st.q ? "No prospects match “" + esc(st.q) + "”" + (st.state ? " in " + esc(st.state) : "") : st.state ? "No " + esc(meta.label) + " prospects in " + esc(st.state) : st.ownerId ? "No " + esc(meta.label) + " prospects for this owner" : st.owner === "mine" ? "None of your companies are in " + esc(meta.label) : "No companies are in " + esc(meta.label)) +
           "</strong>" + (st.q || st.ownerId || st.state ? '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset">Clear filters</button>' : "") + "</div>";
       }
+      headrow.innerHTML = page.length && !cuIsPhone() ? '<table class="fcu-grid"><thead>' + headHtml(cols) + "</thead></table>" : "";
+      // While a tab loads, a list as tall as the window: the page would get
+      // too short to stay scrolled and the frozen tabs would jump down.
+      frame.classList.toggle("is-loading", st.loading && !page.length);
       frame.innerHTML = html;
+      sizeHead();
       if (moreObs) {
         moreObs.disconnect();
         var more = frame.querySelector('[data-cell="more"]');
@@ -17191,7 +17775,7 @@
       var hit = force ? null : viewCacheGet(key, VIEW_FRESH_MS);
       var cached = hit && hit.d;
       st.error = "";
-      if (!quiet) frame.scrollTop = 0;
+      if (!quiet) listToTop();
       if (hit && hit.fresh) {
         apply(cached);
         lastAnswer[key] = cached;
@@ -17226,6 +17810,7 @@
       st.q = q;
       setUrlParam("q", q || null);
       render();
+      listToTop();
     }
     var filterSoon = debounce(typed, 150);
     qBox.addEventListener("input", function () { clearBtn.hidden = !qBox.value; filterSoon(); });
@@ -17275,9 +17860,13 @@
         // columns sideways under the same scroll position. Keep the clicked
         // header where it was on screen, and fully in view (2026-12-09, on
         // request: sorting Qualified date scrolled it out of sight).
-        var wasLeft = frame.contains(b) ? b.getBoundingClientRect().left : null;
+        // Measured on the rows' copy of the headers (ghostHtml()).
+        var ghostOf = function () { return headrow.contains(b) || wasLeft != null ? frame.querySelector('[data-ghost="' + s + '"] .fcu-sort') : null; };
+        var wasLeft = null, g0 = ghostOf();
+        if (g0) wasLeft = g0.getBoundingClientRect().left;
         render();
-        var nb = wasLeft == null ? null : frame.querySelector('.fcu-sort[data-sort="' + s + '"]');
+        listToTop();
+        var nb = ghostOf();
         if (nb) {
           frame.scrollLeft += nb.getBoundingClientRect().left - wasLeft;
           var th = nb.closest("th") || nb;
