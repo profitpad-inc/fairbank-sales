@@ -3385,7 +3385,7 @@ a.fpr-box__t:hover, a.fpr-box__c:hover .fpr-box__v, a.fpr-box__t:hover svg { col
 .fpx-export { position: relative; margin-left: auto; }
 .fpx-chart { padding: 12px 16px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-bg); }
 .fpx-chart__h { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
-.fpx-chart__h h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.fpx-chart__h h2 { margin: 0; white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--text); }
 .fpx .fpx-chart__h select.fop-input.fcu-owner { flex: none; width: auto; }
 .fpx-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-top: 4px; }
 .fpx-bar1 {
@@ -3396,7 +3396,10 @@ a.fpr-box__t:hover, a.fpr-box__c:hover .fpr-box__v, a.fpr-box__t:hover svg { col
 .fpx-bar1:not(:disabled):hover { background: var(--row-hover); }
 .fpx-bar1__n { height: 18px; font-size: 13px; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
 .fpx-bar1__t { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 96px; border-bottom: 1px solid var(--border); }
-.fpx-bar1__t i { width: 24px; max-width: 60%; border-radius: 4px 4px 0 0; background: var(--gold); }
+.fpx-bar1__t i { width: 24px; max-width: 60%; border-radius: 4px 4px 0 0; background: var(--fpx-c); }
+/* The Executive Dash's yellow and blue (.fex-gold, .fex-blue), on every tab. */
+.fpx .is-qualified { --fpx-c: #FFC803; }
+.fpx .is-first_purchase { --fpx-c: #1F6FB2; }
 .fpx-bar1__m { font-size: 12px; color: var(--muted); }
 .fpx-bar1.is-off .fpx-bar1__t i { opacity: .35; }
 .fpx-bar1[aria-pressed="true"] .fpx-bar1__m { color: var(--text); font-weight: 600; }
@@ -3407,12 +3410,54 @@ html:not([data-theme="light"]) .fpx .fpr-headrow { background: var(--panel-hi); 
 .fpx .fcu-namecell .fcu-name { max-width: 190px; }
 .fpx .fcu-grid .fcu-lead { max-width: 380px; }
 .fpx .fcu-grid td, .fpx .fcu-grid th { max-width: 220px; }
-.fpx [data-action="reset"][hidden] { display: none; }
+.fpx [data-action="reset"][hidden], .fpx .fpx-filters[hidden], .fpx [data-cell="teams"][hidden], .fpx .fcu-who[hidden], .fpx [data-action="noteam"][hidden], .fpx-pvh[hidden] { display: none; }
+/* The Executive Dash's tabs (2026-12-23): links that look like the toggles. */
+.fex-tabs a {
+  display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; border-radius: 6px;
+  color: var(--muted); font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap;
+}
+.fex-tabs a:hover { color: var(--text); }
+.fex-tabs a[aria-current] { background: var(--card-bg); color: var(--white); box-shadow: 0 1px 2px var(--shadow); }
+@media (max-width: 767px) { .fex-tabs a { flex: 1; } }
+/* The Prospecting Summary tab (2026-12-23): one chart, then owners by month. */
+.fpx-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-right: auto; font-size: 13px; color: var(--text); }
+.fpx-legend[hidden] { display: none; }
+.fpx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fpx-legend i { width: 12px; height: 12px; border-radius: 3px; background: var(--fpx-c); }
+.fpx-mo { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding-bottom: 4px; }
+.fpx-mo__b { display: flex; justify-content: center; width: 100%; }
+.fpx-mo .fpx-bar1 { flex: 0 1 36px; padding-bottom: 0; }
+.fpx-mo .fpx-bar1__t { height: 130px; }
+.fpx-mo .fpx-bar1__t i { width: 30px; max-width: 86%; }
+@media (max-width: 1099px) { .fpx-bars--two { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 8px; } }
+.fpx [data-action="noteam"] { gap: 6px; }
+.fpx [data-action="noteam"] svg { width: 13px; height: 13px; }
+.fpx-pvh { margin-top: 18px; }
+.fpx-pvh h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.fpx-pvh p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.fpx-pvh strong { font-weight: 600; color: var(--text); }
+.fpx .fcu-grid .fpx-pv { min-width: 88px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fpx-sum .fcu-grid .fcu-lead { min-width: 170px; }
+.fpx-sum .fcu-grid tbody tr { cursor: default; }
+.fpx-sum .fpx-total td { border-top: 1px solid var(--border); font-weight: 600; }
+.fpx-pair.is-zero { color: var(--muted); }
+.fpx-own { margin: 0; padding: 0; list-style: none; }
+.fpx-own li { padding: 10px 12px; border-top: 1px solid var(--border); }
+.fpx-own li:first-child { border-top: 0; }
+.fpx-own h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+.fpx-own dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 4px; margin: 0; }
+@media (max-width: 400px) { .fpx-own dl { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.fpx-own dt { font-size: 11px; color: var(--muted); }
+.fpx-own dd { margin: 0; font-size: 13px; white-space: nowrap; color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 767px) {
   .fpx-chart { padding: 10px 8px 6px; }
   .fpx-bar1__n { font-size: 10px; letter-spacing: -.02em; }
   .fpx-bar1__m { font-size: 10.5px; }
   .fpx-bar1__t { height: 72px; }
+  .fpx-mo .fpx-bar1__t { height: 90px; }
+  .fpx-chart__h:has(.fpx-legend:not([hidden])) { flex-wrap: wrap; }
+  .fpx-legend { order: 1; flex-basis: 100%; font-size: 12px; }
+  .fpx-pvh { margin-bottom: 10px; }
   .fpx .fpx-bar .fcu-toggle button { padding: 0 6px; }
   .fpx .fpx-filters { margin-top: 12px; }
   .fpx > .fcu-head { flex-wrap: nowrap; align-items: flex-start; }
@@ -3427,7 +3472,7 @@ html:not([data-theme="light"]) .fpx .fpr-headrow { background: var(--panel-hi); 
    the order page's (--fop-bar-h fallback) was an empty strip above the
    bottom bar, which body padding already clears. 16px instead. */
 @media (max-width: 767px) {
-  .fop-app:is([data-page="prospecting"], [data-page="reports"]) { padding-bottom: 16px; }
+  .fop-app:is([data-page="prospecting"], [data-page="reports"]), .fop-app:has(> .fcu > .fpx), .fop-app:has(> .fpx) { padding-bottom: 16px; }
 }
 .frp-neg { color: var(--err-text) !important; }
 .frp-pos { color: var(--ok-text) !important; }

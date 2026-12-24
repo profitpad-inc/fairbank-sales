@@ -11,7 +11,7 @@
 --   "largest product" = highest unit price line, skipping $0 lines, the 33 Project Harvest
 --     excluded products (freight, lump sums, misc), non-revenue GL codes and NOI-* misc
 --     items; if the last order has no such line, its highest priced line is used;
---   Qualified, no orders:  "- Prospect qualified on Jan 1, 2026" / "- No orders yet";
+--   Profiled (Qualified until 2026-12-23), no orders: "- Prospect profiled on Jan 1, 2026" / "- No orders yet";
 --   other stages, no orders: "- <Stage>, created Jan 1, 2026" / "- Missing: address, email,
 --     phone" (company's own fields, same as the page's hasAllContactInfo) or "- No orders yet";
 --   product names drop Eclipse's "}WORD{" markers and the space before them, e.g. }IE{,
@@ -85,12 +85,12 @@ summ AS (
       WHEN co.stage IS NULL THEN ''
       ELSE
         CASE
-          WHEN co.stage = 'Qualified' THEN '- Prospect qualified' || coalesce(' on ' || sales_summary_date(co.qualified), '')
+          WHEN co.stage IN ('Profiled', 'Qualified') THEN '- Prospect profiled' || coalesce(' on ' || sales_summary_date(co.qualified), '')
           ELSE '- ' || co.stage || coalesce(', created ' || sales_summary_date(co.created), '')
         END
         || E'\n' ||
         CASE
-          WHEN co.stage IN ('Qualified', 'Customer') THEN '- No orders yet'
+          WHEN co.stage IN ('Profiled', 'Qualified', 'Customer') THEN '- No orders yet'
           WHEN NOT (co.has_address AND co.has_email AND co.has_phone) THEN '- Missing: ' || concat_ws(', ',
             CASE WHEN NOT co.has_address THEN 'address' END,
             CASE WHEN NOT co.has_email THEN 'email' END,

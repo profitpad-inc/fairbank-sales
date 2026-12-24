@@ -17,6 +17,7 @@ VALIDATE = r"""// Prospecting (docs/prospecting/), read-only, from the fairbank 
 //   &owner_id=N|none    one HubSpot owner, or companies with no owner; replaces mine
 //   &e_user_id=X        the rep (the page's FB_USER, so acting as a rep works)
 //   &report=qualified|first_purchase   the monthly report behind a metric box (2026-12-23); stage is then ignored
+//   &report=summary       both reports' counts by owner and month since 2025-01 (2026-12-23), no year
 //   &year=2025 or later   with report: that year only; without it, everything since 2026-01-01
 const p = $input.first().json.query || {};
 const bad = (msg) => ({ "ok": false, "statusCode": 400, "body": { "error": msg } });
@@ -25,7 +26,7 @@ const stage0 = String(p.stage || 'new').toLowerCase();
 const stage = stage0 === 'prospect' ? 'qualified' : stage0;
 if (!STAGES.includes(stage)) return bad('Bad stage');
 const report = String(p.report || '').toLowerCase();
-if (report && !['qualified', 'first_purchase'].includes(report)) return bad('Bad report');
+if (report && !['qualified', 'first_purchase', 'summary'].includes(report)) return bad('Bad report');
 const year = String(p.year || '');
 if (year && (!/^20\d\d$/.test(year) || Number(year) < 2025)) return bad('Bad year');
 const ownerId = String(p.owner_id || '').trim().toLowerCase();
@@ -57,8 +58,9 @@ else if (v.mine) ownerSql = " AND c.owner_id = '" + (myOwnerId || '0') + "'";
 // Stage values (HubSpot, confirmed 2026-12-09: New, Attempting, Connected, Nurture,
 // Qualified (was Prospect until 2026-12-09), Customer, Disqualified) are matched on letters
 // only, lower case, by prefix ("disqualified" does not start with "qualif").
+// Qualified became Profiled in HubSpot on 2026-12-23; the key stays qualified.
 const KEYS = [['new', 'new'], ['attempting', 'attempt'], ['connected', 'connect'], ['nurture', 'nurtur'],
-  ['qualified', 'qualif'], ['customer', 'customer'], ['disqualified', 'disqualif']];
+  ['qualified', 'profil'], ['qualified', 'qualif'], ['customer', 'customer'], ['disqualified', 'disqualif']];
 const stageKey = 'CASE ' + KEYS.map(([k, pre]) => "WHEN z.k LIKE '" + pre + "%' THEN '" + k + "'").join(' ') + ' END';
 const ET = "(now() AT TIME ZONE 'America/New_York')";
 const TM = "date_trunc('month', " + ET + ")";
@@ -85,11 +87,12 @@ const COUNTED = "NOT (coalesce(a.billto_shipto_flag, '') LIKE '%bill_to%' AND co
 // Invoiced before 2025: ph_orders starts at 2025-01-01, e_sorders_v2 holds
 // orders back to 2020 (2026-12-23, on request: "Yes, use 2020"). Same rules as
 // v_ph_lines (ph-views.sql): Invoice, not deleted, not only excluded products.
-const OLDER = "EXISTS (SELECT 1 FROM e_sorders_v2 o WHERE o.ship_to_id = a.e_customer_id::text AND o.status = 'Invoice' AND o.order_date < DATE '2025-01-01' " +
+const OLD_ORDER = "o.status = 'Invoice' AND o.order_date < DATE '2025-01-01' " +
   "AND NOT EXISTS (SELECT 1 FROM e_sorders_deleted d WHERE d.e_sorder_id = o.e_sorder_id) " +
   "AND EXISTS (SELECT 1 FROM e_sorder_lines l WHERE l.e_sorder_id = o.e_sorder_id AND (l.product_id IS NULL OR l.product_id NOT IN (" +
   "10508, 71443, 86798, 144109, 88318, 99744, 15500, 17752, 15675, 17736, 28643, 21899, 102140, 68436, 144728, 57000, 13406, 63062, 15680, 73096, " +
-  "60512, 29472, 143798, 15676, 21732, 17657, 49809, 144537, 25397, 144536, 144535, 144534, 144533))))";
+  "60512, 29472, 143798, 15676, 21732, 17657, 49809, 144537, 25397, 144536, 144535, 144534, 144533)))";
+const OLDER = "EXISTS (SELECT 1 FROM e_sorders_v2 o WHERE o.ship_to_id = a.e_customer_id::text AND " + OLD_ORDER + ")";
 // First invoiced order shipped to the company, when it is on or after since
 // (SQL date), else NULL. Only those few are checked for older orders.
 const firstSince = (since) => "(CASE WHEN coalesce(a.e_customer_id::text, '') = '' THEN NULL ELSE " +
@@ -106,6 +109,26 @@ const accSql = "WITH acc AS (SELECT c.hs_id, c.e_customer_id, c.name, c.city, co
   'c.prospecting_stage, ' + QON + ' AS qualified_on, ' + stageKey + ' AS stage_key ' +
   "FROM hs_customers c CROSS JOIN LATERAL (SELECT lower(regexp_replace(coalesce(c.prospecting_stage, ''), '[^a-zA-Z]', '', 'g')) AS k) z " +
   'WHERE NOT c.archived AND c.prospecting_stage IS NOT NULL' + ownerSql + ")";
+// The Summary tab (2026-12-23, on request: "Yes, speed it up"): how many
+// companies each report has per owner and month since 2025-01-01. The same
+// rules as the reports, but first orders are worked out for all companies at
+// once instead of one by one.
+if (v.report === 'summary') {
+  const month = (col, q, f) => "SELECT owner_id, to_char(" + col + ", 'YYYY-MM') AS month, " + q + " AS q, " + f + " AS f FROM m " +
+    "WHERE " + col + " >= DATE '2025-01-01' AND " + col + " < (" + TY + " + interval '1 year')::date";
+  return {
+    "sql": accSql + ",\n" +
+      "fo AS MATERIALIZED (SELECT ship_to_id, min(order_date) AS f FROM ph_orders WHERE coalesce(ship_to_id, '') <> '' GROUP BY 1),\n" +
+      // LIMIT 1: stops at each customer's first older order (1 s); as a plain
+      // join it read every order line (5 s).
+      "old AS MATERIALIZED (SELECT fo.ship_to_id FROM fo WHERE (SELECT 1 FROM e_sorders_v2 o WHERE o.ship_to_id = fo.ship_to_id AND " + OLD_ORDER + " LIMIT 1) IS NOT NULL),\n" +
+      "m AS MATERIALIZED (SELECT coalesce(a.owner_id::text, '') AS owner_id, " + QUALIFIED + " AS qo, CASE WHEN old.ship_to_id IS NULL THEN fo.f END AS fp " +
+      "FROM acc a LEFT JOIN fo ON fo.ship_to_id = a.e_customer_id::text LEFT JOIN old ON old.ship_to_id = fo.ship_to_id WHERE " + COUNTED + "),\n" +
+      "c AS (SELECT owner_id, month, sum(q) AS qualified, sum(f) AS first_purchase FROM (" + month('qo', 1, 0) + " UNION ALL " + month('fp', 0, 1) + ") u GROUP BY 1, 2)\n" +
+      "SELECT (SELECT coalesce(json_agg(c ORDER BY c.owner_id, c.month), '[]'::json) FROM c) AS rows, " + ET + "::date::text AS today;",
+    "myOwnerId": myOwnerId
+  };
+}
 // The monthly reports (2026-12-23): every counted company added in the year
 // (without one, since 2026-01-01), by the same date as its metric box. Sales and the
 // first order's amount are by ship-to; ph_orders / ph_revenue hold this year
@@ -224,6 +247,16 @@ const asJson = (x) => { if (typeof x !== 'string') return x; try { return JSON.p
 const arr = (x) => { x = asJson(x); return Array.isArray(x) ? x : []; };
 // The monthly reports (2026-12-23): { success, report, rows, total, today, row_limit, owners, my_owner_id, warnings }.
 // today: US/Eastern, so the page's "this year" is the metric boxes'.
+if (v.report === 'summary') {
+  const list = arr(r.rows).map((x) => ({
+    owner_id: x.owner_id || '', owner_name: x.owner_id ? (ownerName[String(x.owner_id)] || '') : '',
+    month: x.month, qualified: Number(x.qualified) || 0, first_purchase: Number(x.first_purchase) || 0,
+  }));
+  return {
+    "statusCode": 200,
+    "body": { success: true, report: v.report, rows: list, today: r.today, owners, my_owner_id: b.myOwnerId, warnings }
+  };
+}
 if (v.report) {
   const num = (x) => (x == null || x === '' || !isFinite(Number(x)) ? null : Number(x));
   const day = (x) => (x ? String(x).slice(0, 10) : null);

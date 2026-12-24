@@ -2,6 +2,12 @@
 
 Dated change notes, newest first. Moved here from the top of HANDOFF.md on 2026-12-07; add new entries at the top. Area details live in `handoff/`.
 
+**2026-12-23, Prospecting reports: Export removed** (Chris: "remove the export button from here"). Prospects profiled and Customers with first purchase no longer export; the Executive Dash's Prospecting summary still does.
+
+**2026-12-23, HubSpot stage Qualified is now Profiled** (Chris: "i've also updated the dropdown option "qualified" to be "profiled" in HubSpot"). The stored value changed, so the site now saves and reads `Profiled` (old `Qualified` still understood), and the page address says `profiled` (old links still work). Four flows updated and published: prospecting, customer update, new prospect, sales summary: daily. See `handoff/dashboards.md` (Prospecting).
+
+**2026-12-23, Executive Dash: Prospecting Summary tab** (Chris: "add a new tab called summary, which shows both charts ... and then below, a pseudo pivot table"). Both reports side by side in one chart, in the Executive Dash's yellow (profiled) and blue (first purchase), used on the other two tabs as well; owners by month as "profiled / first purchase" back to January 2025, and an export with a column per report and month. Filters: All / AG Plains / AG West / LP, as on the Bid yield rate. The counts come from the Prospecting flow (`?report=summary`, published). First built as a Prospecting tab, moved here the same day (Chris: "Yes, move it"); checked in the browser pane with saved answers, not on the live page. See `handoff/dashboards.md` (Prospecting).
+
 **2026-12-23, HubSpot: all 9,773 companies with an invoice moved to Customer** (Chris: "anyone with an invoice should definitely be a customer in HubSpot. so go ahead and update those"). No failures; undo list in `exports/stage-to-customer-2026-12-23.csv`. First the 2,490 on Qualified, then the 7,283 on New, Connected or Attempting (Chris: "Yes, move them"). See `handoff/dashboards.md` (Prospecting).
 
 **2026-12-23, "Qualified" is called "Profiled" on the site** (Chris: qualified should mean ready to buy, "we're just checking whether they have a phone, email, and address"; "let's use the word profiled"). Display only: stage tab, panel, new prospect form, metric box, monthly report, export and the sales summary shown in the panel. HubSpot's stage value, its date property, the n8n flows and the URLs (`stage=qualified`, `report=qualified`) keep "qualified". Checked in the browser pane. Local, not pushed. See `handoff/dashboards.md` (Prospecting).

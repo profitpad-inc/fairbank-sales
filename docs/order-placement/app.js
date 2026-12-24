@@ -8837,7 +8837,7 @@
     var bt = { items: [], active: 0, open: false, msg: "" };   // bill-to search list
 
     function prospect() { return f.kind === "prospect"; }
-    var NP_STAGES = ["New", "Qualified", "Customer"];
+    var NP_STAGES = ["New", "Profiled", "Customer"];
     function shipOnly() { return !prospect() && f.flags.indexOf("ship_to") >= 0 && f.flags.indexOf("bill_to") < 0; }
     function trim(v) { return String(v == null ? "" : v).trim(); }
     // A prospect's address is optional; the check (Eclipse / Google and the
@@ -9143,7 +9143,7 @@
         ["Type", "Prospect (HubSpot only)"],
         ["Industry", indLabel ? indLabel.label : f.industry],
         ["Outside sales", f.outsideSales],
-        ["Prospecting stage", prStageLabel(f.stage)],
+        ["Prospecting stage", f.stage],
         f.propane ? ["Propane", f.propane === "yes" ? "Propane" : "Not Propane"] : null,
         addr.length ? ["Address", addr.join(", ")] : null,
         f.domain ? ["Domain", f.domain] : null,
@@ -9246,7 +9246,7 @@
       return field("fop-nc__f3", "Industry" + req(), selectHtml("industry", opts.industries, er, "Select…") + errHtml(er, "industry")) +
         outsideSalesHtml(er, dis) +
         field("fop-nc__f6", "Prospecting stage" + req(), '<div class="fop-row">' +
-          NP_STAGES.map(function (v) { return toggle("stage", v, prStageLabel(v), f.stage === v); }).join("") + "</div>" + errHtml(er, "stage")) +
+          NP_STAGES.map(function (v) { return toggle("stage", v, v, f.stage === v); }).join("") + "</div>" + errHtml(er, "stage")) +
         field("fop-nc__f6", "Propane customer", '<div class="fop-row">' +
           toggle("propane", "yes", "Propane", f.propane === "yes") + toggle("propane", "no", "Not Propane", f.propane === "no") + "</div>") +
         descriptionHtml(dis);
@@ -11053,7 +11053,7 @@
       // greyed out).
       disqualified_reason: { label: "Disqualified reason" },
     };
-    function stageOpts() { return PR_STAGES.map(function (x) { return { value: prStageValue(x), label: x.label }; }); }
+    function stageOpts() { return PR_STAGES.map(function (x) { return { value: x.label, label: x.label }; }); }
     // Stage rules (2026-12-09, on request): New, Attempting, Connected,
     // Nurture and Disqualified move freely among each other, with Qualified
     // and Customer greyed out in the list. Qualified (or the old name,
@@ -11070,7 +11070,9 @@
     // Disqualified can move to Qualified on the same terms (2026-12-09, on
     // request: "disqualified can go back to qualified if email, phone and
     // address are all populated"); its other moves are unchanged.
-    function stageKeyOf(v) { return String(v || "").toLowerCase().replace(/[^a-z]/g, ""); }
+    // Profiled is HubSpot's name for Qualified since 2026-12-23; the rules
+    // below read both as "qualified".
+    function stageKeyOf(v) { return String(v || "").toLowerCase().replace(/[^a-z]/g, "").replace(/^profil.*/, "qualified"); }
     function stageLocked(v) { return /^customer/.test(stageKeyOf(v)); }
     function hasAllContactInfo(r) {
       return !!String(r.address || "").trim() && cuParseEmails(r.email).length > 0 && cuParsePhones(r.all_phones).length > 0;
@@ -16622,15 +16624,19 @@
     { key: "attempting", label: "Attempting", short: "Attempt", desc: "At least 1 email sent or 1 call made. Set by hand, or automatically by an email." },
     { key: "connected", label: "Connected", short: "Connect", desc: "At least 1 email reply or 1 successful call. Set by hand, or automatically by an email." },
     { key: "nurture", label: "Nurture", short: "Nurture", desc: "Set by hand, for automated outreach. Not in use yet." },
-    // "Prospect" became "Qualified" in HubSpot (2026-12-09, on request). The
-    // site calls it Profiled (2026-12-23, on request: it only checks for a
-    // phone, an email and an address); HubSpot's value stays Qualified.
-    { key: "qualified", value: "Qualified", label: "Profiled", short: "Profiled", desc: "Has a phone, email and address, but no purchases." },
+    // "Prospect" became "Qualified" in HubSpot (2026-12-09, on request), then
+    // "Profiled" (2026-12-23: it only checks for a phone, an email and an
+    // address). The key, in the URL and the flow, stays qualified.
+    { key: "qualified", label: "Profiled", short: "Profiled", desc: "Has a phone, email and address, but no purchases." },
     { key: "customer", label: "Customer", short: "Customer", desc: "At least 1 purchase." },
     { key: "disqualified", label: "Disqualified", short: "DQ", desc: "Set by hand: not interested." },
   ];
-  // A stage's HubSpot value (saved, compared), and the name the site shows.
-  function prStageValue(x) { return x.value || x.label; }
+  // The address says profiled (2026-12-23, on request); the page and the flow
+  // keep the key qualified. Old links (qualified, prospect) still work.
+  function prToUrl(key) { return key === "qualified" ? "profiled" : key; }
+  function prFromUrl(v) { return v === "profiled" || v === "prospect" ? "qualified" : v; }
+  // A company's stage by its name now: rows and links from before 2026-12-23
+  // can still say Qualified.
   function prStageLabel(v) { return /^\s*qualif/i.test(v || "") ? "Profiled" : v || ""; }
   // Columns (on request: Prospect, City, emails, phones, Create Date), plus
   // Owner on All owners only, as on Harvest. Header tooltips as on Harvest.
@@ -16683,20 +16689,27 @@
   // The exec view behind the two metric boxes (on request: "if they click on
   // either of the two reports, to a more exec view which allows them to see
   // which customers were added each month ... export the customers based on
-  // whatever sorting/filters"). Same page, prospecting/?report=qualified or
+  // whatever sorting/filters"). Same page, prospecting/?report=profiled or
   // first_purchase; rows from e-order-placement/prospecting?report=. Every
   // company added in the picked year loads at once, so the month bars, the
   // filters, the sorting and the export all work on the page. Only ship-tos
   // are counted (on request); prospects not in Eclipse yet count too.
   // Open to everyone; execs start on All owners, others on their own.
+  // summary (2026-12-23, on request): both reports' charts, then owners by
+  // month as "profiled / first purchase"; its export has a column for each.
+  // It is a tab of the Executive Dash (executive/?tab=prospecting, on request
+  // the same day), so execs only; its bars open the reports on Prospecting.
   var PX_REPORTS = {
-    qualified: { title: "Prospects profiled", one: "prospect", many: "prospects", name: "Prospect", added: "Profiled date", file: "prospects-profiled",
+    summary: { title: "Prospecting summary", one: "owner", many: "owners", file: "prospecting-summary",
+      desc: "Prospects profiled and customers with first purchase, by month. Click a month's bar to see the companies." },
+    qualified: { col: "Prospect Profiled", title: "Prospects profiled", one: "prospect", many: "prospects", name: "Prospect", added: "Profiled date", file: "prospects-profiled",
       desc: "A profiled prospect has a **phone**, an **email** and an **address**. Counted by their profiled date, and still listed after they buy. Ship-tos and prospects not in Eclipse yet; disqualified companies are left out.",
       tip: "The \"Date prospect became qualified\" in HubSpot." },
-    first_purchase: { title: "Customers with first purchase", one: "customer", many: "customers", name: "Customer", added: "First purchase", file: "first-purchases",
+    first_purchase: { col: "Customer First Purchased", title: "Customers with first purchase", one: "customer", many: "customers", name: "Customer", added: "First purchase", file: "first-purchases",
       desc: "Ship-tos by the order date of their first invoiced order. Orders are checked back to January 2020.",
       tip: "Order date of the first invoiced order shipped to this customer, since January 2020." },
   };
+  var PX_BOTH = ["qualified", "first_purchase"]; // on Summary, in this order
   var PX_FIRST_YEAR = 2025;
   var PX_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var PX_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -16707,8 +16720,9 @@
   }
   function pxCount(n, rep) { return n.toLocaleString("en-US") + " " + (n === 1 ? rep.one : rep.many); }
 
-  function initProspectingReport(root, user) {
-    initHeader(root, user, "prospecting");
+  // inExec: the Executive Dash's Prospecting Summary tab (initExecutive()).
+  function initProspectingReport(root, user, inExec) {
+    if (!inExec) initHeader(root, user, "prospecting");
     var params = readParams();
     var actAs = params.get("e_user_id") || "";
     function withActAs(path, q) {
@@ -16721,36 +16735,55 @@
     var today = pxToday();
     var ym = /^(\d{4})(?:-(0[1-9]|1[0-2]))?$/.exec(params.get("month") || params.get("year") || "") || [];
     var st = {
-      report: params.get("report"),
+      report: inExec ? "summary" : prFromUrl(params.get("report")),
       owner: params.get("owner") === "all" || params.get("owner") === "mine" ? params.get("owner") : homeOwner,
       ownerId: params.get("owner_id") || "", owners: [],
       year: Math.max(PX_FIRST_YEAR, Math.min(Number(ym[1]) || Number(today.slice(0, 4)), Number(today.slice(0, 4)))),
       month: ym[2] || "",
-      state: String(params.get("state") || "").trim(), stage: String(params.get("stage") || "").trim(),
+      state: String(params.get("state") || "").trim(), stage: prStageLabel(String(params.get("stage") || "").trim()),
       q: String(params.get("q") || "").trim(),
       sort: "added_on", dir: "desc", limit: 100,
-      rows: null, warnings: [], loading: false, error: "", req: 0,
+      rows: null, sum: null, counts: null, warnings: [], loading: false, error: "", req: 0,
+      team: "all",
     };
+    // The team picked on Summary; a report opened from there keeps it.
+    function teamOf(key) { return EX_YIELD_GROUPS.filter(function (g) { return g.key === key; })[0]; }
+    if (teamOf(params.get("team"))) st.team = params.get("team");
+    function inTeam(r) { return st.team === "all" || teamOf(st.team).ids.indexOf(String(r.owner_id || "")) !== -1; }
+    function setTeam(key) {
+      st.team = key;
+      setUrlParam("team", key === "all" ? null : key);
+    }
+    if (!inExec) setUrlParam("report", prToUrl(st.report)); // an old link's address
     function rep() { return PX_REPORTS[st.report]; }
+    function isSummary() { return st.report === "summary"; }
 
     root.innerHTML =
       '<div class="fcu fcu--full fpr fpx">' +
-      '<a class="fcu-link fpx-back" data-cell="back">' + lucideIcon("arrowLeft") + "Prospecting</a>" +
-      '<header class="fcu-head"><div class="fcu-title">' + lucideIcon("cowboyHat") + '<h1 data-cell="title"></h1><span class="fcu-count" data-cell="count" role="status"></span></div>' +
-      '<div class="fpx-export"><button type="button" class="fop-btn fcu-create" data-action="export" aria-haspopup="menu" aria-expanded="false" title="Export">' + lucideIcon("download") + '<span class="fcu-create__lbl">Export</span></button>' +
+      (inExec ? "" : '<a class="fcu-link fpx-back" data-cell="back">' + lucideIcon("arrowLeft") + "Prospecting</a>") +
+      '<header class="fcu-head"><div class="fcu-title">' + lucideIcon(inExec ? "trendingUp" : "cowboyHat") + '<h1 data-cell="title"></h1><span class="fcu-count" data-cell="count" role="status"></span></div>' +
+      // Export is on the Summary only (2026-12-23, on request).
+      (inExec ? '<div class="fpx-export"><button type="button" class="fop-btn fcu-create" data-action="export" aria-haspopup="menu" aria-expanded="false" title="Export">' + lucideIcon("download") + '<span class="fcu-create__lbl">Export</span></button>' +
       '<div class="fcu-menu" role="menu" data-cell="exportmenu" hidden><div class="fcu-menu__lbl" data-cell="exportlbl"></div>' +
-      '<button type="button" role="menuitem" data-export="xlsx">Excel (.xlsx)</button><button type="button" role="menuitem" data-export="csv">CSV</button></div></div>' +
+      '<button type="button" role="menuitem" data-export="xlsx">Excel (.xlsx)</button><button type="button" role="menuitem" data-export="csv">CSV</button></div></div>' : "") +
       "</header>" +
-      '<div class="fcu-toolbar fpx-bar"><div class="fcu-toggle" role="group" aria-label="Report">' +
-      Object.keys(PX_REPORTS).map(function (k) { return '<button type="button" data-report="' + k + '" aria-label="' + esc(PX_REPORTS[k].title) + '"><span class="frp-reports__full">' + esc(PX_REPORTS[k].title) + '</span><span class="frp-reports__short">' + PX_REPORTS[k].added.replace(" date", "") + "</span></button>"; }).join("") +
-      "</div>" + cuWhoHtml() + "</div>" +
+      '<div class="fcu-toolbar fpx-bar">' + (inExec ? exTabsHtml("prospecting") : '<div class="fcu-toggle" role="group" aria-label="Report">' +
+      PX_BOTH.map(function (k) { return '<button type="button" data-report="' + k + '" aria-label="' + esc(PX_REPORTS[k].title) + '"><span class="frp-reports__full">' + esc(PX_REPORTS[k].title) + '</span><span class="frp-reports__short">' + PX_REPORTS[k].added.replace(" date", "") + "</span></button>"; }).join("") +
+      "</div>") +
+      // Summary: the Bid yield rate's owner lists instead of My customers / All
+      // owners / Pick an owner (2026-12-23, on request). Its All is everyone.
+      '<div class="fcu-toggle" role="group" aria-label="Team" data-cell="teams">' +
+      EX_YIELD_GROUPS.map(function (g) { return '<button type="button" data-team="' + g.key + '">' + esc(g.label) + "</button>"; }).join("") + "</div>" +
+      cuWhoHtml() + "</div>" +
       '<p class="frp-desc fpx-desc" data-cell="desc"></p>' +
       '<div class="fcu-warn" data-cell="warn" hidden></div>' +
       '<section class="fpx-chart" aria-label="Added each month"><div class="fpx-chart__h"><h2>By month</h2>' +
-      '<select class="fop-input fcu-owner" data-cell="year" aria-label="Year"></select></div><div class="fpx-bars" data-cell="bars"></div></section>' +
+      '<div class="fpx-legend" data-cell="legend" hidden>' + PX_BOTH.map(function (k) { return '<span><i class="is-' + k + '"></i>' + esc(PX_REPORTS[k].title) + "</span>"; }).join("") + "</div>" +
+      '<select class="fop-input fcu-owner" data-cell="year" aria-label="Year"></select></div><div data-cell="bars"></div></section>' +
+      '<div class="fpx-pvh" data-cell="pvhead" hidden><h2>By owner</h2><p>Each month: <strong>prospects profiled / customers with first purchase</strong>, by the company\'s HubSpot owner now.<span data-cell="pvyear"></span></p></div>' +
       // The filters and the column headers freeze at the top (2026-12-23, on
       // request); on phones nothing does, as the filters are three rows there.
-      '<div class="fpr-freeze" data-cell="freeze"><div class="fcu-toolbar fpx-filters">' +
+      '<div class="fpr-freeze" data-cell="freeze"><div class="fcu-toolbar fpx-filters" data-cell="filters">' +
       '<label class="fcu-search">' + lucideIcon("search") +
       '<input type="search" id="fpx-q" placeholder="Filter by name, ID, city or owner" aria-label="Filter by name, ID, city or owner" autocomplete="off">' +
       '<button type="button" class="fcu-clear" data-action="clear" aria-label="Clear filter" hidden>' + lucideIcon("x") + "</button></label>" +
@@ -16758,6 +16791,7 @@
       '<select class="fop-input fcu-owner" data-cell="month" aria-label="Month"></select>' +
       '<select class="fop-input fcu-owner" data-cell="state" aria-label="State"></select>' +
       '<select class="fop-input fcu-owner" data-cell="stage" aria-label="Prospecting stage"></select>' +
+      '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="noteam" hidden></button>' +
       '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="reset" hidden>Clear filters</button>' +
       "</div>" +
       '<div class="fpr-headrow" data-cell="head" hidden></div></div>' +
@@ -16773,7 +16807,7 @@
 
     // ── Rows ──
     function added(r) { return String(r.added_on || ""); }
-    function stageOf(r) { return String(r.prospecting_stage || "").trim(); }
+    function stageOf(r) { return prStageLabel(String(r.prospecting_stage || "").trim()); }
     function stateOf(r) { return String(r.state || "").trim(); }
     // The flow has this year's and last year's sales only.
     function salesOf(r) {
@@ -16806,6 +16840,7 @@
     function matches(r, skipMonth) {
       if (added(r).slice(0, 4) !== String(st.year)) return false;
       if (!skipMonth && st.month && added(r).slice(5, 7) !== st.month) return false;
+      if (!inTeam(r)) return false;
       if (st.state && stateOf(r) !== st.state) return false;
       if (st.stage && stageOf(r) !== st.stage) return false;
       var q = st.q.toLowerCase();
@@ -16892,17 +16927,98 @@
     }
     function lastMonth() { return st.year === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) : 12; }
     function periodLabel() { return st.month ? PX_MONTHS_LONG[Number(st.month) - 1] + " " + st.year : String(st.year); }
+    // A month's bar of one report: v companies out of top (n null while
+    // loading). It filters the report to its month; on Summary it opens the
+    // report on that month. Colors by report (.is-qualified / .is-first_purchase),
+    // the Executive Dash's yellow and blue, the same on every tab.
+    function barHtml(report, i, n, top, label) {
+      var R = PX_REPORTS[report], sum = isSummary(), key = ("0" + (i + 1)).slice(-2), future = i >= lastMonth(), on = !sum && st.month === key, v = n ? n[i] : 0;
+      return '<button type="button" class="fpx-bar1 is-' + report + (!sum && st.month && !on ? " is-off" : "") + '" data-month="' + key + '"' + (sum ? ' data-in="' + report + '"' : ' aria-pressed="' + on + '"') + (future || !n ? " disabled" : "") +
+        ' title="' + esc(sum ? R.title + ", " + PX_MONTHS_LONG[i] + " " + st.year + ": " + v.toLocaleString("en-US") : on ? "Show all of " + st.year : "Show " + PX_MONTHS_LONG[i] + " only") + '" aria-label="' + esc((sum ? R.title + ", " : "") + PX_MONTHS_LONG[i] + " " + st.year + ": " + pxCount(v, R)) + '">' +
+        '<span class="fpx-bar1__n">' + (!n || future ? "" : v >= 1000 && (sum || cuIsPhone()) ? (v / 1000).toFixed(1) + "k" : v.toLocaleString("en-US")) + "</span>" +
+        '<span class="fpx-bar1__t"><i style="height:' + v / top * 100 + '%"></i></span>' + (label ? '<span class="fpx-bar1__m">' + label + "</span>" : "") + "</button>";
+    }
     function barsHtml() {
+      // Summary: both reports side by side in each month, on one scale.
+      if (isSummary()) {
+        var ns = PX_BOTH.map(function (k) {
+          return st.sum && PX_MONTHS.map(function (m, i) { return st.sum.total[k][st.year + "-" + ("0" + (i + 1)).slice(-2)] || 0; });
+        });
+        var most = Math.max.apply(null, (ns[0] || []).concat(ns[1] || [], [1]));
+        return '<div class="fpx-bars fpx-bars--two">' + PX_MONTHS.map(function (m, i) {
+          return '<div class="fpx-mo"><div class="fpx-mo__b">' + PX_BOTH.map(function (k, j) { return barHtml(k, i, ns[j], most, ""); }).join("") + '</div><span class="fpx-bar1__m">' + m + "</span></div>";
+        }).join("") + "</div>";
+      }
       var n = PX_MONTHS.map(function () { return 0; });
       (st.rows || []).forEach(function (r) { if (matches(r, true)) n[Number(added(r).slice(5, 7)) - 1]++; });
       var top = Math.max.apply(null, n.concat([1]));
-      return PX_MONTHS.map(function (m, i) {
-        var key = ("0" + (i + 1)).slice(-2), future = i >= lastMonth(), on = st.month === key;
-        return '<button type="button" class="fpx-bar1' + (st.month && !on ? " is-off" : "") + '" data-month="' + key + '" aria-pressed="' + on + '"' + (future || !st.rows ? " disabled" : "") +
-          ' title="' + esc(on ? "Show all of " + st.year : "Show " + PX_MONTHS_LONG[i] + " only") + '" aria-label="' + esc(PX_MONTHS_LONG[i] + " " + st.year + ": " + pxCount(n[i], rep())) + '">' +
-          '<span class="fpx-bar1__n">' + (!st.rows || future ? "" : n[i] >= 1000 && cuIsPhone() ? (n[i] / 1000).toFixed(1) + "k" : n[i].toLocaleString("en-US")) + "</span>" +
-          '<span class="fpx-bar1__t"><i style="height:' + (st.rows ? n[i] / top * 100 : 0) + '%"></i></span><span class="fpx-bar1__m">' + m + "</span></button>";
-      }).join("");
+      return '<div class="fpx-bars">' + PX_MONTHS.map(function (m, i) { return barHtml(st.report, i, st.rows && n, top, m); }).join("") + "</div>";
+    }
+
+    // ── Summary: owners by month, newest month first, back to PX_FIRST_YEAR ──
+    function summaryMonths() {
+      var out = [];
+      for (var y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)); y >= PX_FIRST_YEAR; m--) {
+        if (!m) { y--; m = 13; continue; }
+        out.push({ key: y + "-" + ("0" + m).slice(-2), year: y, label: PX_MONTHS[m - 1] + " '" + String(y).slice(-2) });
+      }
+      return out;
+    }
+    // Owners whose HubSpot name is missing share one "Unknown owner" row, second
+    // to last; "No owner" is last.
+    // { owners: [{ name, qualified: { "2026-12": n }, first_purchase: {...} }], total: the same }
+    // from the flow's rows, { owner_id, owner_name, month, qualified, first_purchase }.
+    function summarize(rows) {
+      var by = {}, total = { name: "Total", qualified: {}, first_purchase: {} };
+      rows.forEach(function (r) {
+        var ym = r.month, id = r.owner_id ? (r.owner_name ? String(r.owner_id) : "?") : "";
+        var o = by[id] || (by[id] = { id: id, name: id ? r.owner_name || "Unknown owner" : "No owner", qualified: {}, first_purchase: {} });
+        PX_BOTH.forEach(function (k) {
+          if (!r[k]) return;
+          o[k][ym] = (o[k][ym] || 0) + r[k];
+          total[k][ym] = (total[k][ym] || 0) + r[k];
+        });
+      });
+      var owners = Object.keys(by).map(function (id) { return by[id]; }).sort(function (a, b) {
+        return !a.id - !b.id || (a.id === "?") - (b.id === "?") || a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      });
+      return { owners: owners, total: total };
+    }
+    function pairHtml(o, m) {
+      var a = o.qualified[m.key] || 0, b = o.first_purchase[m.key] || 0;
+      return '<span class="fpx-pair' + (a || b ? "" : " is-zero") + '">' + a.toLocaleString("en-US") + " / " + b.toLocaleString("en-US") + "</span>";
+    }
+    function paintSummary() {
+      var html = "", head = "", ms = summaryMonths(), list = st.sum ? st.sum.owners.concat(st.sum.owners.length > 1 ? [st.sum.total] : []) : [];
+      if (st.error) {
+        html = '<div class="fcu-empty-state"><div class="fop-alert fop-alert--error">' + esc(st.error) + "</div>" +
+          '<button type="button" class="fop-btn fop-btn--ghost fop-btn--sm" data-action="retry">Retry</button></div>';
+      } else if (!st.sum) {
+        html = '<div class="fop-center fop-center--sm"><div class="fop-spinner"></div><div>Loading the summary…</div></div>';
+      } else if (!list.length) {
+        html = '<div class="fcu-empty-state"><strong>Nothing profiled or purchased since January ' + PX_FIRST_YEAR + "</strong></div>";
+      } else if (cuIsPhone()) {
+        // Phones: a card per owner with the picked year's months.
+        html = '<ul class="fpx-own">' + list.map(function (o) {
+          return "<li><h3>" + esc(o.name) + "</h3><dl>" + ms.filter(function (m) { return m.year === st.year; }).map(function (m) {
+            return "<div><dt>" + esc(m.label) + "</dt><dd>" + pairHtml(o, m) + "</dd></div>";
+          }).join("") + "</dl></li>";
+        }).join("") + "</ul>";
+      } else {
+        var ths = function (wrap) {
+          return ['<th class="fcu-lead">' + wrap("Owner") + "</th>"].concat(ms.map(function (m) { return '<th class="fpx-pv">' + wrap(m.label) + "</th>"; })).join("") + '<th class="fcu-fill" aria-hidden="true"></th>';
+        };
+        head = '<table class="fcu-grid"><thead><tr>' + ths(function (t) { return esc(t); }) + "</tr></thead></table>";
+        html = '<table class="fcu-grid"><thead class="fpr-ghost" aria-hidden="true"><tr>' + ths(function (t) { return "<div>" + esc(t) + "</div>"; }) + "</tr></thead><tbody>" +
+          list.map(function (o) {
+            return "<tr" + (o === st.sum.total ? ' class="fpx-total"' : "") + '><td class="fcu-lead">' + esc(o.name) + "</td>" +
+              ms.map(function (m) { return '<td class="fpx-pv">' + pairHtml(o, m) + "</td>"; }).join("") + '<td class="fcu-fill" aria-hidden="true"></td></tr>';
+          }).join("") + "</tbody></table>";
+      }
+      if (moreObs) moreObs.disconnect();
+      headrow.innerHTML = head;
+      frame.innerHTML = html;
+      fit();
     }
     var moreObs = window.IntersectionObserver ? new IntersectionObserver(function (entries) {
       if (!entries.some(function (en) { return en.isIntersecting; })) return;
@@ -16977,15 +17093,16 @@
       }
     }
     function render() {
-      var R = rep(), year = Number(today.slice(0, 4));
-      if (!cols().some(function (c) { return c.key === st.sort; })) { st.sort = "added_on"; st.dir = "desc"; }
+      st.sum = st.counts && summarize(st.counts.filter(inTeam));
+      var R = rep(), year = Number(today.slice(0, 4)), sum = isSummary(), owners = st.sum ? st.sum.owners.length : 0;
+      if (!sum && !cols().some(function (c) { return c.key === st.sort; })) { st.sort = "added_on"; st.dir = "desc"; }
       st.limit = 100;
-      shown = st.rows ? sorted(st.rows.filter(function (r) { return matches(r); })) : [];
+      shown = st.rows && !sum ? sorted(st.rows.filter(function (r) { return matches(r); })) : [];
       document.title = "Fairbank | " + R.title;
       cellEl("title").textContent = R.title;
       cellEl("desc").innerHTML = boldHtml(R.desc);
-      cellEl("count").textContent = st.rows ? pxCount(shown.length, R) + " in " + periodLabel() : "";
-      cellEl("back").href = withActAs(window.location.pathname, st.ownerId ? { owner_id: st.ownerId } : st.owner === "all" ? { owner: "all" } : {});
+      cellEl("count").textContent = sum ? "" : st.rows ? pxCount(shown.length, R) + " in " + periodLabel() : "";
+      if (!inExec) cellEl("back").href = withActAs(window.location.pathname, st.ownerId ? { owner_id: st.ownerId } : st.owner === "all" ? { owner: "all" } : {});
       var warn = cellEl("warn");
       warn.hidden = !st.warnings.length;
       warn.textContent = st.warnings.join(" ");
@@ -16995,16 +17112,32 @@
       var years = [];
       for (var y = year; y >= PX_FIRST_YEAR; y--) years.push([String(y), String(y)]);
       paintSelect("year", "", years, String(st.year));
+      cellEl("bars").innerHTML = barsHtml();
+      cellEl("filters").hidden = sum;
+      cellEl("legend").hidden = !sum;
+      cellEl("teams").hidden = !sum;
+      root.querySelector(".fcu-who").hidden = sum;
+      root.querySelectorAll("[data-team]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-team") === st.team)); });
+      var chip = root.querySelector('[data-action="noteam"]');
+      chip.hidden = st.team === "all";
+      chip.innerHTML = esc(teamOf(st.team).label) + " only" + lucideIcon("x");
+      chip.title = "Show all owners";
+      cellEl("pvhead").hidden = !sum;
+      cellEl("pvyear").textContent = cuIsPhone() ? " Showing " + st.year + "." : "";
+      frame.classList.toggle("fpx-sum", sum);
+      if (sum) {
+        exportBtn.disabled = !owners;
+        cellEl("exportlbl").textContent = pxCount(owners, R) + ", every month since January " + PX_FIRST_YEAR;
+        paintSummary();
+        return;
+      }
       paintSelect("month", "All months", PX_MONTHS_LONG.slice(0, lastMonth()).map(function (m, i) { return [("0" + (i + 1)).slice(-2), m]; }), st.month);
       paintSelect("state", "All states", rowStates(st.rows).sort().map(function (s) { return [s, s]; }), st.state);
       var stages = {};
       (st.rows || []).forEach(function (r) { if (stageOf(r)) stages[stageOf(r)] = true; });
-      paintSelect("stage", "All stages", PR_STAGES.filter(function (x) { return stages[prStageValue(x)]; }).map(function (x) { return [prStageValue(x), x.label]; }), st.stage);
-      cellEl("bars").innerHTML = barsHtml();
+      paintSelect("stage", "All stages", PR_STAGES.filter(function (x) { return stages[x.label]; }).map(function (x) { return [x.label, x.label]; }), st.stage);
       clearBtn.hidden = !qBox.value;
       root.querySelector('[data-action="reset"]').hidden = !(st.q || st.month || st.state || st.stage);
-      exportBtn.disabled = !shown.length;
-      cellEl("exportlbl").textContent = pxCount(shown.length, R) + ", as filtered and sorted";
       cuPaintSortMenu(root, cols().map(function (c) { return { sort: c.key, label: c.label, kind: c.kind === "date" ? "date" : "text" }; }), st.sort, st.dir);
       paintRows();
     }
@@ -17012,65 +17145,48 @@
     // ── Load ── Answers stay in memory, not in sessionStorage: a report can
     // be about 2 MB, too much beside the other pages' saved answers.
     var answers = {};
+    // Summary gets counts by owner and month from the flow, every year at once.
     function load(quiet) {
-      var id = ++st.req;
-      var q = { report: st.report, year: st.year, owner: st.ownerId ? "all" : st.owner, owner_id: st.ownerId, e_user_id: user.e_user_id || "" };
+      var id = ++st.req, kept = answers, report = st.report;
+      var q = { report: report, year: isSummary() ? "" : st.year, owner: isSummary() || st.ownerId ? "all" : st.owner, owner_id: isSummary() ? "" : st.ownerId, e_user_id: user.e_user_id || "" };
       var key = JSON.stringify(q);
       function apply(d) {
-        st.rows = d.rows || [];
+        if (report === "summary") { st.counts = d.rows || []; st.rows = null; }
+        else { st.rows = d.rows || []; st.counts = null; }
         st.warnings = d.warnings || [];
         if (d.owners && d.owners.length) st.owners = d.owners;
         if (/^\d{4}-\d{2}-\d{2}$/.test(d.today || "")) today = d.today;
       }
       st.error = "";
-      if (answers[key]) { apply(answers[key]); render(); return; }
-      if (!quiet) { st.rows = null; st.warnings = []; }
+      if (kept[key]) { apply(kept[key]); render(); return; }
+      if (!quiet) { st.rows = st.counts = null; st.warnings = []; }
       render();
       getJson(PROSPECTING_API, q, 60000).then(function (d) {
-        if (id !== st.req) return;
         // A flow without ?report= answers with a stage's rows.
-        if (d.report !== st.report) throw new Error("This report is not available yet.");
-        answers[key] = d;
-        apply(d);
+        if (d.report !== report) throw new Error("This report is not available yet.");
+        kept[key] = d;
+        if (id === st.req) apply(d);
       }).catch(function (err) {
         if (id !== st.req) return;
-        if (st.rows) st.warnings = ["Could not refresh the list. " + ((err && err.message) || "")];
+        if (st.rows || st.counts) st.warnings = ["Could not refresh the list. " + ((err && err.message) || "")];
         else st.error = (err && err.message) || "Could not load the report.";
       }).then(function () { if (id === st.req) { render(); rowKeys.loaded(); } });
     }
 
-    // ── Export: every row shown, in the order shown ──
-    function exportRows(type) {
-      var R = rep(), first = st.report === "first_purchase";
-      // HubSpot's create date is a time; its day as the table shows it.
-      function day(v) {
-        var d = v ? new Date(v) : null;
-        return d && !isNaN(d.getTime()) ? d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2) : "";
-      }
-      var defs = [
-        ["Eclipse ID", "text", 12, function (r) { return r.e_customer_id; }],
-        [R.name, "text", 36, function (r) { return cuShortName(r.name); }],
-        ["AG / LP", "text", 9, function (r) { return cuKind(r.name); }],
-        ["Bill / Ship", "text", 18, function (r) { return [cuIsBill(r) ? "Bill to" : "", cuIsShip(r) ? "Ship to" : ""].filter(Boolean).join(" / "); }],
-        ["Owner", "text", 22, function (r) { return r.owner_name; }],
-        ["City", "text", 20, function (r) { return r.city; }],
-        ["State", "text", 8, function (r) { return r.state; }],
-        [R.added, "date", 15, function (r) { return r.added_on; }],
-      ].concat(first ? [
-        ["First order", "text", 13, function (r) { return r.first_order_id; }],
-        ["First order amount", "money", 19, function (r) { return r.first_order_amount; }],
-      ] : [], [
-        [st.year + " sales", "money", 16, salesOf],
-        ["Stage", "text", 14, function (r) { return prStageLabel(r.prospecting_stage); }],
-        ["Create date", "date", 15, function (r) { return day(r.hs_created_at); }],
-        ["Bill-to ID", "text", 12, function (r) { return r.bill_to_id; }],
-        ["Bill-to", "text", 36, function (r) { return cuShortName(r.bill_to_name); }],
-      ]);
-      var cs = defs.map(function (d) { return { label: d[0], type: d[1], width: d[2] }; });
-      var rows = shown.map(function (r) { return defs.map(function (d) { return d[3](r); }); });
-      var file = "fairbank-" + R.file + "-" + st.year + (st.month ? "-" + st.month : "");
+    // ── Export (Summary only) ──
+    function saveExport(type, file, sheet, cs, rows) {
       if (type === "csv") FbExport.save(file + ".csv", FbExport.csv(cs, rows), FbExport.CSV);
-      else FbExport.save(file + ".xlsx", FbExport.xlsx(R.title, cs, rows), FbExport.XLSX);
+      else FbExport.save(file + ".xlsx", FbExport.xlsx(sheet, cs, rows), FbExport.XLSX);
+    }
+    // Summary: a row per owner, and for each month a column per report.
+    function exportSummary(type) {
+      var cs = [{ label: "Owner", type: "text", width: 24 }], keys = [], ms = summaryMonths();
+      ms.forEach(function (m) {
+        PX_BOTH.forEach(function (k) { cs.push({ label: PX_REPORTS[k].col + " " + m.label, type: "int", width: 32 }); keys.push([k, m.key]); });
+      });
+      saveExport(type, "fairbank-" + rep().file + (st.team === "all" ? "" : "-" + st.team) + "-" + ms[ms.length - 1].key + "-to-" + ms[0].key, rep().title, cs, st.sum.owners.map(function (o) {
+        return [o.name].concat(keys.map(function (x) { return o[x[0]][x[1]] || 0; }));
+      }));
     }
     function openExport(open) {
       exportMenu.hidden = !open;
@@ -17089,6 +17205,7 @@
       var k = e.target.getAttribute && e.target.getAttribute("data-cell"), v = e.target.value;
       if (k === "owner") {
         if (v === st.ownerId) return;
+        setTeam("all");
         st.ownerId = v;
         setUrlParam("owner_id", v || null);
         load();
@@ -17111,8 +17228,8 @@
       if (e.key === "Escape" && qBox.value) { e.stopPropagation(); qBox.value = ""; typed(); }
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); typed(); rowKeys.enter(!st.rows); }
     });
-    document.addEventListener("click", function (e) { if (!exportMenu.hidden && !e.target.closest(".fpx-export")) openExport(false); });
-    document.addEventListener("keydown", function (e) {
+    if (inExec) document.addEventListener("click", function (e) { if (!exportMenu.hidden && !e.target.closest(".fpx-export")) openExport(false); });
+    if (inExec) document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && !exportMenu.hidden) { e.preventDefault(); openExport(false); exportBtn.focus(); }
     });
     root.addEventListener("click", function (e) {
@@ -17121,18 +17238,32 @@
       if ((b = t.closest("[data-report]"))) {
         if (b.getAttribute("data-report") === st.report) return;
         st.report = b.getAttribute("data-report");
-        setUrlParam("report", st.report);
+        setUrlParam("report", prToUrl(st.report));
         load();
+      } else if ((b = t.closest("[data-team]"))) {
+        setTeam(b.getAttribute("data-team"));
+        render();
+      } else if (t.closest('[data-action="noteam"]')) {
+        setTeam("all");
+        render();
+        listToTop();
       } else if ((b = t.closest("[data-owner]"))) {
-        var o = b.getAttribute("data-owner");
-        if (o === st.owner && !st.ownerId) return;
+        var o = b.getAttribute("data-owner"), had = st.team !== "all";
+        setTeam("all");
+        if (o === st.owner && !st.ownerId) { if (had) render(); return; }
         st.owner = o;
         st.ownerId = "";
         setUrlParam("owner", o === homeOwner ? null : o);
         setUrlParam("owner_id", null);
         load();
       } else if ((b = t.closest("[data-month]"))) {
-        var m = b.getAttribute("data-month");
+        var m = b.getAttribute("data-month"), to = b.getAttribute("data-in");
+        if (to) { // a Summary bar: that report's companies, on Prospecting
+          var q = { report: prToUrl(to), month: st.year + "-" + m, owner: "all" };
+          if (st.team !== "all") q.team = st.team;
+          window.location.href = withActAs(opBase() + "../prospecting/", q);
+          return;
+        }
         setMonth(st.month === m ? "" : m);
         var again = root.querySelector('[data-month="' + m + '"]');
         if (again) again.focus({ preventScroll: true });
@@ -17148,7 +17279,7 @@
         if (hb) hb.focus({ preventScroll: true });
       } else if ((b = t.closest("[data-export]"))) {
         openExport(false);
-        exportRows(b.getAttribute("data-export"));
+        exportSummary(b.getAttribute("data-export"));
       } else if (t.closest('[data-action="export"]')) {
         openExport(exportMenu.hidden);
       } else if (t.closest('[data-action="retry"]')) {
@@ -17177,7 +17308,7 @@
 
   function initProspecting(root, user) {
     // ?report=: the monthly report behind a metric box.
-    if (PX_REPORTS.hasOwnProperty(readParams().get("report") || "")) { initProspectingReport(root, user); return; }
+    if (PX_BOTH.indexOf(prFromUrl(readParams().get("report"))) !== -1) { initProspectingReport(root, user); return; }
     initHeader(root, user, "prospecting");
     var params = readParams();
     var actAs = params.get("e_user_id") || "";
@@ -17187,8 +17318,8 @@
       var s = p.toString();
       return path + (s ? "?" + s : "");
     }
-    var startStage = params.get("stage");
-    if (startStage === "prospect") startStage = "qualified"; // old links
+    var startStage = prFromUrl(params.get("stage"));
+    if (startStage === "qualified") setUrlParam("stage", prToUrl(startStage));
     if (!PR_STAGES.some(function (x) { return x.key === startStage; })) startStage = PR_START;
     var st = {
       stage: startStage,
@@ -17281,7 +17412,7 @@
         if (!r) { load(); return; }
         var key = info && info.key;
         if (key === "phones" || key === "emails") prPatchLists(r);
-        var to = PR_STAGES.filter(function (x) { return prStageValue(x) === r.prospecting_stage; })[0];
+        var to = PR_STAGES.filter(function (x) { return x.label === prStageLabel(r.prospecting_stage); })[0];
         if (!to || to.key === st.stage) {
           render();
           if (key === "phones" || key === "emails") load(true, true);
@@ -17295,7 +17426,7 @@
         if (rpNum(st.counts[to.key]) != null) st.counts[to.key] = rpNum(st.counts[to.key]) + 1;
         st.stage = to.key;
         defaultSort();
-        setUrlParam("stage", to.key === PR_START ? null : to.key);
+        setUrlParam("stage", to.key === PR_START ? null : prToUrl(to.key));
         var last = lastAnswer[prKey()];
         var rows = ((last && last.rows) || []).filter(function (x) { return !same(x); });
         rows.push(r);
@@ -17689,7 +17820,7 @@
       var nowYm = pxToday().slice(0, 7);
       var lastYm = nowYm.slice(5) === "01" ? Number(nowYm.slice(0, 4)) - 1 + "-12" : nowYm.slice(0, 5) + ("0" + (Number(nowYm.slice(5)) - 1)).slice(-2);
       function reportHref(report, month) {
-        var q = { report: report };
+        var q = { report: prToUrl(report) };
         if (month) q.month = month;
         if (st.ownerId) q.owner_id = st.ownerId; else if (st.owner === "all") q.owner = "all";
         return withActAs(window.location.pathname, q);
@@ -17860,7 +17991,7 @@
         if (sk === st.stage) return;
         st.stage = sk;
         defaultSort();
-        setUrlParam("stage", sk === PR_START ? null : sk);
+        setUrlParam("stage", sk === PR_START ? null : prToUrl(sk));
         load();
       } else if ((b = t.closest("[data-owner]"))) {
         var o = b.getAttribute("data-owner");
@@ -19146,6 +19277,18 @@
     return '<section class="fex-card"><h2>' + esc(title) + "</h2>" + (desc ? '<p class="fex-desc">' + esc(desc) + "</p>" : "") + body + "</section>";
   }
 
+  // The Executive Dash's tabs (2026-12-23, on request: Prospecting Summary
+  // moved here). Links, so each tab loads only its own numbers.
+  function exTabsHtml(cur) {
+    var actAs = readParams().get("e_user_id");
+    return '<nav class="fcu-toggle fex-tabs" aria-label="Executive Dash">' + [["", "Booked to bill"], ["prospecting", "Prospecting summary"]].map(function (t) {
+      var p = new URLSearchParams();
+      if (t[0]) p.set("tab", t[0]);
+      if (actAs) p.set("e_user_id", actAs);
+      return '<a href="' + esc(window.location.pathname + (p.toString() ? "?" + p : "")) + '"' + (t[0] === cur ? ' aria-current="page"' : "") + ">" + t[1] + "</a>";
+    }).join("") + "</nav>";
+  }
+
   function initExecutive(root, user) {
     initHeader(root, user, "executive");
     // Execs only (FbRail.isExec, the token's exec role; 2026-11-27, on request); the webhook checks
@@ -19156,6 +19299,7 @@
       return;
     }
     var params = readParams();
+    if (params.get("tab") === "prospecting") { initProspectingReport(root, user, true); return; }
     var st = {
       ownerId: params.get("owner_id") || "",
       region: EX_REGIONS.some(function (r) { return r.key === params.get("region"); }) ? params.get("region") : "all",
@@ -19172,7 +19316,7 @@
       '<div class="fcu-title">' + lucideIcon("trendingUp") + "<h1>Executive Dash</h1></div>" +
       '<span class="fcu-count" data-cell="fresh"></span>' +
       "</header>" +
-      '<div class="fcu-toolbar">' +
+      '<div class="fcu-toolbar">' + exTabsHtml("") +
       cuOwnerSelectHtml("All owners") +
       '<div class="fcu-toggle" role="group" aria-label="Branch region">' +
       EX_REGIONS.map(function (r) { return '<button type="button" data-region="' + r.key + '">' + esc(r.label) + "</button>"; }).join("") +
