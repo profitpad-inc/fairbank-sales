@@ -8944,7 +8944,7 @@
       return (need.length ? "Still needed: " + esc(need.join(", ")) : "") +
         // Always the short wording (2026-12-09, on request; the longer "Will not
         // count as Qualified ..." was shown from 425px up before).
-        (flagOn ? '<span class="fop-nc__flag">Not Qualified until it has an email, phone and address.</span>' : "");
+        (flagOn ? '<span class="fop-nc__flag">Not Profiled until it has an email, phone and address.</span>' : "");
     }
     // Typing does not re-render the form, so the button, its hint and the
     // Google Maps link are updated in place.
@@ -9143,7 +9143,7 @@
         ["Type", "Prospect (HubSpot only)"],
         ["Industry", indLabel ? indLabel.label : f.industry],
         ["Outside sales", f.outsideSales],
-        ["Prospecting stage", f.stage],
+        ["Prospecting stage", prStageLabel(f.stage)],
         f.propane ? ["Propane", f.propane === "yes" ? "Propane" : "Not Propane"] : null,
         addr.length ? ["Address", addr.join(", ")] : null,
         f.domain ? ["Domain", f.domain] : null,
@@ -9246,7 +9246,7 @@
       return field("fop-nc__f3", "Industry" + req(), selectHtml("industry", opts.industries, er, "Select…") + errHtml(er, "industry")) +
         outsideSalesHtml(er, dis) +
         field("fop-nc__f6", "Prospecting stage" + req(), '<div class="fop-row">' +
-          NP_STAGES.map(function (v) { return toggle("stage", v, v, f.stage === v); }).join("") + "</div>" + errHtml(er, "stage")) +
+          NP_STAGES.map(function (v) { return toggle("stage", v, prStageLabel(v), f.stage === v); }).join("") + "</div>" + errHtml(er, "stage")) +
         field("fop-nc__f6", "Propane customer", '<div class="fop-row">' +
           toggle("propane", "yes", "Propane", f.propane === "yes") + toggle("propane", "no", "Not Propane", f.propane === "no") + "</div>") +
         descriptionHtml(dis);
@@ -11053,7 +11053,7 @@
       // greyed out).
       disqualified_reason: { label: "Disqualified reason" },
     };
-    function stageOpts() { return PR_STAGES.map(function (x) { return { value: x.label, label: x.label }; }); }
+    function stageOpts() { return PR_STAGES.map(function (x) { return { value: prStageValue(x), label: x.label }; }); }
     // Stage rules (2026-12-09, on request): New, Attempting, Connected,
     // Nurture and Disqualified move freely among each other, with Qualified
     // and Customer greyed out in the list. Qualified (or the old name,
@@ -11113,7 +11113,7 @@
       if (key === "emails") return cuEmailsHtml(cuParseEmails(r.email));
       if (key === "industry") return cell(r.industry ? cuOptionLabel(cuIndustries, r.industry) : "");
       if (key === "ph_type") return cell(r.ph_type ? cuOptionLabel(CU_PH_TYPES, r.ph_type) : "");
-      if (key === "prospecting_stage") return cell(r.prospecting_stage || "");
+      if (key === "prospecting_stage") return cell(prStageLabel(r.prospecting_stage));
       if (key === "disqualified_reason") return r.disqualified_reason ? '<span class="fcu-prop__notes">' + esc(r.disqualified_reason) + "</span>" : cell("");
       return r.description ? '<span class="fcu-prop__notes">' + esc(r.description) + "</span>" : cell("");
     }
@@ -11402,7 +11402,7 @@
             paintEdit("prospecting_stage");
             var at = panel.querySelector('[data-edit="' + e.key + '"]');
             if (at) {
-              at.insertAdjacentHTML("beforeend", '<div class="fop-alert fop-alert--success fcu-ed__alert fcu-autoq" role="status">Address, email and phone are all filled in, so the prospecting stage is now Qualified.</div>');
+              at.insertAdjacentHTML("beforeend", '<div class="fop-alert fop-alert--success fcu-ed__alert fcu-autoq" role="status">Address, email and phone are all filled in, so the prospecting stage is now Profiled.</div>');
               var note = at.querySelector(".fcu-autoq");
               setTimeout(function () { if (note.parentNode) note.parentNode.removeChild(note); }, 6000);
             }
@@ -11743,7 +11743,8 @@
     // above the tabs. Only "- " bullets and **bold** are rendered; the rest is
     // escaped text.
     function salesSummaryHtml(r) {
-      var t = String(r.sales_summary || "").replace(/\r/g, "").trim();
+      // The site says profiled (2026-12-23, see PR_STAGES).
+      var t = String(r.sales_summary || "").replace(/\r/g, "").replace(/Prospect qualified/g, "Prospect profiled").trim();
       if (!t) return "";
       function inline(s) { return esc(s).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"); }
       var items = t.split("\n").filter(function (ln) { return ln.trim(); }).map(function (ln) {
@@ -15820,6 +15821,8 @@
   // text, or ""; buttons in it with data-tip-pick="value" call pick(value).
   // A tip with extra stays open while the pointer moves onto it (short
   // delay), and re-reads extra after a pick, since the table redraws.
+  // Escaped text with **bold** words, for the tips and the report notes.
+  function boldHtml(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>"); }
   function headerTips(el, sel, opts) {
     sel = sel || "th[data-tip]";
     opts = opts || {};
@@ -15835,15 +15838,16 @@
       clearTimeout(hideTimer);
       var extra = opts.extra ? opts.extra(th) : "";
       liveKey = extra ? th.getAttribute("data-tip-filter") || "1" : "";
-      tip.textContent = th.getAttribute("data-tip");
+      tip.innerHTML = boldHtml(th.getAttribute("data-tip"));
       tip.classList.toggle("frp-tip--live", !!extra);
       if (extra) tip.insertAdjacentHTML("beforeend", extra);
       tip.hidden = false;
       var r = th.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
       var left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
       tip.style.left = left + "px";
-      // A live tip with no room above sits under the header instead.
-      tip.style.top = (extra && r.top - h - 6 < 4 ? r.bottom + 6 : Math.max(4, r.top - h - 6)) + "px";
+      // With no room above, the tip sits under the element, never over it
+      // (every tip since 2026-12-23: it hid Prospecting's boxes' titles).
+      tip.style.top = (r.top - h - 6 < 4 ? r.bottom + 6 : r.top - h - 6) + "px";
     }
     function thOf(e) { return e.target.closest && e.target.closest(sel); }
     el.addEventListener("mouseover", function (e) { var th = thOf(e); if (th) showTip(th); else hideSoon(); });
@@ -16618,11 +16622,16 @@
     { key: "attempting", label: "Attempting", short: "Attempt", desc: "At least 1 email sent or 1 call made. Set by hand, or automatically by an email." },
     { key: "connected", label: "Connected", short: "Connect", desc: "At least 1 email reply or 1 successful call. Set by hand, or automatically by an email." },
     { key: "nurture", label: "Nurture", short: "Nurture", desc: "Set by hand, for automated outreach. Not in use yet." },
-    // "Prospect" became "Qualified" in HubSpot (2026-12-09, on request).
-    { key: "qualified", label: "Qualified", short: "Qualified", desc: "Has a phone, email and address, but no purchases." },
+    // "Prospect" became "Qualified" in HubSpot (2026-12-09, on request). The
+    // site calls it Profiled (2026-12-23, on request: it only checks for a
+    // phone, an email and an address); HubSpot's value stays Qualified.
+    { key: "qualified", value: "Qualified", label: "Profiled", short: "Profiled", desc: "Has a phone, email and address, but no purchases." },
     { key: "customer", label: "Customer", short: "Customer", desc: "At least 1 purchase." },
     { key: "disqualified", label: "Disqualified", short: "DQ", desc: "Set by hand: not interested." },
   ];
+  // A stage's HubSpot value (saved, compared), and the name the site shows.
+  function prStageValue(x) { return x.value || x.label; }
+  function prStageLabel(v) { return /^\s*qualif/i.test(v || "") ? "Profiled" : v || ""; }
   // Columns (on request: Prospect, City, emails, phones, Create Date), plus
   // Owner on All owners only, as on Harvest. Header tooltips as on Harvest.
   var PR_COLUMNS = [
@@ -16641,7 +16650,7 @@
   // 2026-12-09: "for tabs new through nurture & disqualified, the eclipse id,
   // ag/lp, and bill ship should be columns to the right of create date").
   var PR_PILL_STAGES = { qualified: true, customer: true };
-  var PR_QUALIFIED_COL = { key: "qualified_at", label: "Qualified date", kind: "date", tip: "The date the prospect became qualified in HubSpot." };
+  var PR_QUALIFIED_COL = { key: "qualified_at", label: "Profiled date", kind: "date", tip: "The \"Date prospect became qualified\" in HubSpot." };
   // Disqualified reason left of Create date, on the Disqualified tab only
   // (2026-12-09, on request): HubSpot's disqualified_reason, multi-line text.
   var PR_REASON_COL = { key: "disqualified_reason", label: "Disqualified reason", kind: "notes", tip: "Why the company was disqualified, from HubSpot." };
@@ -16681,9 +16690,9 @@
   // are counted (on request); prospects not in Eclipse yet count too.
   // Open to everyone; execs start on All owners, others on their own.
   var PX_REPORTS = {
-    qualified: { title: "Prospects qualified", one: "prospect", many: "prospects", name: "Prospect", added: "Qualified date", file: "prospects-qualified",
-      desc: "Companies by the date they became qualified in HubSpot. Ship-tos and prospects not in Eclipse yet; disqualified companies are left out.",
-      tip: "The date the prospect became qualified in HubSpot." },
+    qualified: { title: "Prospects profiled", one: "prospect", many: "prospects", name: "Prospect", added: "Profiled date", file: "prospects-profiled",
+      desc: "A profiled prospect has a **phone**, an **email** and an **address**. Counted by their profiled date, and still listed after they buy. Ship-tos and prospects not in Eclipse yet; disqualified companies are left out.",
+      tip: "The \"Date prospect became qualified\" in HubSpot." },
     first_purchase: { title: "Customers with first purchase", one: "customer", many: "customers", name: "Customer", added: "First purchase", file: "first-purchases",
       desc: "Ship-tos by the order date of their first invoiced order. Orders are checked back to January 2020.",
       tip: "Order date of the first invoiced order shipped to this customer, since January 2020." },
@@ -16789,6 +16798,7 @@
       if (key === "name") return cuShortName(r.name);
       if (key === "place") return [r.city, r.state].filter(Boolean).join(", ");
       if (key === "sales") return salesOf(r);
+      if (key === "prospecting_stage") return prStageLabel(r.prospecting_stage);
       if (key === "bill_to") return [r.bill_to_id, cuShortName(r.bill_to_name)].filter(Boolean).join(" ");
       return r[key];
     }
@@ -16890,7 +16900,7 @@
         var key = ("0" + (i + 1)).slice(-2), future = i >= lastMonth(), on = st.month === key;
         return '<button type="button" class="fpx-bar1' + (st.month && !on ? " is-off" : "") + '" data-month="' + key + '" aria-pressed="' + on + '"' + (future || !st.rows ? " disabled" : "") +
           ' title="' + esc(on ? "Show all of " + st.year : "Show " + PX_MONTHS_LONG[i] + " only") + '" aria-label="' + esc(PX_MONTHS_LONG[i] + " " + st.year + ": " + pxCount(n[i], rep())) + '">' +
-          '<span class="fpx-bar1__n">' + (st.rows && !future ? n[i].toLocaleString("en-US") : "") + "</span>" +
+          '<span class="fpx-bar1__n">' + (!st.rows || future ? "" : n[i] >= 1000 && cuIsPhone() ? (n[i] / 1000).toFixed(1) + "k" : n[i].toLocaleString("en-US")) + "</span>" +
           '<span class="fpx-bar1__t"><i style="height:' + (st.rows ? n[i] / top * 100 : 0) + '%"></i></span><span class="fpx-bar1__m">' + m + "</span></button>";
       }).join("");
     }
@@ -16973,7 +16983,7 @@
       shown = st.rows ? sorted(st.rows.filter(function (r) { return matches(r); })) : [];
       document.title = "Fairbank | " + R.title;
       cellEl("title").textContent = R.title;
-      cellEl("desc").textContent = R.desc;
+      cellEl("desc").innerHTML = boldHtml(R.desc);
       cellEl("count").textContent = st.rows ? pxCount(shown.length, R) + " in " + periodLabel() : "";
       cellEl("back").href = withActAs(window.location.pathname, st.ownerId ? { owner_id: st.ownerId } : st.owner === "all" ? { owner: "all" } : {});
       var warn = cellEl("warn");
@@ -16989,7 +16999,7 @@
       paintSelect("state", "All states", rowStates(st.rows).sort().map(function (s) { return [s, s]; }), st.state);
       var stages = {};
       (st.rows || []).forEach(function (r) { if (stageOf(r)) stages[stageOf(r)] = true; });
-      paintSelect("stage", "All stages", PR_STAGES.filter(function (x) { return stages[x.label]; }).map(function (x) { return [x.label, x.label]; }), st.stage);
+      paintSelect("stage", "All stages", PR_STAGES.filter(function (x) { return stages[prStageValue(x)]; }).map(function (x) { return [prStageValue(x), x.label]; }), st.stage);
       cellEl("bars").innerHTML = barsHtml();
       clearBtn.hidden = !qBox.value;
       root.querySelector('[data-action="reset"]').hidden = !(st.q || st.month || st.state || st.stage);
@@ -17051,7 +17061,7 @@
         ["First order amount", "money", 19, function (r) { return r.first_order_amount; }],
       ] : [], [
         [st.year + " sales", "money", 16, salesOf],
-        ["Stage", "text", 14, function (r) { return r.prospecting_stage; }],
+        ["Stage", "text", 14, function (r) { return prStageLabel(r.prospecting_stage); }],
         ["Create date", "date", 15, function (r) { return day(r.hs_created_at); }],
         ["Bill-to ID", "text", 12, function (r) { return r.bill_to_id; }],
         ["Bill-to", "text", 36, function (r) { return cuShortName(r.bill_to_name); }],
@@ -17271,7 +17281,7 @@
         if (!r) { load(); return; }
         var key = info && info.key;
         if (key === "phones" || key === "emails") prPatchLists(r);
-        var to = PR_STAGES.filter(function (x) { return x.label === r.prospecting_stage; })[0];
+        var to = PR_STAGES.filter(function (x) { return prStageValue(x) === r.prospecting_stage; })[0];
         if (!to || to.key === st.stage) {
           render();
           if (key === "phones" || key === "emails") load(true, true);
@@ -17633,7 +17643,7 @@
     function cardItem(r, i) {
       var fields = [{ label: "City", text: prValue(r, "place") }, { label: "Email", text: (r.emails || [])[0] || "" },
         { label: "Phone", text: (r.phones || [])[0] || "" }, { label: "Created", text: r.hs_created_at ? cuDate(r.hs_created_at) : "" }];
-      if (prShowsQualified()) fields.push({ label: "Qualified", text: r.qualified_at ? cuDate(r.qualified_at) : "" });
+      if (prShowsQualified()) fields.push({ label: "Profiled", text: r.qualified_at ? cuDate(r.qualified_at) : "" });
       if (st.stage === "disqualified") fields.push({ label: "Reason", text: r.disqualified_reason || "" });
       if (showOwner()) fields.push({ label: "Owner", text: r.owner_name });
       return { attrs: 'data-row="' + i + '" data-open="' + i + '" title="' + esc(r.name) + '"', picked: isPicked(r), title: cuShortName(r.name), cls: joinClass(r).trim(),
@@ -17671,8 +17681,8 @@
       // address, an email and a phone. data-tip: the styled tooltip (headerTips()).
       var m = st.metrics || {};
       var boxes = [
-        { report: "qualified", title: "Prospects qualified", year: m.qualified_this_year, last: m.qualified_last_month, now: m.qualified_this_month,
-          tip: "Prospects counted by the date they became qualified in HubSpot. Ship-tos and prospects not in Eclipse yet. Click for the monthly report." },
+        { report: "qualified", title: "Prospects profiled", year: m.qualified_this_year, last: m.qualified_last_month, now: m.qualified_this_month,
+          tip: "A profiled prospect has a **phone**, an **email** and an **address**. Click for the monthly report." },
         { report: "first_purchase", title: "Customers with first purchase", year: m.first_purchase_this_year, last: m.first_purchase_last_month, now: m.first_purchase_this_month,
           tip: "Ship-to customers counted by their first invoiced order since January 2020. Click for the monthly report." },
       ];
